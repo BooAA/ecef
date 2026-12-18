@@ -2748,7 +2748,12 @@ Prompts in BUF and replies for VIEW-ID and SERIAL."
       (ecef--ui-ask
        view-id serial buf
        (lambda ()
-         (let* ((sel (completing-read "Share screen or window: " choices nil t))
+         ;; WHY: Pass the first choice as DEF so pressing RET accepts it
+         ;; instead of returning "" and cancelling screen sharing.
+         (let* ((default (caar choices))
+                (sel (completing-read
+                      (format-prompt "Share screen or window" default)
+                      choices nil t nil nil default))
                 (val (cdr (assoc sel choices))))
            (if val
                (cons t val)

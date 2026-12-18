@@ -198,5 +198,37 @@
         (call-interactively #'ecef-clear-permissions)
         (should-not ecef-permission-memory)))))
 
+(ert-deftest ecef-test-desktop-media-default-selection ()
+  "`ecef--handle-desktop-media' passes first choice as default with require-match."
+  (let ((ecef--ui-queue nil)
+        (ecef--ui-asking nil)
+        (replies nil)
+        (captured nil)
+        (buf (get-buffer-create "*ecef-test-dm*")))
+    (unwind-protect
+        (cl-letf (((symbol-function 'ecef--ui-reply)
+                   (lambda (vid serial accepted &optional val)
+                     (push (list vid serial accepted val) replies)))
+                  ((symbol-function 'run-at-time)
+                   (lambda (_time _rep _fn &rest _args) nil))
+                  ((symbol-function 'completing-read)
+                   (lambda (prompt coll pred require-match init hist def &rest _rest)
+                     (setq captured (list prompt coll pred require-match init hist def))
+                     ;; Simulate pressing RET with empty input -> completing-read returns DEF.
+                     def)))
+          (ecef--handle-desktop-media
+           5 50 buf
+           '(:screens ((:index 0 :name "Screen 1"))
+             :windows ((:index 2 :name "Emacs"))))
+          (ecef-permissions-test--drain-ui)
+          (should captured)
+          (should (string-match-p "Share screen or window" (nth 0 captured)))
+          (should (string-match-p "Screen: Screen 1" (nth 0 captured)))
+          (should (eq (nth 3 captured) t))
+          (should (equal (nth 6 captured) "Screen: Screen 1"))
+          (should (equal (car replies)
+                         '(5 50 t (:type "screen" :index 0)))))
+      (kill-buffer buf))))
+
 (provide 'test-ecef-permissions)
 ;;; test-ecef-permissions.el ends here
