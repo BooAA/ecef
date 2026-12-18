@@ -254,6 +254,9 @@ int main(int argc, char **argv)
     std::string profileDir;
     std::string widevineCdmArg;
 
+    // Apply --env=KEY=VALUE before reading any ECEF_*/XMODIFIERS/XDG_* env vars.
+    ecef::applyEnvArgs(argc, argv);
+
     if (const char *envNoSb = std::getenv("ECEF_ALLOW_NO_SANDBOX")) {
         if (std::strcmp(envNoSb, "1") == 0) allowNoSandbox = true;
     }
@@ -406,6 +409,7 @@ int main(int argc, char **argv)
                  std::strcmp(argv[i], "--ppid") == 0 ||
                  std::strcmp(argv[i], "--log-file") == 0 ||
                  std::strcmp(argv[i], "--profile-dir") == 0 ||
+                 std::strcmp(argv[i], "--env") == 0 ||
                  std::strcmp(argv[i], ecef::kWidevineCdmPathArg) == 0) &&
                 i + 1 < argc) {
                 ++i;
@@ -419,6 +423,7 @@ int main(int argc, char **argv)
                 std::strcmp(argv[i], ecef::kPdfViewerArg) == 0 ||
                 std::strcmp(argv[i], ecef::kNoPdfViewerArg) == 0 ||
                 std::strcmp(argv[i], "--allow-no-sandbox") == 0 ||
+                std::strncmp(argv[i], "--env=", 6) == 0 ||
                 std::strncmp(argv[i], "--log-file=", 11) == 0 ||
                 std::strncmp(argv[i], "--profile-dir=", 14) == 0 ||
                 std::strncmp(argv[i], "--widevine-cdm-path=", 20) == 0) {

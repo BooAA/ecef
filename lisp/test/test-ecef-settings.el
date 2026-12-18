@@ -186,5 +186,51 @@
           (with-current-buffer b (setq ecef--id nil))
           (kill-buffer b))))))
 
+(ert-deftest ecef-test-host-extra-env-merges-without-clobbering ()
+  "`ecef-host-extra-env' merges cleanly without mutating global `process-environment'."
+  (let* ((orig-env '("PATH=/usr/bin" "XMODIFIERS=@im=none" "KEEP_ME=1"))
+         (process-environment (copy-sequence orig-env))
+         (ecef-host-extra-env '("XMODIFIERS=@im=fcitx"
+                                "GTK_IM_MODULE=fcitx"
+                                "INVALID_NO_EQUALS"
+                                "=empty-key"))
+         (ecef-embed-mode 'reparent)
+         (ecef-hardware-video-decode nil)
+         (ecef-pdf-viewer t)
+         (ecef-allow-no-sandbox nil)
+         (ecef-host-log-file nil)
+         (ecef-host-args nil)
+         (started-args nil)
+         (seen-env nil))
+    (cl-letf (((symbol-function 'ecef--resolve-widevine-cdm-path) (lambda () nil))
+              ((symbol-function 'featurep)
+               (lambda (feat &optional _sub) (eq feat 'ecef-module)))
+              ((symbol-function 'ecef-module-set-pipe) #'ignore)
+              ((symbol-function 'ecef-module-stats) (lambda () '(:state idle)))
+              ((symbol-function 'ecef-module-start)
+               (lambda (_prog args &optional _pipe)
+                 (setq started-args args
+                       seen-env (copy-sequence process-environment))
+                 t))
+              ((symbol-function 'ecef--send-keys) #'ignore))
+      (let ((ecef--pipe-process (make-pipe-process :name "ecef-test-env-pipe" :noquery t)))
+        (unwind-protect
+            (progn
+              (ecef--ensure)
+              ;; Host start args receive valid --env= entries only.
+              (should (equal started-args
+                             '("--env=XMODIFIERS=@im=fcitx"
+                               "--env=GTK_IM_MODULE=fcitx")))
+              ;; Merged process-environment overrides/adds cleanly and keeps existing vars.
+              (let ((process-environment seen-env))
+                (should (equal (getenv "XMODIFIERS") "@im=fcitx"))
+                (should (equal (getenv "GTK_IM_MODULE") "fcitx"))
+                (should (equal (getenv "KEEP_ME") "1"))
+                (should (equal (getenv "PATH") "/usr/bin")))
+              ;; Outer/global process-environment was NOT mutated.
+              (should (equal process-environment orig-env)))
+          (when (process-live-p ecef--pipe-process)
+            (delete-process ecef--pipe-process)))))))
+
 (provide 'test-ecef-settings)
 ;;; test-ecef-settings.el ends here

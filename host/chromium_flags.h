@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cctype>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <utility>
@@ -22,6 +23,31 @@ inline constexpr const char *kHwVideoDecodeEnv = "ECEF_HW_VIDEO_DECODE";
 inline constexpr const char *kPdfViewerArg = "--pdf-viewer";
 inline constexpr const char *kNoPdfViewerArg = "--no-pdf-viewer";
 inline constexpr const char *kPdfViewerEnv = "ECEF_PDF_VIEWER";
+
+// Apply a single "KEY=VALUE" string to the current process environment.
+// WHY: ecef-module spawns ecef-host via C environ; passing extra env vars via
+// --env=KEY=VALUE lets Emacs scope IM/session vars (e.g. XMODIFIERS) to
+// ecef-host without mutating Emacs's own X11/Wayland environment.
+inline bool applyEnvAssignment(const char *spec)
+{
+    if (!spec || !*spec) return false;
+    const char *eq = std::strchr(spec, '=');
+    if (!eq || eq == spec) return false;
+    std::string key(spec, static_cast<size_t>(eq - spec));
+    return setenv(key.c_str(), eq + 1, 1) == 0;
+}
+
+inline void applyEnvArgs(int argc, char *const *argv)
+{
+    for (int i = 1; i < argc; ++i) {
+        if (!argv[i]) continue;
+        if (std::strcmp(argv[i], "--env") == 0 && i + 1 < argc) {
+            applyEnvAssignment(argv[++i]);
+        } else if (std::strncmp(argv[i], "--env=", 6) == 0) {
+            applyEnvAssignment(argv[i] + 6);
+        }
+    }
+}
 
 inline bool hwVideoDecodeRequested(int argc, char *const *argv, const char *envValue)
 {

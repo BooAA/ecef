@@ -90,6 +90,31 @@ int main()
         CHECK(ecef::mergeFeatureList("", "A,B") == "A,B");
         CHECK(ecef::mergeFeatureList("A,B", "") == "A,B");
     }
+    {
+        unsetenv("ECEF_TEST_EXTRA_A");
+        unsetenv("ECEF_TEST_EXTRA_B");
+        CHECK(!ecef::applyEnvAssignment(nullptr));
+        CHECK(!ecef::applyEnvAssignment(""));
+        CHECK(!ecef::applyEnvAssignment("NOEQUALS"));
+        CHECK(!ecef::applyEnvAssignment("=emptykey"));
+
+        char arg0[] = "ecef-host";
+        char arg1[] = "--env";
+        char arg2[] = "ECEF_TEST_EXTRA_A=@im=fcitx";
+        char arg3[] = "--env=ECEF_TEST_EXTRA_B=fcitx";
+        char arg4[] = "--env=ECEF_TEST_EXTRA_EMPTY=";
+        char *argv[] = {arg0, arg1, arg2, arg3, arg4};
+        ecef::applyEnvArgs(5, argv);
+        const char *va = std::getenv("ECEF_TEST_EXTRA_A");
+        const char *vb = std::getenv("ECEF_TEST_EXTRA_B");
+        const char *vc = std::getenv("ECEF_TEST_EXTRA_EMPTY");
+        CHECK(va && std::string(va) == "@im=fcitx");
+        CHECK(vb && std::string(vb) == "fcitx");
+        CHECK(vc && std::string(vc) == "");
+        unsetenv("ECEF_TEST_EXTRA_A");
+        unsetenv("ECEF_TEST_EXTRA_B");
+        unsetenv("ECEF_TEST_EXTRA_EMPTY");
+    }
     std::printf("ecef-chromium-flags-test: PASS\n");
     return 0;
 }

@@ -267,6 +267,16 @@
   :type '(repeat string)
   :group 'ecef)
 
+(defcustom ecef-host-extra-env nil
+  "Extra environment variables passed when starting `ecef-host'.
+Each element is a \"KEY=VALUE\" string (for example
+\"XMODIFIERS=@im=fcitx\" or \"GTK_IM_MODULE=fcitx\").  Entries are
+merged without modifying Emacs's own `process-environment', letting X11
+Emacs isolate IM variables from libX11.  Takes effect when `ecef-host'
+\(re)starts, e.g. after \\[ecef-stop]."
+  :type '(repeat string)
+  :group 'ecef)
+
 (defcustom ecef-hardware-video-decode 'auto
   "Whether `ecef-host' uses VA-API hardware video decoding.
 `auto' (the default) and t enable it (Chromium's
@@ -369,6 +379,24 @@ Takes effect when `ecef-host' (re)starts, e.g. after \\[ecef-stop]."
           (seq-find #'ecef--valid-widevine-cdm-dir-p candidates)))))
    (t nil)))
 
+(defun ecef--split-env-entry (entry)
+  "Split \"KEY=VALUE\" ENTRY into (KEY . VALUE), or nil if invalid."
+  (when (stringp entry)
+    (let ((eq-pos (string-search "=" entry)))
+      (when (and eq-pos (> eq-pos 0)
+                 (not (string-search "\0" entry)))
+        (cons (substring entry 0 eq-pos)
+              (substring entry (1+ eq-pos)))))))
+
+(defun ecef--host-process-environment (&optional base-env)
+  "Return `process-environment' with `ecef-host-extra-env' merged in.
+BASE-ENV defaults to `process-environment' and is never mutated in place."
+  (let ((process-environment (copy-sequence (or base-env process-environment))))
+    (dolist (entry ecef-host-extra-env)
+      (when-let* ((kv (ecef--split-env-entry entry)))
+        (setenv (car kv) (cdr kv))))
+    process-environment))
+
 (defun ecef--host-start-args ()
   "Return the argument list for starting `ecef-host'."
   (when ecef-allow-no-sandbox
@@ -389,6 +417,14 @@ Takes effect when `ecef-host' (re)starts, e.g. after \\[ecef-stop]."
             (and ecef-host-log-file
                  (list (concat "--log-file="
                                (expand-file-name ecef-host-log-file))))
+            ;; WHY: `ecef-module-start' spawns `ecef-host' using C `environ',
+            ;; so also pass extra env entries via `--env=' for `ecef-host'
+            ;; to apply before reading IM/session vars.
+            (delq nil
+                  (mapcar (lambda (entry)
+                            (when (ecef--split-env-entry entry)
+                              (concat "--env=" entry)))
+                          ecef-host-extra-env))
             ecef-host-args)))
 
 (defcustom ecef-embed-mode 'auto
@@ -1038,7 +1074,8 @@ turned into a search using `ecef-search-url', falling back to
     (when (memq state '(idle failed))
       (setq ecef--host-ready nil
             ecef--gpu-failed-reason nil)
-      (let ((args (ecef--host-start-args)))
+      (let ((process-environment (ecef--host-process-environment))
+            (args (ecef--host-start-args)))
         (unless (ecef-module-start ecef-host-program args)
           (error "Failed to start ecef host: %s" ecef-host-program)))
       (ecef--send-keys))))
