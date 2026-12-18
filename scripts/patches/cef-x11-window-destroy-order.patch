@@ -1,0 +1,84 @@
+# ecef CEF engine patch: cef-x11-window-destroy-order.patch
+#
+# Problem:
+#   Closing X11 browser views in CEF Alloy mode permanently leaks 1 X11
+#   `GLXServerIDRes` resource per closed view inside `ecef-helper --type=gpu-process`
+#   (measured: +10 GLXServerIDRes across 10 blank views; +132.8 / +21.25% in 60m
+#   soak@xfwm4; +45.0 / +11.05% in 30m soak@exwm), never reclaimed on idle until
+#   the GPU process exits.
+#
+# Root cause:
+#   In `cef/libcef/browser/native/window_x11.cc:428`, `CefWindowX11::ProcessXEvent`
+#   handles `WM_DELETE_WINDOW` by calling `connection_->DestroyWindow({xwindow_})`
+#   BEFORE `AlloyBrowserHostImpl::WindowDestroyed()` (which tears down the
+#   compositor and ANGLE's `WindowSurfaceGLX::~WindowSurfaceGLX()` ->
+#   `glXDestroyWindow(mGLXWindow)`). When the underlying X11 `Window` is
+#   destroyed first, Xorg/Xwayland rejects the subsequent `X_GLXDestroyWindow`
+#   with `GLXBadDrawable` (req=150 minor=32 err=168) and leaves the
+#   `GLXServerIDRes` permanently allocated on the X server (verified with a
+#   standalone 15-line X11/GLX C reproducer: `glxfirst` leaks 0, `winfirst`
+#   leaks 10/10 `GLXServerIDRes`).
+#
+# Chrome comparison:
+#   Google Chrome 159 (`--ozone-platform=x11`) does NOT leak `GLXServerIDRes`
+#   when opening and closing X11 windows because Chrome destroys the compositor
+#   / `WindowSurfaceGLX` (`glXDestroyWindow`) before calling `XDestroyWindow`.
+#
+# Why non-patch alternatives fail:
+#   `CefWindowX11` owns `xwindow_` internally inside `libcef.so` and executes
+#   `connection_->DestroyWindow({xwindow_})` immediately upon `WM_DELETE_WINDOW`
+#   sent by `CefBrowserHost::CloseBrowser(true)`. `ecef-host` already defers
+#   destroying its own `containerXid_` until `xwindow_` is gone, so no host-side
+#   workaround can reorder `CefWindowX11`'s own `DestroyWindow` vs
+#   `WindowDestroyed()`.
+#
+# Realistic user impact:
+#   Medium-High in long-lived X11/Xwayland Emacs sessions opening and closing
+#   many browser buffers (unbounded X server `GLXServerIDRes` growth until XID
+#   exhaustion or GPU process restart).
+#
+# Upstream status:
+#   Unfixed in CEF 158.0.7 (`89004482e`, tip branch as of Dec 2026); searched
+#   `chromiumembedded/cef` issues/commits for `CefWindowX11` + `DestroyWindow` /
+#   `WindowDestroyed` / `GLXBadDrawable` — no upstream fix or PR exists.
+#   Not yet upstreamed.
+#
+# Drop condition:
+#   Drop once upstream CEF's `CefWindowX11::ProcessXEvent` destroys the browser
+#   / compositor (`WindowDestroyed()`) before calling `DestroyWindow({xwindow_})`.
+#
+# Target repository: cef/ (CEF 158.0.7+g8900448+chromium-158.0.8127.108)
+diff --git a/libcef/browser/native/window_x11.cc b/libcef/browser/native/window_x11.cc
+index 1111111..2222222 100644
+--- a/libcef/browser/native/window_x11.cc
++++ b/libcef/browser/native/window_x11.cc
+@@ -425,16 +425,28 @@ void CefWindowX11::ProcessXEvent(const x11::Event& event) {
+         // We have received a close message from the window manager.
+         if (!browser_ || browser_->TryCloseBrowser()) {
+           // Allow the close.
+-          connection_->DestroyWindow({xwindow_});
++          // Synchronously tear down DesktopWindowTreeHostLinux (running
++          // DestroyCompositor() -> glXDestroyWindow() before closing its child
++          // X11Window) while xwindow_ is still alive, so destroying xwindow_
++          // does not invalidate ANGLE's GLXWindow and leak GLXServerIDRes.
++          if (auto* host = GetHost()) {
++            host->CloseNow();
++          }
++          auto win = xwindow_;
++          auto* conn = connection_.get();
+           xwindow_ = x11::Window::None;
+ 
+           if (browser_) {
+             // Force the browser to be destroyed and release the reference
+-            // added in PlatformCreateWindow().
++            // added in PlatformCreateWindow().
+             AlloyBrowserHostImpl::FromBaseChecked(browser_)->WindowDestroyed();
+           }
+ 
++          if (win != x11::Window::None) {
++            conn->DestroyWindow({win});
++          }
++
+           delete this;
+         }
+       } else if (protocol == x11::GetAtom(kNetWMPing)) {

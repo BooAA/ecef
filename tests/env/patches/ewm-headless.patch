@@ -1,0 +1,446 @@
+EWM headless runtime for the ecef test harness.
+
+Applies to: https://github.com/ezemtsov/ewm at 3e836e81c12a313d4deab5f9dfb5622242b02b4f
+            (EWM_COMMIT in tests/env/versions.mk)
+Applied by: tests/env/test-emacs.sh ewm   (`make test-emacs-ewm`)
+
+WHY: EWM normally takes over a DRM device and a seat (TTY + DRM master),
+which a test run cannot do next to a running desktop or on a cloud VM.
+This patch adds EWM_BACKEND=headless: the real EWM compositor, Wayland
+socket and input pipeline run unchanged, but output goes to an offscreen
+GlesRenderer on a render node (/dev/dri/renderD*), so it is still GPU
+rendered (ecef never falls back to software). It also exports two test
+hooks to Lisp: `ewm-headless-key' (inject an evdev key, so keyboard
+routing is exercised through EWM's real xkb/focus path) and
+`ewm-headless-screenshot' (dump the composited output to a PPM file for
+pixel checks). Without EWM_BACKEND=headless the module behaves exactly
+like upstream.
+
+Not upstream: it is test-only infrastructure. Bumping EWM_COMMIT requires
+re-checking that this applies (`git apply --check`) and a green
+ewm-real / ewm-real-pwayl run.
+
+Everything above the first "diff --git" line is ignored by `git apply`.
+
+diff --git a/compositor/src/backend/headless_run.rs b/compositor/src/backend/headless_run.rs
+new file mode 100644
+index 0000000..6e1efdf
+--- /dev/null
++++ b/compositor/src/backend/headless_run.rs
+@@ -0,0 +1,354 @@
++//! Headless runtime runner for EWM (EWM_BACKEND=headless).
++//! Runs the real EWM compositor, Wayland socket, offscreen GlesRenderer, and
++//! input pipeline without requiring a TTY or DRM master.
++
++use std::collections::HashMap;
++use std::path::PathBuf;
++use std::sync::{Mutex, OnceLock, mpsc};
++use std::time::Duration;
++
++use anyhow::Context as _;
++use smithay::backend::allocator::Fourcc;
++use smithay::backend::drm::{DrmNode, NodeType};
++use smithay::backend::egl::{EGLContext, EGLDevice, EGLDisplay};
++use smithay::backend::input::{
++    Device, DeviceCapability, Event as InputEventTrait, InputBackend, InputEvent, InputTime, KeyState,
++    KeyboardKeyEvent, UnusedEvent,
++};
++use smithay::backend::renderer::gles::GlesRenderer;
++use smithay::backend::renderer::{Bind, ExportMem, ImportDma};
++use smithay::reexports::calloop::EventLoop;
++use smithay::reexports::calloop::channel::{Sender, channel};
++use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
++use smithay::reexports::wayland_server::Display;
++use smithay::utils::{Physical, Rectangle, Scale, Size, Transform};
++use smithay::wayland::dmabuf::{DmabufFeedbackBuilder, DmabufGlobal};
++use tracing::{info, warn};
++
++use crate::backend::{Backend, HeadlessBackend};
++use crate::cursor::CursorTextureCache;
++use crate::input::EwmInputDevice;
++use crate::render::collect_render_elements_for_output;
++use crate::render_helpers::render_to_texture;
++use crate::{Event, Ewm, State};
++
++pub enum HeadlessCmd {
++    Key {
++        keycode: u32,
++        pressed: bool,
++    },
++    Screenshot {
++        path: PathBuf,
++        reply: mpsc::SyncSender<Result<(), String>>,
++    },
++}
++
++static CMD_TX: OnceLock<Mutex<Option<Sender<HeadlessCmd>>>> = OnceLock::new();
++
++pub fn send_cmd(cmd: HeadlessCmd) -> Result<(), String> {
++    let guard = CMD_TX
++        .get_or_init(|| Mutex::new(None))
++        .lock()
++        .map_err(|e| e.to_string())?;
++    let tx = guard
++        .as_ref()
++        .ok_or_else(|| "headless backend not running".to_string())?;
++    tx.send(cmd).map_err(|e| e.to_string())
++}
++
++#[derive(Clone, Default, PartialEq, Eq, Hash)]
++struct HeadlessDevice;
++
++impl Device for HeadlessDevice {
++    fn id(&self) -> String {
++        "headless-kbd".into()
++    }
++    fn name(&self) -> String {
++        "headless-kbd".into()
++    }
++    fn has_capability(&self, capability: DeviceCapability) -> bool {
++        matches!(capability, DeviceCapability::Keyboard)
++    }
++    fn usb_id(&self) -> Option<(u32, u32)> {
++        None
++    }
++    fn syspath(&self) -> Option<PathBuf> {
++        None
++    }
++}
++
++impl EwmInputDevice for HeadlessDevice {}
++
++struct HeadlessKeyEvent {
++    keycode: u32,
++    state: KeyState,
++    time: u64,
++}
++
++impl InputEventTrait<HeadlessInputBackend> for HeadlessKeyEvent {
++    fn time(&self) -> InputTime {
++        InputTime::from_millis(self.time as u32)
++    }
++    fn device(&self) -> HeadlessDevice {
++        HeadlessDevice
++    }
++}
++
++impl KeyboardKeyEvent<HeadlessInputBackend> for HeadlessKeyEvent {
++    fn key_code(&self) -> smithay::backend::input::Keycode {
++        smithay::backend::input::Keycode::new(self.keycode + 8)
++    }
++    fn state(&self) -> KeyState {
++        self.state
++    }
++    fn count(&self) -> u32 {
++        1
++    }
++}
++
++struct HeadlessInputBackend;
++
++impl InputBackend for HeadlessInputBackend {
++    type Device = HeadlessDevice;
++    type KeyboardKeyEvent = HeadlessKeyEvent;
++    type PointerAxisEvent = UnusedEvent;
++    type PointerButtonEvent = UnusedEvent;
++    type PointerMotionEvent = UnusedEvent;
++    type PointerMotionAbsoluteEvent = UnusedEvent;
++    type GestureSwipeBeginEvent = UnusedEvent;
++    type GestureSwipeUpdateEvent = UnusedEvent;
++    type GestureSwipeEndEvent = UnusedEvent;
++    type GesturePinchBeginEvent = UnusedEvent;
++    type GesturePinchUpdateEvent = UnusedEvent;
++    type GesturePinchEndEvent = UnusedEvent;
++    type GestureHoldBeginEvent = UnusedEvent;
++    type GestureHoldEndEvent = UnusedEvent;
++    type TouchDownEvent = UnusedEvent;
++    type TouchUpEvent = UnusedEvent;
++    type TouchMotionEvent = UnusedEvent;
++    type TouchCancelEvent = UnusedEvent;
++    type TouchFrameEvent = UnusedEvent;
++    type TabletToolAxisEvent = UnusedEvent;
++    type TabletToolProximityEvent = UnusedEvent;
++    type TabletToolTipEvent = UnusedEvent;
++    type TabletToolButtonEvent = UnusedEvent;
++    type SwitchToggleEvent = UnusedEvent;
++    type SpecialEvent = UnusedEvent;
++}
++
++fn init_offscreen_renderer(
++    ewm: &mut Ewm,
++    display_handle: &smithay::reexports::wayland_server::DisplayHandle,
++) -> (Option<GlesRenderer>, Option<DmabufGlobal>) {
++    let devices = match EGLDevice::enumerate() {
++        Ok(d) => d.collect::<Vec<_>>(),
++        Err(e) => {
++            warn!("EGLDevice::enumerate failed: {e}");
++            return (None, None);
++        }
++    };
++    for dev in devices {
++        let drm_path = dev.drm_device_path().ok();
++        let Ok(egl_display) = (unsafe { EGLDisplay::new(dev) }) else {
++            continue;
++        };
++        let Ok(ctx) = EGLContext::new(&egl_display) else {
++            continue;
++        };
++        let Ok(renderer) = (unsafe { GlesRenderer::new(ctx) }) else {
++            continue;
++        };
++        let mut dmabuf_global = None;
++        if let Some(path) = drm_path
++            && let Ok(node) = DrmNode::from_path(&path)
++        {
++            let render_node = node
++                .node_with_type(NodeType::Render)
++                .and_then(Result::ok)
++                .unwrap_or(node);
++            let formats = renderer.dmabuf_formats().clone();
++            if let Ok(fb) = DmabufFeedbackBuilder::new(render_node.dev_id(), formats).build() {
++                dmabuf_global = Some(
++                    ewm.dmabuf_state
++                        .create_global_with_default_feedback::<State>(display_handle, &fb),
++                );
++                info!("Headless offscreen GlesRenderer + dmabuf on {:?}", path);
++            }
++        }
++        return (Some(renderer), dmabuf_global);
++    }
++    warn!("No usable EGLDevice for headless offscreen renderer");
++    (None, None)
++}
++
++fn capture_ppm(
++    state: &mut State,
++    renderer: &mut GlesRenderer,
++    cursor_cache: &CursorTextureCache,
++    path: &std::path::Path,
++) -> Result<(), String> {
++    let output = state
++        .ewm
++        .sorted_outputs
++        .first()
++        .cloned()
++        .ok_or_else(|| "no active output".to_string())?;
++    let mode = output
++        .current_mode()
++        .ok_or_else(|| "output has no mode".to_string())?;
++    let size: Size<i32, Physical> = mode.size;
++    let scale = Scale::from(output.current_scale().fractional_scale());
++    state.ewm.update_render_elements(&output);
++    let (elements, _) =
++        collect_render_elements_for_output(&state.ewm, renderer, cursor_cache, &output, false);
++    let (mut texture, _) = render_to_texture(
++        renderer,
++        size,
++        scale,
++        Transform::Normal,
++        Fourcc::Xrgb8888,
++        elements.into_iter().rev(),
++    )
++    .map_err(|e| format!("render_to_texture: {e:#}"))?;
++    let buf_size = size.to_logical(1).to_buffer(1, Transform::Normal);
++    let target = renderer
++        .bind(&mut texture)
++        .map_err(|e| format!("bind: {e}"))?;
++    let mapping = renderer
++        .copy_framebuffer(&target, Rectangle::from_size(buf_size), Fourcc::Xrgb8888)
++        .map_err(|e| format!("copy_framebuffer: {e}"))?;
++    let bytes = renderer
++        .map_texture(&mapping)
++        .map_err(|e| format!("map_texture: {e}"))?;
++    let w = size.w as usize;
++    let h = size.h as usize;
++    let mut out = Vec::with_capacity(32 + w * h * 3);
++    out.extend_from_slice(format!("P6\n{w} {h}\n255\n").as_bytes());
++    // Xrgb8888 in little-endian memory is [B, G, R, X].
++    for px in bytes.chunks_exact(4) {
++        out.push(px[2]);
++        out.push(px[1]);
++        out.push(px[0]);
++    }
++    std::fs::write(path, &out).map_err(|e| format!("write ppm: {e}"))
++}
++
++pub fn run_headless(cursor: crate::config::Cursor) -> anyhow::Result<()> {
++    info!("Starting EWM with headless backend (module mode)");
++    let cursor_config = cursor.resolve();
++    cursor_config.apply_env();
++
++    let mut event_loop: EventLoop<State> = EventLoop::try_new()?;
++    let display: Display<State> = Display::new()?;
++    let display_handle = display.handle();
++    display_handle.set_default_max_buffer_size(1024 * 1024);
++
++    let socket_name = Ewm::init_wayland_listener(display, &event_loop.handle())?;
++    let socket_name_str = socket_name.to_string_lossy().to_string();
++    info!("Headless Wayland socket: {socket_name_str}");
++
++    let mut ewm = Ewm::new(display_handle.clone(), event_loop.handle(), true, cursor);
++    let (mut renderer, _dmabuf_global) = init_offscreen_renderer(&mut ewm, &display_handle);
++    let cursor_cache = CursorTextureCache::default();
++
++    // Export WAYLAND_DISPLAY before the outputs, as the DRM backend does:
++    // pwayl Emacs opens its display (Lisp getenv) when EWM makes the first frame.
++    let mut env_vars = HashMap::<String, String>::from([
++        ("WAYLAND_DISPLAY".into(), socket_name_str),
++        ("XDG_CURRENT_DESKTOP".into(), "ewm".into()),
++        ("XDG_SESSION_TYPE".into(), "wayland".into()),
++    ]);
++    env_vars.extend(cursor_config.env_vars());
++    unsafe {
++        std::env::remove_var("DISPLAY");
++        for (k, v) in &env_vars {
++            std::env::set_var(k, v);
++        }
++    }
++    ewm.queue_event(Event::Environment { vars: env_vars });
++
++    let mut headless = HeadlessBackend::new();
++    headless.add_output("HEADLESS-1", 1280, 1024, &mut ewm);
++    ewm.queue_event(Event::OutputsComplete);
++
++    let mut state = State {
++        backend: Backend::Headless(headless),
++        ewm,
++    };
++
++    let loop_signal = event_loop.get_signal();
++    state.ewm.set_stop_signal(loop_signal.clone());
++    let _ = crate::module::LOOP_SIGNAL.set(loop_signal);
++
++    let (tx, rx) = channel::<HeadlessCmd>();
++    *CMD_TX.get_or_init(|| Mutex::new(None)).lock().unwrap() = Some(tx);
++
++    let mut time_ms: u64 = 1;
++    event_loop
++        .handle()
++        .insert_source(rx, move |evt, _, state| {
++            let smithay::reexports::calloop::channel::Event::Msg(cmd) = evt else {
++                return;
++            };
++            match cmd {
++                HeadlessCmd::Key { keycode, pressed } => {
++                    time_ms = time_ms.wrapping_add(10);
++                    let ev = HeadlessKeyEvent {
++                        keycode,
++                        state: if pressed {
++                            KeyState::Pressed
++                        } else {
++                            KeyState::Released
++                        },
++                        time: time_ms,
++                    };
++                    state.process_input_event::<HeadlessInputBackend>(InputEvent::Keyboard { event: ev });
++                }
++                HeadlessCmd::Screenshot { path, reply } => {
++                    let res = match renderer.as_mut() {
++                        Some(r) => capture_ppm(state, r, &cursor_cache, &path),
++                        None => Err("no offscreen GlesRenderer available".into()),
++                    };
++                    let _ = reply.send(res);
++                }
++            }
++        })
++        .map_err(|e| e.error)?;
++
++    // Virtual 60Hz VBlank timer: deliver pending wl_surface.frame callbacks
++    // so Wayland clients (e.g. wpe-platform-wayland) are not starved waiting
++    // for frame completion after committing a buffer.
++    event_loop
++        .handle()
++        .insert_source(
++            Timer::from_duration(Duration::from_millis(16)),
++            |_, _, state| {
++                if let Some(output) = state.ewm.sorted_outputs.first().cloned() {
++                    if let Some(os) = state.ewm.output_state.get_mut(&output) {
++                        os.frame_callback_sequence = os.frame_callback_sequence.wrapping_add(1);
++                    }
++                    let time = crate::protocols::screencopy::get_monotonic_time();
++                    for (_, window) in state.ewm.windows() {
++                        window.send_frame(&output, time, Some(Duration::ZERO), |_, _| {
++                            Some(output.clone())
++                        });
++                    }
++                }
++                TimeoutAction::ToDuration(Duration::from_millis(16))
++            },
++        )
++        .map_err(|e| e.error)?;
++
++    state.ewm.queue_event(Event::Ready);
++    state.ewm.set_emacs_pid(std::process::id());
++    state.refresh_and_flush_clients();
++
++    event_loop
++        .run(None, &mut state, |state| {
++            state.refresh_and_flush_clients();
++        })
++        .context("Headless event loop error")?;
++
++    *CMD_TX.get_or_init(|| Mutex::new(None)).lock().unwrap() = None;
++    Ok(())
++}
+diff --git a/compositor/src/backend/mod.rs b/compositor/src/backend/mod.rs
+index c516877..0f94d45 100644
+--- a/compositor/src/backend/mod.rs
++++ b/compositor/src/backend/mod.rs
+@@ -19,6 +19,7 @@
+ 
+ pub mod drm;
+ pub mod headless;
++pub mod headless_run;
+ 
+ use std::collections::HashMap;
+ use std::sync::{Arc, Mutex};
+diff --git a/compositor/src/module.rs b/compositor/src/module.rs
+index 3bfc2a5..e5d2bfa 100644
+--- a/compositor/src/module.rs
++++ b/compositor/src/module.rs
+@@ -1063,7 +1063,13 @@ fn start(cursor_theme: Option<String>, cursor_size: i64) -> Result<bool> {
+             tracing::info!("Compositor thread starting");
+ 
+             // Catch panics so they don't crash Emacs
+-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_drm(cursor)));
++            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
++                if std::env::var("EWM_BACKEND").as_deref() == Ok("headless") {
++                    crate::backend::headless_run::run_headless(cursor)
++                } else {
++                    run_drm(cursor)
++                }
++            }));
+ 
+             match result {
+                 Ok(Ok(())) => {
+@@ -2023,3 +2029,30 @@ mod tests {
+         assert!(!state.is_active());
+     }
+ }
++
++
++/// Inject a key event (evdev keycode) into the headless compositor.
++#[defun]
++fn headless_key(keycode: i64, pressed: Value<'_>) -> Result<bool> {
++    crate::backend::headless_run::send_cmd(crate::backend::headless_run::HeadlessCmd::Key {
++        keycode: keycode as u32,
++        pressed: pressed.is_not_nil(),
++    })
++    .map_err(anyhow::Error::msg)?;
++    Ok(true)
++}
++
++/// Capture the headless compositor output to a PPM file at PATH.
++#[defun]
++fn headless_screenshot(path: String) -> Result<bool> {
++    let (tx, rx) = std::sync::mpsc::sync_channel(1);
++    crate::backend::headless_run::send_cmd(crate::backend::headless_run::HeadlessCmd::Screenshot {
++        path: std::path::PathBuf::from(path),
++        reply: tx,
++    })
++    .map_err(anyhow::Error::msg)?;
++    rx.recv_timeout(std::time::Duration::from_secs(10))
++        .map_err(|e| anyhow::anyhow!("screenshot timeout: {e}"))?
++        .map_err(anyhow::Error::msg)?;
++    Ok(true)
++}

@@ -1,0 +1,199 @@
+# ecef CEF engine patch: cef-audible-state.patch
+#
+# Problem:
+#   Hidden tabs playing audio (<audio>, <video>, Web Audio API / AudioContext,
+#   or WebRTC call audio) must NOT be frozen when backgrounded, and the Emacs
+#   mode-line must reflect live audible state (matching standard desktop browsers).
+#
+# Root cause:
+#   CEF 158's AlloyBrowserHostImpl already observes
+#   content::WebContentsObserver::OnAudioStateChanged(bool audible) with a 2s
+#   kRecentlyAudibleTimeout debounce (alloy_browser_host_impl.cc:1156-1182) and
+#   WebContentsObserver::MediaStartedPlaying / MediaStoppedPlaying,
+#   but only uses OnAudioStateChanged internally to start/stop CefAudioHandler
+#   (which captures and replaces speaker audio output). CEF does not expose
+#   audible state or active playing-media state on CefDisplayHandler or
+#   CefBrowserHost.
+#
+# Why non-patch alternatives fail:
+#   1. CefAudioHandler intercepts and silences normal speaker playback (not a
+#      passive observer).
+#   2. Monkeypatching window.AudioContext / <audio> / <video> in page world 0
+#      or polling active media elements via DevTools/JS is observable, misses
+#      WebRTC/cross-origin state or costs extra IPC wakeups, and violates
+#      browser-side hidden playing-media exemption.
+#   3. Chromium's browser-side WebContentsObserver (`OnAudioStateChanged`,
+#      `MediaStartedPlaying`, `MediaStoppedPlaying`) is the single
+#      authoritative signal covering all audio and muted/unmuted video/WebRTC
+#      media players across all frames.
+#
+# Chrome comparison:
+#   Chrome natively tracks audible state (tab speaker indicator) and active
+#   media playback (to exempt playing audio/muted video from background
+#   freezing). Verified in CEF 158.0.7 (`89004482e`): `AlloyBrowserHostImpl`
+#   already observes `OnAudioStateChanged` but only wires it to `CefAudioHandler`.
+#
+# Realistic user impact:
+#   High (mode-line audible indicator + hidden playing-media exemption).
+#
+# Upstream status:
+#   CEF Issue #4333 / PR #4335 proposed `CefDisplayHandler::OnAudioStateChange`,
+#   but it is not in CEF 158.0.7 (`89004482e`) and does not cover
+#   `OnMediaPlayingChanged` (muted video). Follows CEF's
+#   `CefDisplayHandler::OnMediaAccessChange` pattern. Run `tools/translator.sh`
+#   after applying so C API & libcef_dll wrappers are regenerated cleanly.
+#
+# Drop condition:
+#   Drop once upstream CEF exposes CefDisplayHandler::OnAudioStateChanged and
+#   OnMediaPlayingChanged (or equivalent passive media-state observers) in a
+#   release we adopt.
+#
+# Target repository: cef/ (CEF 158.0.7+g8900448+chromium-158.0.8127.108)
+diff --git a/include/cef_display_handler.h b/include/cef_display_handler.h
+index 5ba8049..79048d5 100644
+--- a/include/cef_display_handler.h
++++ b/include/cef_display_handler.h
+@@ -164,6 +164,23 @@ class CefDisplayHandler : public virtual CefBaseRefCounted {
+                                    bool has_video_access,
+                                    bool has_audio_access) {}
+ 
++  ///
++  /// Called when the browser's audible state (recently audible, covering
++  /// HTMLMediaElement, WebAudio, and WebRTC audio) has changed.
++  ///
++  /*--cef()--*/
++  virtual void OnAudioStateChanged(CefRefPtr<CefBrowser> browser,
++                                   bool audible) {}
++
++  ///
++  /// Called when the browser's active playing-media state changes (true when at
++  /// least one media player is actively playing, including muted video; false
++  /// when all players have paused, ended, or stopped).
++  ///
++  /*--cef()--*/
++  virtual void OnMediaPlayingChanged(CefRefPtr<CefBrowser> browser,
++                                     bool playing) {}
++
+ #if CEF_API_ADDED(13700)
+   ///
+   /// Called when JavaScript is requesting new bounds via window.moveTo/By() or
+diff --git a/libcef/browser/alloy/alloy_browser_host_impl.cc b/libcef/browser/alloy/alloy_browser_host_impl.cc
+index 83bbddd..d023bf4 100644
+--- a/libcef/browser/alloy/alloy_browser_host_impl.cc
++++ b/libcef/browser/alloy/alloy_browser_host_impl.cc
+@@ -1159,8 +1159,16 @@ void AlloyBrowserHostImpl::OnAudioStateChanged(bool audible) {
+       recently_audible_timer_->Stop();
+     }
+ 
++    if (!is_recently_audible_) {
++      is_recently_audible_ = true;
++      if (client_) {
++        if (auto handler = client_->GetDisplayHandler()) {
++          handler->OnAudioStateChanged(this, true);
++        }
++      }
++    }
+     StartAudioCapturer();
+-  } else if (audio_capturer_) {
++  } else if (audio_capturer_ || is_recently_audible_) {
+     if (!recently_audible_timer_) {
+       recently_audible_timer_ = std::make_unique<base::OneShotTimer>();
+     }
+@@ -1178,6 +1186,39 @@ void AlloyBrowserHostImpl::OnAudioStateChanged(bool audible) {
+ 
+ void AlloyBrowserHostImpl::OnRecentlyAudibleTimerFired() {
+   audio_capturer_.reset();
++  if (is_recently_audible_) {
++    is_recently_audible_ = false;
++    if (client_) {
++      if (auto handler = client_->GetDisplayHandler()) {
++        handler->OnAudioStateChanged(this, false);
++      }
++    }
++  }
++}
++
++void AlloyBrowserHostImpl::MediaStartedPlaying(
++    const MediaPlayerInfo& /*video_type*/,
++    const content::MediaPlayerId& id) {
++  const bool was_playing = !active_media_players_.empty();
++  active_media_players_.insert(id);
++  if (!was_playing && client_) {
++    if (auto handler = client_->GetDisplayHandler()) {
++      handler->OnMediaPlayingChanged(this, true);
++    }
++  }
++}
++
++void AlloyBrowserHostImpl::MediaStoppedPlaying(
++    const MediaPlayerInfo& /*video_type*/,
++    const content::MediaPlayerId& id,
++    content::WebContentsObserver::MediaStoppedReason /*reason*/) {
++  if (active_media_players_.erase(id) > 0 && active_media_players_.empty()) {
++    if (client_) {
++      if (auto handler = client_->GetDisplayHandler()) {
++        handler->OnMediaPlayingChanged(this, false);
++      }
++    }
++  }
+ }
+ 
+ void AlloyBrowserHostImpl::AccessibilityEventReceived(
+@@ -1206,6 +1247,15 @@ void AlloyBrowserHostImpl::AccessibilityLocationChangesReceived(
+ }
+ 
+ void AlloyBrowserHostImpl::WebContentsDestroyed() {
++  if (!active_media_players_.empty()) {
++    active_media_players_.clear();
++    if (client_) {
++      if (auto handler = client_->GetDisplayHandler()) {
++        handler->OnMediaPlayingChanged(this, false);
++      }
++    }
++  }
++
+   // In case we're notified before the CefBrowserContentsDelegate,
+   // reset it first for consistent state in DestroyWebContents.
+   if (GetWebContents()) {
+diff --git a/libcef/browser/alloy/alloy_browser_host_impl.h b/libcef/browser/alloy/alloy_browser_host_impl.h
+index 90b711d..4b90505 100644
+--- a/libcef/browser/alloy/alloy_browser_host_impl.h
++++ b/libcef/browser/alloy/alloy_browser_host_impl.h
+@@ -8,6 +8,7 @@
+ #pragma once
+ 
+ #include <map>
++#include <set>
+ #include <string>
+ #include <vector>
+ 
+@@ -22,6 +23,7 @@
+ #include "cef/libcef/browser/menu_manager.h"
+ #include "cef/libcef/browser/request_context_impl.h"
+ #include "content/public/browser/global_routing_id.h"
++#include "content/public/browser/media_player_id.h"
+ #include "content/public/browser/web_contents.h"
+ #include "content/public/browser/web_contents_delegate.h"
+ #include "content/public/browser/web_contents_observer.h"
+@@ -270,6 +272,12 @@ class AlloyBrowserHostImpl : public CefBrowserHostBase,
+   // content::WebContentsObserver methods.
+   using content::WebContentsObserver::BeforeUnloadFired;
+   void OnAudioStateChanged(bool audible) override;
++  void MediaStartedPlaying(const MediaPlayerInfo& video_type,
++                           const content::MediaPlayerId& id) override;
++  void MediaStoppedPlaying(
++      const MediaPlayerInfo& video_type,
++      const content::MediaPlayerId& id,
++      content::WebContentsObserver::MediaStoppedReason reason) override;
+   void AccessibilityEventReceived(
+       const ui::AXUpdatesAndEvents& details) override;
+   void AccessibilityLocationChangesReceived(
+@@ -327,6 +335,8 @@ class AlloyBrowserHostImpl : public CefBrowserHostBase,
+   // starts running when a tab stops being audible, and is canceled if it starts
+   // being audible again before it fires.
+   std::unique_ptr<base::OneShotTimer> recently_audible_timer_;
++  bool is_recently_audible_ = false;
++  std::set<content::MediaPlayerId> active_media_players_;
+ };
+ 
+ #endif  // CEF_LIBCEF_BROWSER_ALLOY_ALLOY_BROWSER_HOST_IMPL_H_

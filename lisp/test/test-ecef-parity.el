@@ -1,0 +1,205 @@
+;;; test-ecef-parity.el --- ERT tests for ecef keymap and commands -*- lexical-binding: t; -*-
+
+;; Copyright (C) 2026 ecef contributors
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Commentary:
+;; Verifies `ecef-page-mode-map' keybindings,
+;; `ecef-unfocus-keys' default, navigation/buffer commands, `ecef-hints-hover',
+;; `ecef-focus-input', and all five public hooks.
+
+;;; Code:
+
+(require 'ert)
+(require 'cl-lib)
+
+(defconst ecef-parity-test--dir
+  (file-name-directory (or load-file-name buffer-file-name default-directory)))
+
+(add-to-list 'load-path (expand-file-name ".." ecef-parity-test--dir))
+(require 'ecef)
+(require 'ecef-hints)
+
+(defun ecef-parity-test--flatten-map (map &optional prefix)
+  "Return sorted alist of (KEY-DESC . COMMAND) for all bindings in MAP.
+PREFIX is the accumulated event vector for sub-keymaps."
+  (let ((acc nil))
+    (map-keymap
+     (lambda (ev def)
+       (let ((seq (vconcat prefix (vector ev))))
+         (cond
+          ((keymapp def)
+           (setq acc (nconc (ecef-parity-test--flatten-map def seq) acc)))
+          (def
+           (push (cons (key-description seq) def) acc)))))
+     map)
+    (sort acc (lambda (a b) (string< (car a) (car b))))))
+
+(ert-deftest ecef-test-parity-keymap-diff ()
+  "Verify core bindings and conditional `<escape>' in `ecef-page-mode-map'.
+The `[escape]' menu-item binding to `ecef-exit-fullscreen' is active
+only while `ecef--fullscreen-state' is non-nil (needed for EXWM/EWM
+where only `ecef-page-mode-map' is active)."
+  (let ((ecef-flat (ecef-parity-test--flatten-map ecef-page-mode-map)))
+    (should (assoc "j" ecef-flat))
+    (should (assoc "k" ecef-flat))
+    (should (assoc "f" ecef-flat))
+    (should (assoc "F" ecef-flat))
+    (should (assoc "o" ecef-flat))
+    (should (assoc "r" ecef-flat))
+    (should (assoc "/" ecef-flat))
+    (should (assoc "<escape>" ecef-flat))
+    (let ((ecef--fullscreen-state nil))
+      (should-not (lookup-key ecef-page-mode-map [escape])))
+    (let ((ecef--fullscreen-state 'toplevel))
+      (should (eq (lookup-key ecef-page-mode-map [escape]) #'ecef-exit-fullscreen)))))
+
+(ert-deftest ecef-test-parity-unfocus-keys-default ()
+  "Default `ecef-unfocus-keys' includes both `C-g' and `<escape>'."
+  (should (equal (default-value 'ecef-unfocus-keys) '("C-g" "<escape>"))))
+
+(ert-deftest ecef-test-parity-url-and-clipboard-commands ()
+  "Test `ecef-edit-url', `ecef-open-clipboard', `ecef-url-up', `ecef-url-root'."
+  (let ((sent nil))
+    (cl-letf (((symbol-function 'ecef--send)
+               (lambda (vid type &optional plist _ser _flags)
+                 (push (list vid type plist) sent)))
+              ((symbol-function 'ecef--apply-site-user-agent) #'ignore))
+      (with-temp-buffer
+        (ecef-mode)
+        (setq ecef--id 7
+              ecef--url "https://example.com/a/b/c?x=1#frag")
+
+        ;; ecef-url-up (1 level and 2 levels)
+        (ecef-url-up 1)
+        (should (equal ecef--url "https://example.com/a/b/"))
+        (ecef-url-up 2)
+        (should (equal ecef--url "https://example.com/"))
+
+        ;; ecef-url-root
+        (setq ecef--url "https://example.com/deep/path/page.html")
+        (ecef-url-root)
+        (should (equal ecef--url "https://example.com/"))
+
+        ;; ecef-edit-url passes current URL as initial input
+        (let ((got-initial nil))
+          (cl-letf (((symbol-function 'completing-read)
+                     (lambda (_p _c &optional _pred _rm initial &rest _)
+                       (setq got-initial initial)
+                       "https://edited.example.com/")))
+            (call-interactively #'ecef-edit-url)
+            (should (equal got-initial "https://example.com/"))
+            (should (equal ecef--url "https://edited.example.com/"))))
+
+        ;; ecef-open-clipboard (current buffer and new buffer)
+        (let ((kill-ring '("https://clip.example.com/"))
+              (new-urls nil))
+          (ecef-open-clipboard)
+          (should (equal ecef--url "https://clip.example.com/"))
+          (cl-letf (((symbol-function 'ecef-new)
+                     (lambda (u) (push u new-urls))))
+            (ecef-open-clipboard-new-buffer)
+            (should (equal new-urls '("https://clip.example.com/")))))))))
+
+(ert-deftest ecef-test-parity-buffer-cycling-and-close ()
+  "Test `ecef-next-buffer', `ecef-previous-buffer', and `ecef-close'."
+  (let ((ecef--views (make-hash-table :test 'eql))
+        (ecef--buffers nil))
+    (cl-letf (((symbol-function 'ecef--send) #'ignore)
+              ((symbol-function 'ecef--install-hooks) #'ignore)
+              ((symbol-function 'ecef--remove-hooks) #'ignore))
+      (let ((b1 (ecef--create-buffer 101 "https://one.test"))
+            (b2 (ecef--create-buffer 102 "https://two.test"))
+            (b3 (ecef--create-buffer 103 "https://three.test")))
+        (unwind-protect
+            (progn
+              (should (equal (ecef--buffer-list) (list b1 b2 b3)))
+              (switch-to-buffer b1)
+              (ecef-next-buffer)
+              (should (eq (current-buffer) b2))
+              (ecef-next-buffer)
+              (should (eq (current-buffer) b3))
+              (ecef-next-buffer)
+              (should (eq (current-buffer) b1))
+              (ecef-previous-buffer)
+              (should (eq (current-buffer) b3))
+              ;; ecef-close kills without asking and removes from ecef--buffers
+              (ecef-close)
+              (should-not (buffer-live-p b3))
+              (should (equal (ecef--buffer-list) (list b1 b2))))
+          (dolist (b (list b1 b2 b3))
+            (when (buffer-live-p b)
+              (with-current-buffer b (setq ecef--id nil))
+              (kill-buffer b))))))))
+
+(ert-deftest ecef-test-parity-focus-input-and-hints-hover ()
+  "Test `ecef-focus-input' and `ecef-hints-hover'."
+  (let ((sent nil)
+        (focused nil))
+    (cl-letf (((symbol-function 'ecef--send)
+               (lambda (vid type &optional plist _ser _flags)
+                 (push (list vid type plist) sent)))
+              ((symbol-function 'ecef-insert-mode)
+               (lambda () (setq focused t)))
+              ((symbol-function 'ecef--eval-js)
+               (lambda (_vid _code &optional cb _world)
+                 (when cb (funcall cb t nil))
+                 1)))
+      (with-temp-buffer
+        (ecef-mode)
+        (setq ecef--id 9)
+        (set-window-buffer (selected-window) (current-buffer))
+        (ecef-focus-input 1)
+        (should focused)
+        ;; ecef-hints-hover activates pointer-move
+        (ecef-hints--act "hover" '(:x 120 :y 240) 9)
+        (should (cl-some (lambda (ev)
+                           (and (= (nth 0 ev) 9)
+                                (= (nth 1 ev) ecef--cmd-pointer-move)
+                                (= (plist-get (nth 2 ev) :x) 120.0)
+                                (= (plist-get (nth 2 ev) :y) 240.0)))
+                         sent))))))
+
+(ert-deftest ecef-test-parity-public-hooks ()
+  "Test all five public hooks (`ecef-new-hook', `ecef-load-finished-hook', etc.)."
+  (let ((ecef--views (make-hash-table :test 'eql))
+        (ecef--buffers nil)
+        (events nil)
+        (ecef-new-hook nil)
+        (ecef-load-finished-hook nil)
+        (ecef-title-changed-functions nil)
+        (ecef-uri-changed-functions nil)
+        (ecef-progress-changed-functions nil))
+    (add-hook 'ecef-new-hook (lambda () (push (list 'new (current-buffer)) events)))
+    (add-hook 'ecef-load-finished-hook (lambda () (push (list 'loaded (current-buffer)) events)))
+    (add-hook 'ecef-title-changed-functions (lambda (ti) (push (list 'title ti) events)))
+    (add-hook 'ecef-uri-changed-functions (lambda (u) (push (list 'uri u) events)))
+    (add-hook 'ecef-progress-changed-functions (lambda (p) (push (list 'progress p) events)))
+    (cl-letf (((symbol-function 'ecef--ensure) #'ignore)
+              ((symbol-function 'ecef--send) #'ignore)
+              ((symbol-function 'ecef--install-hooks) #'ignore)
+              ((symbol-function 'ecef--remove-hooks) #'ignore)
+              ((symbol-function 'ecef--schedule-place) #'ignore)
+              ((symbol-function 'ecef--apply-site-user-agent) #'ignore)
+              ((symbol-function 'ecef-scroll-init) #'ignore))
+      (let* ((ecef-embed-mode 'reparent)
+             (buf (ecef-new "https://hooks.test/"))
+             (vid (buffer-local-value 'ecef--id buf)))
+        (unwind-protect
+            (progn
+              (ecef--dispatch ecef--evt-title vid 0 '(:title "Hook Title"))
+              (ecef--dispatch ecef--evt-url vid 0 '(:url "https://hooks.test/final"))
+              (ecef--dispatch ecef--evt-load-progress vid 0 '(:progress 75))
+              (ecef--dispatch ecef--evt-load-state vid 0 '(:state "succeeded"))
+              (should (equal (nreverse events)
+                             (list (list 'new buf)
+                                   '(title "Hook Title")
+                                   '(uri "https://hooks.test/final")
+                                   '(progress 75)
+                                   (list 'loaded buf)))))
+          (when (buffer-live-p buf)
+            (with-current-buffer buf (setq ecef--id nil))
+            (kill-buffer buf)))))))
+
+(provide 'test-ecef-parity)
+;;; test-ecef-parity.el ends here

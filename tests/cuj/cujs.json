@@ -1,0 +1,130 @@
+{
+  "schema_version": "2.0",
+  "source": "ecef black-box CUJ suite",
+  "cujs": [
+    {
+      "id": "key-input",
+      "name": "Key to page keydown latency",
+      "description": "Keyboard input reaches the page in under one frame.",
+      "suites": ["bench", "focus", "perf"],
+      "slos": [
+        {
+          "metric": "key_latency_p95_ms",
+          "op": "<=",
+          "target": 8.0,
+          "unit": "ms",
+          "vs_chromium_max_ratio": 1.0,
+          "description": "Key -> page keydown latency, p95 <= 8 ms and <= Chromium"
+        }
+      ]
+    },
+    {
+      "id": "scroll-smoothness",
+      "name": "Wheel and touchpad scroll smoothness",
+      "description": "Scrolling holds the display refresh rate with zero long frames.",
+      "suites": ["bench", "render-perf", "qa"],
+      "slos": [
+        {"metric": "scroll_raf_p95_ms", "op": "<=", "target": 18.33, "qa_limit": 34.0, "unit": "ms"},
+        {"metric": "scroll_dropped_frames", "op": "<=", "target": 0, "qa_limit_pct": 5.0, "unit": "frames"},
+        {"metric": "scroll_pdf_pct", "op": "<=", "target": 5.0, "unit": "%"},
+        {"metric": "scroll_input_present_p95_ms", "op": "<=", "target": 34.0, "unit": "ms"}
+      ]
+    },
+    {
+      "id": "hover-responsiveness",
+      "name": "Pointer hover smoothness and latency",
+      "description": "Continuous pointer hover/seek-bar updates remain smooth and responsive.",
+      "suites": ["bench", "hover-1", "hover-2"],
+      "slos": [
+        {"metric": "hover_pdf_pct", "op": "<=", "target": 5.0, "unit": "%"},
+        {"metric": "hover_input_present_p95_ms", "op": "<=", "target": 34.0, "unit": "ms"}
+      ]
+    },
+    {
+      "id": "idle-overhead",
+      "name": "Idle CPU with 5 pages open",
+      "description": "Near-zero CPU across all processes when 5 pages are open and idle.",
+      "suites": ["bench", "qa"],
+      "slos": [
+        {"metric": "idle_cpu_pct", "op": "<=", "target": 0.5, "qa_limit": 6.0, "qa_emacs_limit": 2.0, "unit": "%", "vs_chromium_max_ratio": 1.0}
+      ]
+    },
+    {
+      "id": "video-playback",
+      "name": "1080p60 video playback",
+      "description": "Video playback stays hardware-accelerated with low CPU and dropped frames.",
+      "suites": ["bench", "gpu", "youtube-ui", "qa"],
+      "slos": [
+        {"metric": "video_cpu_vs_chromium", "op": "<=", "target": null, "qa_emacs_limit": 5.0, "unit": "ratio", "vs_chromium_max_ratio": 1.0},
+        {"metric": "video_pdf_pct", "op": "<=", "target": 5.0, "qa_limit_pct": 5.0, "unit": "%"}
+      ]
+    },
+    {
+      "id": "first-paint",
+      "name": "Warm first paint after opening page",
+      "description": "Opening a local page paints quickly.",
+      "suites": ["bench", "basic"],
+      "slos": [
+        {"metric": "first_paint_ms", "op": "<=", "target": 150.0, "unit": "ms"}
+      ]
+    },
+    {
+      "id": "memory-per-page",
+      "name": "Memory footprint per extra page",
+      "description": "Per-page memory stays in line with Chromium.",
+      "suites": ["bench", "bench-chrome"],
+      "slos": [
+        {"metric": "rss_web_per_view_mb", "op": "<=", "target": null, "unit": "MB", "vs_chromium_max_ratio": 1.1}
+      ]
+    },
+    {
+      "id": "main-thread-responsiveness",
+      "name": "Emacs main-thread stall",
+      "description": "Emacs main thread never waits on the browser.",
+      "suites": ["bench", "basic", "perf", "qa"],
+      "slos": [
+        {"metric": "max_stall_ms", "op": "<=", "target": 5.0, "qa_limit": 100.0, "unit": "ms"}
+      ]
+    },
+    {
+      "id": "crash-recovery",
+      "name": "Crash and hang recovery",
+      "description": "Helper, web, or GPU process failure recovers automatically without restarting Emacs.",
+      "suites": ["crash", "lifecycle", "exwm"],
+      "slos": [
+        {"metric": "crash_recovery_s", "op": "<=", "target": 3.0, "unit": "s"}
+      ]
+    },
+    {
+      "id": "tier1-reliability",
+      "name": "Tier-1 suite reliability",
+      "description": "Hermetic Tier-1 suite passes consistently with zero flakes.",
+      "suites": ["tier1"],
+      "slos": [
+        {"metric": "tier1_pass_rate_pct", "op": ">=", "target": 100.0, "consecutive_runs": 5, "unit": "%"}
+      ]
+    }
+  ],
+  "blackbox_cujs": [
+    "open_and_nav",
+    "mouse_menus_dropdowns",
+    "hints",
+    "keyboard_scroll_inner",
+    "text_input_copy_paste",
+    "pickers_select_date",
+    "file_upload_download",
+    "find_and_zoom",
+    "video_pixels_local",
+    "audio_audible_mute",
+    "camera_v4l2_pixels",
+    "mic_tone_analyser",
+    "screen_share",
+    "notifications",
+    "permissions_revoke",
+    "fullscreen_esc_cg",
+    "oauth_popup_close",
+    "tab_buffer_switch",
+    "youtube_live",
+    "meet_live"
+  ]
+}

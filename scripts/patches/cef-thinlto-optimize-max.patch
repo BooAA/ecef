@@ -1,0 +1,59 @@
+# ecef CEF engine patch: cef-thinlto-optimize-max.patch
+#
+# Problem:
+#   Official ThinLTO + PGO builds of libcef.so trailed Google Chrome 159 by
+#   -26% on Speedometer 3.1 (16.84 vs 22.98) and -22% on MotionMark 1.3.2
+#   (2,711 vs 3,491) while matching Chrome on V8 JIT (JetStream 3.0 97.4%).
+#
+# Root cause:
+#   Chromium's build/config/BUILDCONFIG.gn:388 attaches
+#   //build/config/compiler:thinlto_optimize_default (-Wl,--lto-O0) to every
+#   target by default, and build/config/compiler/BUILD.gn:1310-1318 documents
+#   that main browser binaries must opt into thinlto_optimize_max
+#   (-Wl,--lto-O2). chrome/BUILD.gn swaps thinlto_optimize_default for
+#   thinlto_optimize_max on all 4 main browser targets (lines 164, 424, 1392,
+#   2121), but cef/BUILD.gn's shared_library("libcef") never opted in. As a
+#   result, all ThinLTO + PGO bitcode objects were linked with -Wl,--lto-O0,
+#   skipping cross-TU inlining, whole-program devirtualization, and PGO-guided
+#   middle-end optimization across Blink, V8, Skia, cc, and Viz.
+#
+# Why non-patch alternatives fail:
+#   No GN arg or runtime Chromium flag overrides a target's explicit
+#   thinlto_optimize_default config in cef/BUILD.gn.
+#
+# Upstream status:
+#   Audited full cef/ git history (3,749 commits back to 11f5769f1): 0 commits
+#   mention thinlto or thinlto_optimize. Upstream CEF automated builds disable
+#   ThinLTO (use_thin_lto=false, chrome_pgo_phase=0), so libcef simply never
+#   opted into thinlto_optimize_max. Candidate for upstream PR after v1.0.0.
+#
+# Quiet A/B evidence (7 interleaved bench-std rounds + 5 interleaved bench.py
+# rounds, cpu_busy_10s = 7.24%, identical libcef bitcode objects):
+#   - Speedometer 3.1:  16.84 -> 20.18  (+19.8%, 7/7 wins)
+#   - MotionMark 1.3.2: 2710.9 -> 3573.0 (+31.8%, 7/7 wins; exceeds Chrome 3491)
+#   - JetStream 3.0:    606.95 -> 622.48 (+2.6%, 5/7 wins; matches Chrome 625)
+#   - Warm first paint: 43.57 -> 36.44 ms (-16.4%; beats Chrome 37.4 ms)
+#   - Page load wall:   50.1 -> 43.8 ms (-12.6%)
+#   - Scroll / Anim / Video 720p CPU: -13.9% / -16.1% / -10.1%
+#   - 1-view / 5-view browser-only PSS: -9.67 MB / -9.23 MB
+#   - Link cost on 96-core build host: 4m48s wall, 22.75 GiB peak ld.lld RSS
+#   - .text size: 213.0 MiB -> 236.9 MiB (+11.2% cross-TU inlining), 247
+#     exported symbols unchanged, max GLIBC_2.25 unchanged.
+#
+# Drop condition:
+#   Drop once upstream CEF opts shared_library("libcef") into
+#   //build/config/compiler:thinlto_optimize_max in cef/BUILD.gn.
+#
+diff --git a/BUILD.gn b/BUILD.gn
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -1980,6 +1980,9 @@ if (is_mac) {
+     # Necessary because the libcef_test_support target is testonly.
+     testonly = true
+ 
++    configs -= [ "//build/config/compiler:thinlto_optimize_default" ]
++    configs += [ "//build/config/compiler:thinlto_optimize_max" ]
++
+     sources = libcef_sources_common
+ 
+     deps = libcef_deps_common

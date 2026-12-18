@@ -1,0 +1,85 @@
+{
+  "upstream_repo": "https://github.com/web-platform-tests/wpt",
+  "upstream_commit": "0841578689bc486e154962b7e94942cd61053339",
+  "license": "W3C Dual License (BSD-3-Clause / W3C Test Suite License) \u2014 see vendor/LICENSE.md",
+  "categories": {
+    "focus": [
+      "html/interaction/focus/focus-01.html",
+      "html/interaction/focus/focus-02.html",
+      "html/interaction/focus/focus-file-input.html",
+      "html/interaction/focus/focus-input-type-switch.html"
+    ],
+    "keyboard-ime": [
+      "uievents/keyboard/keyboardevent-composed.html",
+      "uievents/keyboard/keyboardevent-legacy.html",
+      "uievents/keyboard/keydown-input-events.html",
+      "input-events/input-events-exec-command.html"
+    ],
+    "pointer-lock": [
+      "pointerlock/constructor.html",
+      "pointerlock/pointerlock-requires-gesture.html",
+      "pointerlock/pointerlock_api_behavior.html",
+      "pointerlock/pointerlock_all_mouse_events_to_locktarget.html"
+    ],
+    "fullscreen": [
+      "fullscreen/api/document-fullscreen-enabled.html",
+      "fullscreen/api/document-fullscreen-element.html",
+      "fullscreen/api/document-exit-fullscreen.html",
+      "fullscreen/api/document-exit-fullscreen-twice.html"
+    ],
+    "clipboard": [
+      "clipboard-apis/async-navigator-clipboard-basics.https.html",
+      "clipboard-apis/async-navigator-clipboard-write-domstring.https.html",
+      "clipboard-apis/clipboard-item.https.html",
+      "clipboard-apis/clipboard-events-synthetic.html"
+    ],
+    "permissions": [
+      "permissions/permissionsstatus-name.html",
+      "permissions/edge-cases.https.html",
+      "permissions/non-fully-active.https.html",
+      "permissions/event-model.https.html"
+    ],
+    "autoplay": [
+      "autoplay-policy-detection/autoplaypolicy.html",
+      "html/semantics/embedded-content/media-elements/autoplay-supported-by-permissions-policy.html",
+      "html/semantics/embedded-content/media-elements/playing-the-media-resource/play-in-detached-document.html"
+    ],
+    "downloads": [
+      "html/semantics/links/links-created-by-a-and-area-elements/htmlanchorelement_attribute-getter-setter.html",
+      "html/semantics/links/links-created-by-a-and-area-elements/htmlanchorelement_getter.html",
+      "html/semantics/links/links-created-by-a-and-area-elements/htmlanchorelement_noopener.html",
+      "html/semantics/links/links-created-by-a-and-area-elements/target_blank_implicit_noopener.html"
+    ],
+    "popups": [
+      "html/browsers/the-window-object/open-close/closed-after-close.html",
+      "html/browsers/the-window-object/open-close/creating_browsing_context_test_01.html",
+      "html/browsers/the-window-object/open-close/open-features-negative-innerwidth-innerheight.html",
+      "html/browsers/the-window-object/open-close/open-features-negative-screenx-screeny.html"
+    ],
+    "beforeunload": [
+      "html/browsers/browsing-the-web/unloading-documents/001.html",
+      "html/browsers/browsing-the-web/unloading-documents/002.html",
+      "html/browsers/browsing-the-web/unloading-documents/003.html",
+      "html/browsers/browsing-the-web/unloading-documents/beforeunload-canceling.html"
+    ],
+    "file-chooser": [
+      "html/semantics/forms/the-input-element/files.html",
+      "html/semantics/forms/the-input-element/type-change-text-to-file-to-text.html",
+      "html/semantics/forms/the-input-element/show-picker-disabled-readonly.html",
+      "html/semantics/forms/the-input-element/show-picker-user-gesture.html"
+    ],
+    "getusermedia": [
+      "mediacapture-streams/GUM-api.https.html",
+      "mediacapture-streams/GUM-trivial-constraint.https.html",
+      "mediacapture-streams/GUM-impossible-constraint.https.html",
+      "mediacapture-streams/GUM-empty-option-param.https.html"
+    ],
+    "webauthn": [
+      "webauthn/createcredential-passing.https.html",
+      "webauthn/getcredential-passing.https.html",
+      "webauthn/createcredential-badargs-rp.https.html",
+      "webauthn/createcredential-badargs-user.https.html"
+    ]
+  },
+  "test_count": 51
+}

@@ -1,0 +1,636 @@
+# ecef CEF engine patch: cef-native-browser-apis.patch
+#
+# Problem:
+#   ecef needs browser-side support for four Web/windowing features in CEF 158
+#   Alloy browsers without monkeypatching page world 0 WebIDL APIs or proxying
+#   the Wayland wire socket:
+#   1. Active WebRTC RTCPeerConnection state (to exempt active calls/DataChannel
+#      sessions from hidden-tab freezing across all frames).
+#   2. Web Notifications display events (to forward granted Notification title,
+#      body, tag, and origin to Emacs ECEF_EVT_NOTIFICATION).
+#   3. Native Pointer Lock (requestPointerLock / exitPointerLock / Escape,
+#      preserving Blink's native document.pointerLockElement, pointerlockchange,
+#      pointerlockerror, and event.isTrusted === true with Aura cursor lock).
+#   4. CefWindowDelegate::CanDeactivate (overrides
+#      views::Widget::ShouldHandleNativeWidgetActivationChanged so Wayland
+#      compositor keyboard-redirect deactivation during an ecef-originated
+#      minibuffer permission prompt does not fire a spurious window.blur on
+#      the page, matching Chrome's in-process permission bubble).
+#
+# Root cause:
+#   1. Chromium already tracks all RTCPeerConnection instances per RenderFrameHost
+#      on the browser UI thread via content::PeerConnectionTrackerHostObserver,
+#      but CEF does not expose active WebRTC peer-connection state on
+#      CefDisplayHandler.
+#   2. Chromium's NotificationDisplayService already dispatches displayed web
+#      notifications on the browser UI thread via NotificationDisplayService::Observer,
+#      but CEF does not forward displayed notifications to CefDisplayHandler.
+#   3. CEF AlloyBrowserHostImpl does not override content::WebContentsDelegate::
+#      RequestPointerLock() / LostPointerLock(), so the default WebContentsDelegate
+#      unconditionally rejects pointer lock with PointerLockResult::kUnknownError,
+#      and CefBrowserHost lacks UnlockPointer() to release a native Aura lock
+#      when Emacs unfocuses the view or intercepts Escape.
+#
+# Why non-patch alternatives fail:
+#   1. Wrapping window.RTCPeerConnection, window.Notification (via Proxy), or
+#      Element.prototype.requestPointerLock / Document.prototype.pointerLockElement
+#      in page world 0 is observable to websites, violates the standing rule
+#      against page-JS monkeypatching (§9), misses subframes/workers, and
+#      produces untrusted (isTrusted === false) synthetic MouseEvents for
+#      pointer lock.
+#   2. Polling via DevTools/JS adds continuous IPC wakeups and cannot observe
+#      Web Notifications or drive Blink's internal pointer lock state machine.
+#   3. Chromium's browser-side PeerConnectionTrackerHostObserver,
+#      NotificationDisplayService::Observer, and WebContentsDelegate::
+#      RequestPointerLock/LostPointerLock are the authoritative native signals.
+#
+# Chrome comparison:
+#   Chrome supports all three natively. Verified in CEF 158.0.7 (`89004482e`):
+#   `AlloyBrowserHostImpl` does not override `RequestPointerLock` (default
+#   returns `kUnknownError`) and does not observe `PeerConnectionTrackerHostObserver`
+#   or `NotificationDisplayService`.
+#
+# Realistic user impact:
+#   High (WebRTC calls exempt from hidden freeze, Web Notifications, native
+#   Pointer Lock parity).
+#
+# Upstream status:
+#   Unfixed in CEF 158.0.7 (`89004482e`) Alloy runtime; not yet upstreamed.
+#   Follows CEF's CefDisplayHandler::OnAudioStateChanged /
+#   CefPermissionHandler::OnShowPermissionPrompt / CefBrowserHostBase patterns.
+#   Apply on top of cef-audible-state.patch and cef-autoplay-policy.patch, then
+#   run `tools/translator.sh` so C API & libcef_dll wrappers are regenerated.
+#
+# Drop condition:
+#   Drop each piece once upstream CEF exposes native CefDisplayHandler
+#   notifications for WebRTC state, Web Notifications, and Alloy Pointer Lock
+#   in a release we adopt.
+#
+# Target repository: cef/ (CEF 158.0.7+g8900448+chromium-158.0.8127.108,
+#                         on top of cef-audible-state.patch & cef-autoplay-policy.patch)
+diff --git a/include/cef_browser.h b/include/cef_browser.h
+--- a/include/cef_browser.h
++++ b/include/cef_browser.h
+@@ -1131,6 +1131,12 @@ class CefBrowserHost : public virtual CefBaseRefCounted {
+   /*--cef()--*/
+   virtual void SetPlaybackRequiresGesture(bool required) = 0;
+ 
++  ///
++  /// Exit native pointer lock if currently locked. May be called on any thread.
++  ///
++  /*--cef()--*/
++  virtual void UnlockPointer() = 0;
++
+ #if CEF_API_ADDED(15800)
+   ///
+   /// Send a complete portable keyboard snapshot. Key identity and text are
+diff --git a/include/cef_display_handler.h b/include/cef_display_handler.h
+--- a/include/cef_display_handler.h
++++ b/include/cef_display_handler.h
+@@ -181,6 +181,33 @@ class CefDisplayHandler : public virtual CefBaseRefCounted {
+   virtual void OnMediaPlayingChanged(CefRefPtr<CefBrowser> browser,
+                                      bool playing) {}
+ 
++  ///
++  /// Called when the browser's active WebRTC RTCPeerConnection state changes
++  /// (true when at least one peer connection is active across any frame in
++  /// this browser; false when all peer connections have closed or failed).
++  ///
++  /*--cef()--*/
++  virtual void OnWebRtcStateChanged(CefRefPtr<CefBrowser> browser,
++                                    bool active) {}
++
++  ///
++  /// Called when a web page in this browser displays a Web Notification after
++  /// notification permission has been granted.
++  ///
++  /*--cef(optional_param=body,optional_param=tag)--*/
++  virtual void OnWebNotification(CefRefPtr<CefBrowser> browser,
++                                 const CefString& title,
++                                 const CefString& body,
++                                 const CefString& tag,
++                                 const CefString& origin) {}
++
++  ///
++  /// Called when the browser's native pointer lock state changes.
++  ///
++  /*--cef()--*/
++  virtual void OnPointerLockChanged(CefRefPtr<CefBrowser> browser,
++                                    bool locked) {}
++
+ #if CEF_API_ADDED(13700)
+   ///
+   /// Called when JavaScript is requesting new bounds via window.moveTo/By() or
+@@ -207,4 +235,6 @@ class CefDisplayHandler : public virtual CefBaseRefCounted {
+ #endif
+ };
+ 
++#define CEF_HAS_NATIVE_BROWSER_APIS 1
++
+ #endif  // CEF_INCLUDE_CEF_DISPLAY_HANDLER_H_
+diff --git a/libcef/browser/browser_host_base.h b/libcef/browser/browser_host_base.h
+--- a/libcef/browser/browser_host_base.h
++++ b/libcef/browser/browser_host_base.h
+@@ -286,6 +286,7 @@ class CefBrowserHostBase : public CefBrowserHost,
+   cef_runtime_style_t GetRuntimeStyle() override;
+   void SetAxViewportCollapse(bool enabled) override;
+   void SetPlaybackRequiresGesture(bool required) override;
++  void UnlockPointer() override;
+ 
+   // CefBrowser methods:
+   bool IsValid() override;
+diff --git a/libcef/browser/browser_host_base.cc b/libcef/browser/browser_host_base.cc
+--- a/libcef/browser/browser_host_base.cc
++++ b/libcef/browser/browser_host_base.cc
+@@ -34,6 +34,7 @@
+ #include "content/public/browser/navigation_entry.h"
+ #include "content/public/browser/render_view_host.h"
+ #include "content/public/browser/render_widget_host.h"
++#include "content/public/browser/render_widget_host_view.h"
+ #include "ui/base/resource/resource_scale_factor.h"
+ #include "ui/gfx/image/image_skia.h"
+ #include "ui/shell_dialogs/select_file_policy.h"
+@@ -1013,6 +1014,22 @@ void CefBrowserHostBase::SetPlaybackRequiresGesture(bool required) {
+   }
+ }
+ 
++void CefBrowserHostBase::UnlockPointer() {
++  if (!CEF_CURRENTLY_ON_UIT()) {
++    CEF_POST_TASK(CEF_UIT,
++                  base::BindOnce(&CefBrowserHostBase::UnlockPointer, this));
++    return;
++  }
++
++  if (auto* web_contents = GetWebContents()) {
++    if (auto* rvh = web_contents->GetPrimaryMainFrame()->GetRenderViewHost()) {
++      if (auto* view = rvh->GetWidget()->GetView()) {
++        view->UnlockPointer();
++      }
++    }
++  }
++}
++
+ void CefBrowserHostBase::ReplaceMisspelling(const CefString& word) {
+   if (!CEF_CURRENTLY_ON_UIT()) {
+     CEF_POST_TASK(
+diff --git a/libcef/browser/alloy/alloy_browser_host_impl.h b/libcef/browser/alloy/alloy_browser_host_impl.h
+--- a/libcef/browser/alloy/alloy_browser_host_impl.h
++++ b/libcef/browser/alloy/alloy_browser_host_impl.h
+@@ -244,6 +244,10 @@ class AlloyBrowserHostImpl : public CefBrowserHostBase,
+   void ExitFullscreenModeForTab(content::WebContents* web_contents) override;
+   bool IsFullscreenForTabOrPending(
+       const content::WebContents* web_contents) override;
++  void RequestPointerLock(content::WebContents* web_contents,
++                          bool user_gesture,
++                          bool last_unlocked_by_target) override;
++  void LostPointerLock() override;
+   blink::mojom::DisplayMode GetDisplayMode(
+       const content::WebContents* web_contents) override;
+   void UpdatePreferredSize(content::WebContents* source,
+@@ -286,6 +290,8 @@ class AlloyBrowserHostImpl : public CefBrowserHostBase,
+   void WebContentsDestroyed() override;
+ 
+  private:
++  class PeerConnectionObserver;
++  class WebNotificationObserver;
+   friend class CefBrowserPlatformDelegateAlloy;
+ 
+   static CefRefPtr<AlloyBrowserHostImpl> CreateInternal(
+@@ -312,6 +318,7 @@ class AlloyBrowserHostImpl : public CefBrowserHostBase,
+ 
+   void StartAudioCapturer();
+   void OnRecentlyAudibleTimerFired();
++  void NotifyPointerLockChanged(bool locked);
+ 
+   CefWindowHandle opener_window_handle_ = kNullWindowHandle;
+   const bool is_windowless_;
+@@ -337,6 +344,10 @@ class AlloyBrowserHostImpl : public CefBrowserHostBase,
+   std::unique_ptr<base::OneShotTimer> recently_audible_timer_;
+   bool is_recently_audible_ = false;
+   std::set<content::MediaPlayerId> active_media_players_;
++  std::unique_ptr<PeerConnectionObserver> peer_connection_observer_;
++  std::unique_ptr<WebNotificationObserver> web_notification_observer_;
++  bool pointer_locked_ = false;
++  uint64_t next_pointer_lock_prompt_id_ = 1000000;
+ };
+ 
+ #endif  // CEF_LIBCEF_BROWSER_ALLOY_ALLOY_BROWSER_HOST_IMPL_H_
+diff --git a/libcef/browser/alloy/alloy_browser_host_impl.cc b/libcef/browser/alloy/alloy_browser_host_impl.cc
+--- a/libcef/browser/alloy/alloy_browser_host_impl.cc
++++ b/libcef/browser/alloy/alloy_browser_host_impl.cc
+@@ -11,7 +11,10 @@
+ #include "base/command_line.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback_helpers.h"
++#include "base/memory/raw_ptr.h"
+ #include "base/notimplemented.h"
++#include "base/scoped_observation.h"
++#include "base/strings/utf_string_conversions.h"
+ #include "cef/libcef/browser/alloy/browser_platform_delegate_alloy.h"
+ #include "cef/libcef/browser/audio_capturer.h"
+ #include "cef/libcef/browser/browser_context.h"
+@@ -32,7 +35,11 @@
+ #include "cef/libcef/common/request_impl.h"
+ #include "cef/libcef/common/values_impl.h"
+ #include "chrome/browser/file_select_helper.h"
++#include "chrome/browser/notifications/notification_common.h"
++#include "chrome/browser/notifications/notification_display_service.h"
++#include "chrome/browser/notifications/notification_display_service_factory.h"
+ #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
++#include "chrome/browser/profiles/profile.h"
+ #include "chrome/common/webui_url_constants.h"
+ #include "components/input/native_web_keyboard_event.h"
+ #include "components/printing/browser/print_composite_client.h"
+@@ -43,6 +50,7 @@
+ #include "content/public/browser/keyboard_event_processing_result.h"
+ #include "content/public/browser/navigation_controller.h"
+ #include "content/public/browser/navigation_handle.h"
++#include "content/public/browser/peer_connection_tracker_host_observer.h"
+ #include "content/public/browser/render_frame_host.h"
+ #include "content/public/browser/render_process_host.h"
+ #include "content/public/browser/render_view_host.h"
+@@ -51,7 +59,10 @@
+ #include "content/public/common/url_constants.h"
+ #include "extensions/common/constants.h"
+ #include "net/base/net_errors.h"
++#include "third_party/blink/public/mojom/input/pointer_lock_result.mojom.h"
+ #include "ui/events/base_event_utils.h"
++#include "ui/message_center/public/cpp/notification.h"
++#include "url/origin.h"
+ 
+ using content::KeyboardEventProcessingResult;
+ 
+@@ -60,6 +60,48 @@ namespace {
+ 
+ static constexpr base::TimeDelta kRecentlyAudibleTimeout = base::Seconds(2);
+ 
++class PointerLockPermissionCallback : public CefPermissionPromptCallback {
++ public:
++  using ResultCallback =
++      base::OnceCallback<void(cef_permission_request_result_t)>;
++
++  explicit PointerLockPermissionCallback(ResultCallback callback)
++      : callback_(std::move(callback)) {}
++
++  ~PointerLockPermissionCallback() override {
++    if (callback_) {
++      CEF_POST_TASK(CEF_UIT, base::BindOnce(std::move(callback_),
++                                            CEF_PERMISSION_RESULT_IGNORE));
++    }
++  }
++
++  void Continue(cef_permission_request_result_t result) override {
++    if (!CEF_CURRENTLY_ON_UIT()) {
++      CEF_POST_TASK(CEF_UIT,
++                    base::BindOnce(&PointerLockPermissionCallback::Continue,
++                                   this, result));
++      return;
++    }
++    if (callback_) {
++      std::move(callback_).Run(result);
++    }
++  }
++
++ private:
++  ResultCallback callback_;
++  IMPLEMENT_REFCOUNTING(PointerLockPermissionCallback);
++};
++
++std::string ExtractNotificationTag(const std::string& notification_id) {
++  // Non-persistent format: "n#<origin>#<token>"
++  // Persistent format: "p[b]#<origin>#[1|0]<tag_or_id>"
++  size_t first = notification_id.find('#');
++  if (first == std::string::npos) return {};
++  size_t second = notification_id.find('#', first + 1);
++  if (second == std::string::npos || second + 1 >= notification_id.size()) return {};
++  return notification_id.substr(second + 1);
++}
++
+ // List of WebUI hosts that have been tested to work in Alloy-style browsers.
+ // Do not add new hosts to this list without also manually testing all related
+ // functionality in CEF.
+@@ -258,6 +310,120 @@ CefRefPtr<AlloyBrowserHostImpl> AlloyBrowserHostImpl::GetBrowserForGlobalId(
+   return FromBaseChecked(CefBrowserHostBase::GetBrowserForGlobalId(global_id));
+ }
+ 
++class AlloyBrowserHostImpl::PeerConnectionObserver
++    : public content::PeerConnectionTrackerHostObserver {
++ public:
++  explicit PeerConnectionObserver(AlloyBrowserHostImpl* host) : host_(host) {}
++  ~PeerConnectionObserver() override = default;
++
++  bool has_active() const { return !active_pcs_.empty(); }
++
++  void OnPeerConnectionAdded(content::GlobalRenderFrameHostId rfh_id,
++                             int lid,
++                             base::ProcessId /*pid*/,
++                             const std::string& /*url*/,
++                             const std::string& /*rtc_configuration*/) override {
++    auto* rfh = content::RenderFrameHost::FromID(rfh_id);
++    if (!rfh ||
++        content::WebContents::FromRenderFrameHost(rfh) != host_->web_contents()) {
++      return;
++    }
++    const bool was_active = !active_pcs_.empty();
++    active_pcs_.insert({rfh_id, lid});
++    if (!was_active && host_->client_) {
++      if (auto handler = host_->client_->GetDisplayHandler()) {
++        handler->OnWebRtcStateChanged(host_.get(), true);
++      }
++    }
++  }
++
++  void OnPeerConnectionRemoved(content::GlobalRenderFrameHostId rfh_id,
++                               int lid) override {
++    RemovePeerConnection(rfh_id, lid);
++  }
++
++  void OnPeerConnectionUpdated(content::GlobalRenderFrameHostId rfh_id,
++                               int lid,
++                               const std::string& type,
++                               const std::string& value) override {
++    if (type == "close" ||
++        (type == "connectionstatechange" &&
++         (value == "closed" || value == "failed"))) {
++      RemovePeerConnection(rfh_id, lid);
++    }
++  }
++
++ private:
++  void RemovePeerConnection(content::GlobalRenderFrameHostId rfh_id, int lid) {
++    if (active_pcs_.erase({rfh_id, lid}) > 0 && active_pcs_.empty()) {
++      if (host_->client_) {
++        if (auto handler = host_->client_->GetDisplayHandler()) {
++          handler->OnWebRtcStateChanged(host_.get(), false);
++        }
++      }
++    }
++  }
++
++  raw_ptr<AlloyBrowserHostImpl> host_;
++  std::set<std::pair<content::GlobalRenderFrameHostId, int>> active_pcs_;
++};
++
++class AlloyBrowserHostImpl::WebNotificationObserver
++    : public NotificationDisplayService::Observer {
++ public:
++  WebNotificationObserver(AlloyBrowserHostImpl* host,
++                          NotificationDisplayService* service)
++      : host_(host) {
++    if (service) {
++      observation_.Observe(service);
++    }
++  }
++  ~WebNotificationObserver() override = default;
++
++  void OnNotificationDisplayed(
++      const message_center::Notification& notification,
++      const NotificationCommon::Metadata* const metadata) override {
++    auto* wc = host_->web_contents();
++    if (!wc || !host_->client_) {
++      return;
++    }
++    const auto* non_persistent =
++        NonPersistentNotificationMetadata::From(metadata);
++    if (non_persistent && !non_persistent->document_url.is_empty()) {
++      if (wc->GetLastCommittedURL() != non_persistent->document_url) {
++        return;
++      }
++    } else {
++      const url::Origin notif_origin =
++          url::Origin::Create(notification.origin_url());
++      if (!notif_origin.IsSameOriginWith(
++              wc->GetPrimaryMainFrame()->GetLastCommittedOrigin())) {
++        return;
++      }
++    }
++    if (auto handler = host_->client_->GetDisplayHandler()) {
++      handler->OnWebNotification(
++          host_.get(), base::UTF16ToUTF8(notification.title()),
++          base::UTF16ToUTF8(notification.message()),
++          ExtractNotificationTag(notification.id()),
++          url::Origin::Create(notification.origin_url()).Serialize());
++    }
++  }
++
++  void OnNotificationClosed(const std::string& /*notification_id*/) override {}
++
++  void OnNotificationDisplayServiceDestroyed(
++      NotificationDisplayService* /*service*/) override {
++    observation_.Reset();
++  }
++
++ private:
++  raw_ptr<AlloyBrowserHostImpl> host_;
++  base::ScopedObservation<NotificationDisplayService,
++                          NotificationDisplayService::Observer>
++      observation_{this};
++};
++
+ // AlloyBrowserHostImpl methods.
+ // -----------------------------------------------------------------------------
+ 
+@@ -590,6 +756,72 @@ bool AlloyBrowserHostImpl::IsFullscreenForTabOrPending(
+   return is_fullscreen_;
+ }
+ 
++void AlloyBrowserHostImpl::NotifyPointerLockChanged(bool locked) {
++  if (pointer_locked_ == locked) {
++    return;
++  }
++  pointer_locked_ = locked;
++  if (client_) {
++    if (auto handler = client_->GetDisplayHandler()) {
++      handler->OnPointerLockChanged(this, locked);
++    }
++  }
++}
++
++void AlloyBrowserHostImpl::RequestPointerLock(
++    content::WebContents* web_contents,
++    bool user_gesture,
++    bool last_unlocked_by_target) {
++  if (!web_contents) {
++    return;
++  }
++  if (!user_gesture && !last_unlocked_by_target) {
++    web_contents->GotResponseToPointerLockRequest(
++        blink::mojom::PointerLockResult::kRequiresUserGesture);
++    return;
++  }
++  if (client_) {
++    if (auto perm_handler = client_->GetPermissionHandler()) {
++      const std::string origin =
++          web_contents->GetPrimaryMainFrame()->GetLastCommittedOrigin().Serialize();
++      CefRefPtr<AlloyBrowserHostImpl> self(this);
++      base::WeakPtr<content::WebContents> wc_weak = web_contents->GetWeakPtr();
++      CefRefPtr<PointerLockPermissionCallback> cb(
++          new PointerLockPermissionCallback(base::BindOnce(
++              [](CefRefPtr<AlloyBrowserHostImpl> host,
++                 base::WeakPtr<content::WebContents> wc,
++                 cef_permission_request_result_t result) {
++                if (!wc) {
++                  return;
++                }
++                if (result == CEF_PERMISSION_RESULT_ACCEPT) {
++                  wc->Focus();
++                  if (wc->GotResponseToPointerLockRequest(
++                          blink::mojom::PointerLockResult::kSuccess)) {
++                    host->NotifyPointerLockChanged(true);
++                  }
++                } else {
++                  wc->GotResponseToPointerLockRequest(
++                      blink::mojom::PointerLockResult::kUserRejected);
++                }
++              },
++              self, wc_weak)));
++      const uint64_t prompt_id = ++next_pointer_lock_prompt_id_;
++      if (perm_handler->OnShowPermissionPrompt(
++              this, prompt_id, origin, CEF_PERMISSION_TYPE_POINTER_LOCK,
++              cb.get())) {
++        return;
++      }
++    }
++  }
++  web_contents->GotResponseToPointerLockRequest(
++      blink::mojom::PointerLockResult::kUserRejected);
++}
++
++void AlloyBrowserHostImpl::LostPointerLock() {
++  NotifyPointerLockChanged(false);
++}
++
+ blink::mojom::DisplayMode AlloyBrowserHostImpl::GetDisplayMode(
+     const content::WebContents* web_contents) {
+   return is_fullscreen_ ? blink::mojom::DisplayMode::kFullscreen
+@@ -1246,6 +1352,19 @@ void AlloyBrowserHostImpl::AccessibilityLocationChangesReceived(
+ }
+ 
+ void AlloyBrowserHostImpl::WebContentsDestroyed() {
++  if (pointer_locked_) {
++    NotifyPointerLockChanged(false);
++  }
++  if (peer_connection_observer_) {
++    const bool was_active = peer_connection_observer_->has_active();
++    peer_connection_observer_.reset();
++    if (was_active && client_) {
++      if (auto handler = client_->GetDisplayHandler()) {
++        handler->OnWebRtcStateChanged(this, false);
++      }
++    }
++  }
++  web_notification_observer_.reset();
+   if (!active_media_players_.empty()) {
+     active_media_players_.clear();
+     if (client_) {
+@@ -1333,6 +1550,16 @@ AlloyBrowserHostImpl::AlloyBrowserHostImpl(
+ 
+   // Make sure RenderFrameCreated is called at least one time.
+   RenderFrameCreated(web_contents->GetPrimaryMainFrame());
++
++  peer_connection_observer_ = std::make_unique<PeerConnectionObserver>(this);
++  if (auto* profile =
++          Profile::FromBrowserContext(web_contents->GetBrowserContext())) {
++    if (auto* service =
++            NotificationDisplayServiceFactory::GetForProfile(profile)) {
++      web_notification_observer_ =
++          std::make_unique<WebNotificationObserver>(this, service);
++    }
++  }
+ }
+ 
+ bool AlloyBrowserHostImpl::CreateHostWindow() {
+diff --git a/include/views/cef_window_delegate.h b/include/views/cef_window_delegate.h
+index 0d54d2bac..23f386201 100644
+--- a/include/views/cef_window_delegate.h
++++ b/include/views/cef_window_delegate.h
+@@ -216,6 +216,14 @@ class CefWindowDelegate : public CefPanelDelegate {
+   /*--cef()--*/
+   virtual bool CanClose(CefRefPtr<CefWindow> window) { return true; }
+ 
++  ///
++  /// Return true if |window| can be deactivated (e.g., on compositor focus
++  /// loss). Return false to preserve page focus while a browser-UI prompt is
++  /// active.
++  ///
++  /*--cef()--*/
++  virtual bool CanDeactivate(CefRefPtr<CefWindow> window) { return true; }
++
+   ///
+   /// Called when a keyboard accelerator registered with
+   /// CefWindow::SetAccelerator is triggered. Return true if the accelerator was
+diff --git a/libcef/browser/views/widget_impl.cc b/libcef/browser/views/widget_impl.cc
+index a4a2e03cf..502bf1c54 100644
+--- a/libcef/browser/views/widget_impl.cc
++++ b/libcef/browser/views/widget_impl.cc
+@@ -118,6 +118,14 @@ ui::ColorProviderKey::ThemeInitializerSupplier* CefWidgetImpl::GetCustomTheme()
+                                            : theme_service->GetThemeSupplier();
+ }
+ 
++bool CefWidgetImpl::ShouldHandleNativeWidgetActivationChanged(bool active) {
++  if (!active && window_view_ && window_view_->window_delegate() &&
++      !window_view_->window_delegate()->CanWidgetDeactivate()) {
++    return false;
++  }
++  return views::Widget::ShouldHandleNativeWidgetActivationChanged(active);
++}
++
+ void CefWidgetImpl::OnNativeWidgetDestroyed() {
+   window_view_ = nullptr;
+   views::Widget::OnNativeWidgetDestroyed();
+diff --git a/libcef/browser/views/widget_impl.h b/libcef/browser/views/widget_impl.h
+index 5bbd9438b..40c928084 100644
+--- a/libcef/browser/views/widget_impl.h
++++ b/libcef/browser/views/widget_impl.h
+@@ -64,6 +64,7 @@ class CefWidgetImpl : public views::Widget,
+       const override;
+ 
+   // NativeWidgetDelegate methods:
++  bool ShouldHandleNativeWidgetActivationChanged(bool active) override;
+   void OnNativeWidgetDestroyed() override;
+ 
+   // ui::NativeThemeObserver methods:
+diff --git a/libcef/browser/views/window_impl.cc b/libcef/browser/views/window_impl.cc
+index c2717d89c..d3c88f4cd 100644
+--- a/libcef/browser/views/window_impl.cc
++++ b/libcef/browser/views/window_impl.cc
+@@ -486,6 +486,13 @@ void CefWindowImpl::SetBackgroundColor(cef_color_t color) {
+   }
+ }
+ 
++bool CefWindowImpl::CanWidgetDeactivate() {
++  if (delegate()) {
++    return delegate()->CanDeactivate(this);
++  }
++  return true;
++}
++
+ bool CefWindowImpl::CanWidgetClose() {
+   if (shown_as_browser_modal_) {
+     // Always allow the close for browser modal dialogs to avoid an infinite
+diff --git a/libcef/browser/views/window_impl.h b/libcef/browser/views/window_impl.h
+index e017c6991..a9e5a1659 100644
+--- a/libcef/browser/views/window_impl.h
++++ b/libcef/browser/views/window_impl.h
+@@ -125,6 +125,7 @@ class CefWindowImpl
+ 
+   // CefWindowView::Delegate methods:
+   bool CanWidgetClose() override;
++  bool CanWidgetDeactivate() override;
+   void OnWindowClosing() override;
+   void OnWindowViewDeleted() override;
+ 
+diff --git a/libcef/browser/views/window_view.h b/libcef/browser/views/window_view.h
+index 458ddcd48..4bfc753da 100644
+--- a/libcef/browser/views/window_view.h
++++ b/libcef/browser/views/window_view.h
+@@ -36,6 +36,9 @@ class CefWindowView : public CefPanelView<views::View, CefWindowDelegate>,
+     // Returns true to signal that the Widget can be closed.
+     virtual bool CanWidgetClose() = 0;
+ 
++    // Returns true to signal that the Widget can be deactivated.
++    virtual bool CanWidgetDeactivate() { return true; }
++
+     // Called when the underlying platform window is closing.
+     virtual void OnWindowClosing() = 0;
+ 

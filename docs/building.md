@@ -1,0 +1,87 @@
+# Building and Packaging
+
+In plain words: `ecef` ships one unified `Makefile` for both prebuilt release tarballs and from-source builds, pins an exact CEF/Chromium commit with seven audited patches, and checks every build against `BUILD-MANIFEST` so mismatched or stock CEF binaries fail loudly. See [glossary.md](glossary.md) for `BUILD-MANIFEST` and CEF terms.
+
+## How the unified `Makefile` works
+
+The `Makefile` inspects `build/host/ecef-host`, `build/host/libcef.so`, `build/module/ecef-module.so`, and `BUILD-MANIFEST` at the root of the tree:
+
+- **In an extracted prebuilt tarball** whose `BUILD-MANIFEST` matches the tree's pinned `CEF_COMMIT` (`scripts/build-cef.sh`) and `scripts/patches/*.patch` SHA-256, running `make` sees that everything is already built, prints the Emacs `load-path` snippet, and exits 0 without touching the network or running CMake.
+- **After `make clean-prebuilt`**, or in a **fresh git clone**, `make` runs `scripts/build-cef.sh --check-deps` (never invoking `sudo` silently), ensures a matching self-built CEF exists under `../deps/cef/selfbuilt/` (running `make cef` if missing and `CEF_ROOT` is unset), and compiles `ecef-module.so`, `ecef-host`, and `ecef-helper` with CMake + Ninja.
+
+## CEF pin and GN arguments
+
+`ecef` pins an exact CEF branch and commit in `scripts/build-cef.sh` (currently CEF branch `8127`, commit `89004482e7003e635a6178275ac8c294c1512103`, corresponding to CEF `158.0.7+g8900448+chromium-158.0.8127.108` / Chromium `158.0.8127.108`).
+
+The pinned GN configuration lives in `scripts/cef-args.gn`:
+
+- `is_official_build=true`, `is_debug=false`, `is_component_build=false`, `symbol_level=1` — official PGO-enabled release build matching Chromium Linux releases.
+- `proprietary_codecs=true`, `ffmpeg_branding="Chrome"` — enables H.264, HEVC, and AAC media playback.
+- `use_vaapi=true` — enables VA-API hardware video decode.
+- `enable_widevine=true` — compiles in Widevine EME CDM loading support (the proprietary `libwidevinecdm.so` binary is never bundled).
+- `use_partition_alloc_as_malloc=false` — matches official Linux CEF builds (see [DECISIONS.md](DECISIONS.md), ADR-007).
+- `use_qt5=false`, `use_qt6=false`, `use_sysroot=true`, `target_cpu="x64"` — zero Qt dependency and pinned Debian sysroot for binary portability.
+
+`scripts/build-cef.sh` stamps each build stage inside `CEF_WORK` (default `~/cef-build`), so an interrupted multi-hour Chromium compile resumes cleanly. Pass `make cef-args` for a dry run that stops right after `gn gen` and prints the resolved `args.gn` without compiling.
+
+## `BUILD-MANIFEST` parity and reproducibility
+
+Every self-built CEF distribution and every packaged release tarball carries a `BUILD-MANIFEST` recording:
+
+- `ecef_git_tag` / `ecef_git_commit` (or `ecef_source_sha256`)
+- `cef_branch`, `cef_commit`, `cef_version`, `chromium_version`, `chromium_commit`
+- `patch_set_sha256_16` (first 16 hex chars of the SHA-256 of sorted per-patch SHA-256s in `scripts/patches/`) and individual patch hashes
+- `gn_args`, `toolchain_clang`, `pgo_profile`, and `build_id`
+
+At configure time, `CMakeLists.txt` checks `${CEF_ROOT}/../BUILD-MANIFEST` against the current tree's `scripts/patches/` hash, `proprietary_codecs=true`, and `ffmpeg_branding="Chrome"`. If you point `CEF_ROOT` at a stock upstream CEF binary distribution or a build with stale patches, CMake fails loudly instead of silently producing a broken build. For experiments with stock prebuilt CEF (free codecs only, without the seven patches), pass `-DECEF_ALLOW_STOCK_CEF=ON` explicitly to CMake.
+
+To reproduce any tagged release from source:
+
+```sh
+git checkout v1.0.0
+make deps    # Debian/Ubuntu build packages (uses sudo)
+make         # fetches/patches/builds the exact pinned CEF, then builds ecef
+```
+
+Check what is currently installed at any time via `make version`, `ecef-host --version`, or `M-x ecef-version`.
+
+## `Makefile` targets and knobs
+
+| Target | Purpose |
+|---|---|
+| `make` | Build `ecef` (or verify prebuilt tarball and print Emacs setup). |
+| `make WIDEVINE=1` | Same as `make`, plus non-interactive `fetch-widevine.sh --yes` (accepts Google's Chrome Terms of Service). |
+| `make help` | Print all targets and environment knobs. |
+| `make check` | Run `scripts/check-runtime.sh`, verify `SHA256SUMS` if present, and run `ecef-host --version`. |
+| `make version` | Print `ecef`, CEF, Chromium, `patch_set`, and `build_id`. |
+| `make clean-prebuilt` | Remove `build/` and `BUILD-MANIFEST` so `make` rebuilds from source. |
+| `make fetch-widevine` | Opt-in local download of Google's Widevine L3 CDM (`WIDEVINE_ARGS=--status\|--update\|--remove`). |
+| `make deps` | Install Debian/Ubuntu build dependencies for `ecef` and the test environment (explicit `sudo`). |
+| `make test-emacs` | Build pinned test Emacs/WM variants (`notk`, `pwayl`, `pgtk`, `ewm`, `exwm`); `make test-emacs-<v>` builds one; `make test-emacs-check` shows status. |
+| `make cef` | Fetch, patch, and build only CEF into `../deps/cef/selfbuilt/`. |
+| `make cef-args` | Dry run: checkout, hooks, patches, and `gn gen` only. |
+| `make test` | Run CTest (Lisp ERT, C module, C++ host, and Python CLI/harness self-tests). |
+| `make lint` | Byte-compile `lisp/` and `tests/` with `byte-compile-error-on-warn t` plus `checkdoc`. |
+| `make info` | Build `doc/ecef.info` and `doc/ecef-dev.info` (plus `doc/dir`). |
+| `make fuzz` | Build and run `tests/proto-fuzz` (libFuzzer + ASan + UBSan; `FUZZ_TIME=600`). |
+| `make fuzz-replay` | Replay fuzz corpora + 5 s short fuzz across `proto`, `wayland-wire`, and `ipc`. |
+| `make wpt-smoke` | Run 51 curated upstream WPT tests across 13 embedder categories. |
+| `make ceftests` | Run 761 Alloy non-OSR `ceftests` covering our engine patches. |
+| `make dist-smoke` | Build/extract a relocatable tarball, verify no-op `make`, `make check`, and GPU first paint. |
+| `make gate` | Run `tests/release-gate.py` (`GATE_ARGS=...`, `ECEF_TEST_DISPLAYS=...`), allowing missing test variants to skip. |
+| `make release-gate` | Full release gate that refuses to start unless every test variant matches `tests/env/versions.mk`. |
+| `make bench` | Run `scripts/perf-run.sh` + `bench/bench.py` (`BENCH_ARGS=...`). |
+| `make dist` | Package a relocatable prebuilt bundle + `.tar.gz` + `.sha256` (`DIST_OUT=...`, `DIST_VERSION=...`). |
+| `make clean` | Remove `build/` and compiled test outputs. |
+
+Common environment knobs: `CEF_ROOT`, `CEF_WORK` (default `~/cef-build`), `BUILD_DIR` (default `build`), `CMAKE_BUILD_TYPE` (default `Release`), `EMACS`, `ECEF_EWM_EMACS_DIR` (default `${XDG_CACHE_HOME:-~/.cache}/ecef-test-emacs`), `ECEF_TEST_ELPA` (default `${XDG_CACHE_HOME:-~/.cache}/ecef-test-elpa`), `JOBS`, `FUZZ_TIME`, `GATE_ARGS`, `BENCH_ARGS`, `ECEF_TEST_DISPLAYS`, `DIST_OUT`, `DIST_VERSION`, `DIST_CHANNEL`, `ECEF_DEB13_RUN` (optional wrapper command to run `make dist` builds inside a pinned Debian 13 rootfs), `WIDEVINE`, and `WIDEVINE_ARGS`.
+
+## Release packaging (`make dist`)
+
+`make dist` runs `scripts/pack-upload.sh` to assemble a relocatable prebuilt bundle:
+
+- Links `ecef-host` and `ecef-helper` with `$ORIGIN` `RUNPATH` and verifies zero hardcoded build-host paths.
+- Targets portable x86-64 baseline instructions (never `-march=native`, zero AVX-512 instructions) and builds inside a pinned Debian 13 rootfs (set `ECEF_DEB13_RUN` to your rootfs wrapper command when packaging from a newer host) for glibc compatibility (`>= 2.38`).
+- Strips runtime binaries and `libcef.so` with `strip --strip-unneeded`, cutting bundle size by ~34% (~192 MiB).
+- Refuses to package `libwidevinecdm.so` (`widevine_cdm_bundled: false` is enforced by the portability audit).
+- Generates `BUILD-MANIFEST`, `PREBUILT.md`, `SHA256SUMS`, `.tar.gz`, and `.tar.gz.sha256`.

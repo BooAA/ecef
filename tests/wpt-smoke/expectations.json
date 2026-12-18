@@ -1,0 +1,360 @@
+{
+  "upstream_commit": "0841578689bc486e154962b7e94942cd61053339",
+  "notes": "Exact pass expectations for the curated 51-test WPT embedder smoke suite. Every test where Google Chrome itself fails is marked chrome_status=FAIL with an explicit reason; ecef must match Chrome on 100% of tests with 0 retries.",
+  "tests": {
+    "html/interaction/focus/focus-01.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "html/interaction/focus/focus-02.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "html/interaction/focus/focus-file-input.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "html/interaction/focus/focus-input-type-switch.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "uievents/keyboard/keyboardevent-composed.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "uievents/keyboard/keyboardevent-legacy.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "uievents/keyboard/keydown-input-events.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "input-events/input-events-exec-command.html": {
+      "expected": "OK",
+      "chrome_status": "FAIL",
+      "reason": "Chrome/Blink does not populate InputEvent.inputType/data for several legacy document.execCommand() editing commands (insertHorizontalRule, backColor, etc.); 69/307 subtests fail identically in upstream Google Chrome.",
+      "subtests": {
+        "Calling execCommand(\"insertHorizontalRule\", false, null) (inputType value)": "FAIL",
+        "Calling execCommand(\"backColor\", false, #FF0000) (inputType value)": "FAIL",
+        "Calling execCommand(\"backColor\", false, #FF0000) (data value)": "FAIL",
+        "Calling execCommand(\"backColor\", false, #00FF00FF) (inputType value)": "FAIL",
+        "Calling execCommand(\"backColor\", false, #00FF00FF) (data value)": "FAIL",
+        "Calling execCommand(\"backColor\", false, #0000FF88) (inputType value)": "FAIL",
+        "Calling execCommand(\"backColor\", false, #0000FF88) (data value)": "FAIL",
+        "Calling execCommand(\"backColor\", false, orange) (inputType value)": "FAIL",
+        "Calling execCommand(\"backColor\", false, orange) (data value)": "FAIL",
+        "Calling execCommand(\"backColor\", false, Inherit) (inputType value)": "FAIL",
+        "Calling execCommand(\"backColor\", false, Inherit) (data value)": "FAIL",
+        "Calling execCommand(\"backColor\", false, Initial) (inputType value)": "FAIL",
+        "Calling execCommand(\"backColor\", false, Initial) (data value)": "FAIL",
+        "Calling execCommand(\"backColor\", false, Reset) (inputType value)": "FAIL",
+        "Calling execCommand(\"backColor\", false, Reset) (data value)": "FAIL",
+        "Calling execCommand(\"backColor\", false, transparent) (inputType value)": "FAIL",
+        "Calling execCommand(\"backColor\", false, transparent) (data value)": "FAIL",
+        "Calling execCommand(\"backColor\", false, CurrentColor) (inputType value)": "FAIL",
+        "Calling execCommand(\"backColor\", false, CurrentColor) (data value)": "FAIL",
+        "Calling execCommand(\"backColor\", false, Invalid-Value) (inputType value)": "FAIL",
+        "Calling execCommand(\"backColor\", false, Invalid-Value) (data value)": "FAIL",
+        "Calling execCommand(\"foreColor\", false, #FF0000) (inputType value)": "FAIL",
+        "Calling execCommand(\"foreColor\", false, #FF0000) (data value)": "FAIL",
+        "Calling execCommand(\"foreColor\", false, #00FF00FF) (inputType value)": "FAIL",
+        "Calling execCommand(\"foreColor\", false, #00FF00FF) (data value)": "FAIL",
+        "Calling execCommand(\"foreColor\", false, #0000FF88) (inputType value)": "FAIL",
+        "Calling execCommand(\"foreColor\", false, #0000FF88) (data value)": "FAIL",
+        "Calling execCommand(\"foreColor\", false, orange) (inputType value)": "FAIL",
+        "Calling execCommand(\"foreColor\", false, orange) (data value)": "FAIL",
+        "Calling execCommand(\"foreColor\", false, Inherit) (inputType value)": "FAIL",
+        "Calling execCommand(\"foreColor\", false, Inherit) (data value)": "FAIL",
+        "Calling execCommand(\"foreColor\", false, Initial) (inputType value)": "FAIL",
+        "Calling execCommand(\"foreColor\", false, Initial) (data value)": "FAIL",
+        "Calling execCommand(\"foreColor\", false, Reset) (inputType value)": "FAIL",
+        "Calling execCommand(\"foreColor\", false, Reset) (data value)": "FAIL",
+        "Calling execCommand(\"foreColor\", false, transparent) (inputType value)": "FAIL",
+        "Calling execCommand(\"foreColor\", false, transparent) (data value)": "FAIL",
+        "Calling execCommand(\"foreColor\", false, CurrentColor) (inputType value)": "FAIL",
+        "Calling execCommand(\"foreColor\", false, CurrentColor) (data value)": "FAIL",
+        "Calling execCommand(\"foreColor\", false, Invalid-Value) (inputType value)": "FAIL",
+        "Calling execCommand(\"foreColor\", false, Invalid-Value) (data value)": "FAIL",
+        "Calling execCommand(\"hiliteColor\", false, #FF0000) (inputType value)": "FAIL",
+        "Calling execCommand(\"hiliteColor\", false, #FF0000) (data value)": "FAIL",
+        "Calling execCommand(\"hiliteColor\", false, #00FF00FF) (inputType value)": "FAIL",
+        "Calling execCommand(\"hiliteColor\", false, #00FF00FF) (data value)": "FAIL",
+        "Calling execCommand(\"hiliteColor\", false, #0000FF88) (inputType value)": "FAIL",
+        "Calling execCommand(\"hiliteColor\", false, #0000FF88) (data value)": "FAIL",
+        "Calling execCommand(\"hiliteColor\", false, orange) (inputType value)": "FAIL",
+        "Calling execCommand(\"hiliteColor\", false, orange) (data value)": "FAIL",
+        "Calling execCommand(\"hiliteColor\", false, Inherit) (inputType value)": "FAIL",
+        "Calling execCommand(\"hiliteColor\", false, Inherit) (data value)": "FAIL",
+        "Calling execCommand(\"hiliteColor\", false, Initial) (inputType value)": "FAIL",
+        "Calling execCommand(\"hiliteColor\", false, Initial) (data value)": "FAIL",
+        "Calling execCommand(\"hiliteColor\", false, Reset) (inputType value)": "FAIL",
+        "Calling execCommand(\"hiliteColor\", false, Reset) (data value)": "FAIL",
+        "Calling execCommand(\"hiliteColor\", false, transparent) (inputType value)": "FAIL",
+        "Calling execCommand(\"hiliteColor\", false, transparent) (data value)": "FAIL",
+        "Calling execCommand(\"hiliteColor\", false, CurrentColor) (inputType value)": "FAIL",
+        "Calling execCommand(\"hiliteColor\", false, CurrentColor) (data value)": "FAIL",
+        "Calling execCommand(\"hiliteColor\", false, Invalid-Value) (inputType value)": "FAIL",
+        "Calling execCommand(\"hiliteColor\", false, Invalid-Value) (data value)": "FAIL",
+        "Calling execCommand(\"fontName\", false, monospace) (inputType value)": "FAIL",
+        "Calling execCommand(\"fontName\", false, monospace) (data value)": "FAIL",
+        "Calling execCommand(\"fontName\", false,  monospace ) (inputType value)": "FAIL",
+        "Calling execCommand(\"fontName\", false,  monospace ) (data value)": "FAIL",
+        "Calling execCommand(\"fontName\", false,   monospace  ) (inputType value)": "FAIL",
+        "Calling execCommand(\"fontName\", false,   monospace  ) (data value)": "FAIL",
+        "Calling execCommand(\"cut\", false, null) (inputType value)": "FAIL",
+        "Calling execCommand(\"paste\", false, null) (inputType value)": "FAIL"
+      }
+    },
+    "pointerlock/constructor.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "pointerlock/pointerlock-requires-gesture.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "pointerlock/pointerlock_api_behavior.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "pointerlock/pointerlock_all_mouse_events_to_locktarget.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "fullscreen/api/document-fullscreen-enabled.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "fullscreen/api/document-fullscreen-element.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "fullscreen/api/document-exit-fullscreen.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "fullscreen/api/document-exit-fullscreen-twice.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "clipboard-apis/async-navigator-clipboard-basics.https.html": {
+      "expected": "OK",
+      "chrome_status": "FAIL",
+      "reason": "Chrome rejects navigator.clipboard.write(image/png DOMString) with DataError instead of TypeError (upstream Chromium ClipboardItem decoding behavior).",
+      "subtests": {
+        "navigator.clipboard.write(image/png DOMString) fails": "FAIL"
+      }
+    },
+    "clipboard-apis/async-navigator-clipboard-write-domstring.https.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "clipboard-apis/clipboard-item.https.html": {
+      "expected": "ERROR",
+      "chrome_status": "FAIL",
+      "reason": "Chrome does not throw on invalid MIME type in ClipboardItem constructor and rejects getType() with NotFoundError instead of TypeError (fails identically in Chrome).",
+      "subtests": {
+        "ClipboardItem() fails with invalid type string": "FAIL",
+        "ClipboardItem() fails with invalid web custom format": "FAIL",
+        "supports(text/uri-list) returns true": "FAIL"
+      }
+    },
+    "clipboard-apis/clipboard-events-synthetic.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "permissions/permissionsstatus-name.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "permissions/edge-cases.https.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "permissions/non-fully-active.https.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "permissions/event-model.https.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "autoplay-policy-detection/autoplaypolicy.html": {
+      "expected": "OK",
+      "chrome_status": "FAIL",
+      "reason": "Chromium/Chrome does not implement the navigator.getAutoplayPolicy() WebIDL API (currently Firefox-only); all 3 subtests fail identically in Google Chrome.",
+      "subtests": {
+        "Test method 'getAutoplayPolicy(AutoplayPolicyMediaType type)'": "FAIL",
+        "Test method 'getAutoplayPolicy(HTMLMediaElement element)'": "FAIL",
+        "Test method 'getAutoplayPolicy(AudioContext context)'": "FAIL"
+      }
+    },
+    "html/semantics/embedded-content/media-elements/autoplay-supported-by-permissions-policy.html": {
+      "expected": "OK",
+      "chrome_status": "FAIL",
+      "reason": "Chromium/Chrome does not expose document.permissionsPolicy in stable without ExperimentalWebPlatformFeatures; fails identically in Google Chrome.",
+      "subtests": {
+        "document.permissionsPolicy.features should advertise autoplay.": "FAIL"
+      }
+    },
+    "html/semantics/embedded-content/media-elements/playing-the-media-resource/play-in-detached-document.html": {
+      "expected": "OK",
+      "chrome_status": "FAIL",
+      "reason": "Chrome keeps video.paused == true when play() is called in a detached document (known Blink/Chrome WPT failure).",
+      "subtests": {
+        "play() in detached document": "FAIL"
+      }
+    },
+    "html/semantics/links/links-created-by-a-and-area-elements/htmlanchorelement_attribute-getter-setter.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "html/semantics/links/links-created-by-a-and-area-elements/htmlanchorelement_getter.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "html/semantics/links/links-created-by-a-and-area-elements/htmlanchorelement_noopener.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "html/semantics/links/links-created-by-a-and-area-elements/target_blank_implicit_noopener.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "html/browsers/the-window-object/open-close/closed-after-close.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "html/browsers/the-window-object/open-close/creating_browsing_context_test_01.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "html/browsers/the-window-object/open-close/open-features-negative-innerwidth-innerheight.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "html/browsers/the-window-object/open-close/open-features-negative-screenx-screeny.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "html/browsers/browsing-the-web/unloading-documents/001.html": {
+      "expected": "OK",
+      "chrome_status": "FAIL",
+      "reason": "Chrome skips document.open() side-effects during unload (known Blink/Chrome WPT failure).",
+      "subtests": {
+        "document.open in unload": "FAIL"
+      }
+    },
+    "html/browsers/browsing-the-web/unloading-documents/002.html": {
+      "expected": "OK",
+      "chrome_status": "FAIL",
+      "reason": "Chrome skips document.open() side-effects during unload (known Blink/Chrome WPT failure).",
+      "subtests": {
+        "document.open in unload": "FAIL"
+      }
+    },
+    "html/browsers/browsing-the-web/unloading-documents/003.html": {
+      "expected": "OK",
+      "chrome_status": "FAIL",
+      "reason": "Chrome skips document.open() side-effects during beforeunload navigation (known Blink/Chrome WPT failure).",
+      "subtests": {
+        "document.open in beforeunload with link": "FAIL"
+      }
+    },
+    "html/browsers/browsing-the-web/unloading-documents/beforeunload-canceling.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "html/semantics/forms/the-input-element/files.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "html/semantics/forms/the-input-element/type-change-text-to-file-to-text.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "html/semantics/forms/the-input-element/show-picker-disabled-readonly.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "html/semantics/forms/the-input-element/show-picker-user-gesture.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "mediacapture-streams/GUM-api.https.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "mediacapture-streams/GUM-trivial-constraint.https.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "mediacapture-streams/GUM-impossible-constraint.https.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "mediacapture-streams/GUM-empty-option-param.https.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "webauthn/createcredential-passing.https.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "webauthn/getcredential-passing.https.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "webauthn/createcredential-badargs-rp.https.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    },
+    "webauthn/createcredential-badargs-user.https.html": {
+      "expected": "OK",
+      "chrome_status": "PASS",
+      "subtests": {}
+    }
+  }
+}

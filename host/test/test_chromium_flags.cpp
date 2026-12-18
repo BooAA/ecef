@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "chromium_flags.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+#define CHECK(cond) do { \
+    if (!(cond)) { \
+        std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+        std::exit(1); \
+    } \
+} while (0)
+
+static bool hasSwitch(const std::vector<std::pair<std::string, std::string>> &sw,
+                      const std::string &name,
+                      const std::string &val = "")
+{
+    for (const auto &kv : sw) {
+        if (kv.first == name && kv.second == val) return true;
+    }
+    return false;
+}
+
+int main()
+{
+    {
+        ecef::ChromiumFlagOptions o;
+        auto sw = ecef::defaultChromiumSwitches(o);
+        CHECK(hasSwitch(sw, "disable-software-rasterizer"));
+        CHECK(hasSwitch(sw, "site-per-process"));
+        CHECK(hasSwitch(sw, "disable-component-update"));
+        CHECK(hasSwitch(sw, "disable-sync"));
+        CHECK(!hasSwitch(sw, "disable-smooth-scrolling"));
+        CHECK(hasSwitch(sw, "disable-accelerated-video-decode"));
+        CHECK(hasSwitch(sw, "disable-default-apps"));
+        CHECK(hasSwitch(sw, "disable-domain-reliability"));
+        CHECK(hasSwitch(sw, "no-pings"));
+        CHECK(hasSwitch(sw, "disable-features",
+                        "SuppressFullscreenFromUnfocusedView,"
+                        "MediaRouter,OptimizationHints,Translate,AcceleratedVideoDecodeLinuxGL"));
+        CHECK(hasSwitch(sw, "ozone-platform", "x11"));
+        CHECK(hasSwitch(sw, "password-store", "basic"));
+        CHECK(!hasSwitch(sw, "autoplay-policy", "no-user-gesture-required"));
+        CHECK(ecef::formatChromiumSwitches(sw).find("enable-features") == std::string::npos);
+        CHECK(ecef::formatChromiumSwitches(sw).find("MemoryPurgeInBackground") == std::string::npos);
+    }
+    {
+        ecef::ChromiumFlagOptions o;
+        o.wayland = true;
+        o.hwVideoDecode = true;
+        auto sw = ecef::defaultChromiumSwitches(o);
+        CHECK(!hasSwitch(sw, "disable-accelerated-video-decode"));
+        CHECK(hasSwitch(sw, "disable-features",
+                        "SuppressFullscreenFromUnfocusedView,"
+                        "MediaRouter,OptimizationHints,Translate"));
+        CHECK(hasSwitch(sw, "ozone-platform", "wayland"));
+        CHECK(hasSwitch(sw, "class", "org.gnu.emacs.ecef"));
+        CHECK(hasSwitch(sw, "enable-wayland-ime"));
+        CHECK(hasSwitch(sw, "enable-features",
+                        "CDPScreenshotNewSurface,AcceleratedVideoDecodeLinuxGL"));
+    }
+    {
+        char arg0[] = "ecef-host";
+        char arg1[] = "--hw-video-decode";
+        char *argv[] = {arg0, arg1};
+        CHECK(ecef::hwVideoDecodeRequested(2, argv, nullptr));
+        CHECK(!ecef::hwVideoDecodeRequested(1, argv, nullptr));
+        CHECK(ecef::hwVideoDecodeRequested(1, argv, "1"));
+        CHECK(!ecef::hwVideoDecodeRequested(1, argv, "0"));
+    }
+    {
+        char arg0[] = "ecef-host";
+        char argOn[] = "--pdf-viewer";
+        char argOff[] = "--no-pdf-viewer";
+        char *argvNone[] = {arg0};
+        char *argvOff[] = {arg0, argOff};
+        char *argvOn[] = {arg0, argOn};
+        char *argvBoth[] = {arg0, argOff, argOn};
+        CHECK(ecef::pdfViewerRequested(1, argvNone, nullptr));
+        CHECK(ecef::pdfViewerRequested(1, argvNone, "1"));
+        CHECK(!ecef::pdfViewerRequested(1, argvNone, "0"));
+        CHECK(!ecef::pdfViewerRequested(2, argvOff, nullptr));
+        CHECK(!ecef::pdfViewerRequested(2, argvOff, "1"));
+        CHECK(ecef::pdfViewerRequested(2, argvOn, "0"));
+        CHECK(ecef::pdfViewerRequested(3, argvBoth, "0"));
+    }
+    {
+        CHECK(ecef::mergeFeatureList("LensOverlay,Foo", "Foo,Bar") == "LensOverlay,Foo,Bar");
+        CHECK(ecef::mergeFeatureList("", "A,B") == "A,B");
+        CHECK(ecef::mergeFeatureList("A,B", "") == "A,B");
+    }
+    std::printf("ecef-chromium-flags-test: PASS\n");
+    return 0;
+}

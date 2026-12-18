@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ecef vs Chrome — Video Frame Pacing Probe</title>
+<style>
+  :root { color-scheme: dark; }
+  body {
+    margin: 0; padding: 0; background: #111; color: #eee;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13px;
+  }
+  #stage {
+    position: relative; width: 100vw; height: 62vh; min-height: 360px;
+    background: #000; overflow: hidden; display: flex; align-items: center; justify-content: center;
+  }
+  video, #rafCanvas {
+    max-width: 100%; max-height: 100%; width: 100%; height: 100%; object-fit: contain;
+    display: block;
+  }
+  #rafCanvas { display: none; }
+  #hud {
+    padding: 12px 16px; background: #181818; border-top: 1px solid #333;
+  }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+  button, select, input[type=file] {
+    background: #2a2a2a; color: #eee; border: 1px solid #555; border-radius: 4px;
+    padding: 6px 10px; font: inherit; cursor: pointer;
+  }
+  button:hover { background: #3a3a3a; }
+  button.primary { background: #1f6feb; border-color: #388bfd; color: #fff; }
+  #status { color: #8be9fd; margin-left: 8px; }
+  #output {
+    background: #0d0d0d; border: 1px solid #333; padding: 10px; border-radius: 4px;
+    max-height: 28vh; overflow: auto; white-space: pre-wrap; font-size: 12px;
+  }
+  body.fullscreen-video #hud { display: none; }
+  body.fullscreen-video #stage { height: 100vh; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="vid" muted playsinline loop></video>
+  <canvas id="rafCanvas" width="1920" height="1080"></canvas>
+</div>
+<div id="hud">
+  <div class="controls">
+    <button id="btnRunBuiltin" class="primary">Run 10s Probe (Built-in 1080p60)</button>
+    <button id="btnRunRaf">Run 10s rAF-Only Probe</button>
+    <label>Or pick local video: <input id="filePick" type="file" accept="video/*"></label>
+    <select id="codecSel" title="Built-in clip codec">
+      <option value="vp9">Built-in codec: VP9</option>
+      <option value="h264">Built-in codec: H.264</option>
+      <option value="vp8">Built-in codec: VP8</option>
+    </select>
+    <button id="btnCopy">Copy JSON</button>
+    <span id="status">Idle. Click "Run 10s Probe" in both ecef and Chrome and compare JSON.</span>
+  </div>
+  <pre id="output">{}</pre>
+</div>
+
+<script>
+(() => {
+  const qs = new URLSearchParams(location.search);
+  const vid = document.getElementById('vid');
+  const rafCanvas = document.getElementById('rafCanvas');
+  const statusEl = document.getElementById('status');
+  const outEl = document.getElementById('output');
+  const codecSel = document.getElementById('codecSel');
+
+  if (qs.get('hud') === '0') {
+    document.body.classList.add('fullscreen-video');
+  }
+
+  function setStatus(s) { statusEl.textContent = s; }
+
+  function pct(arr, p) {
+    if (!arr.length) return null;
+    const s = arr.slice().sort((a, b) => a - b);
+    const k = (s.length - 1) * (p / 100);
+    const f = Math.floor(k), c = Math.ceil(k);
+    return f === c ? s[k] : s[f] * (c - k) + s[c] * (k - f);
+  }
+
+  function round2(x) { return x == null ? null : Math.round(x * 100) / 100; }
+
+  function stats(arr) {
+    if (!arr.length) return { n: 0 };
+    const mean = arr.reduce((a, b) => a + b, 0) / arr.length;
+    const variance = arr.reduce((a, b) => a + (b - mean) * (b - mean), 0) / arr.length;
+    const std = Math.sqrt(variance);
+    // Bucket counts for 60Hz pacing (16.67ms target)
+    const buckets = {
+      lt_12ms: 0,
+      ok_12_20ms: 0,
+      late_20_28ms: 0,
+      missed1_28_42ms: 0,
+      missed2_42_60ms: 0,
+      stall_ge_60ms: 0,
+    };
+    let stallCatchup = 0;
+    for (let i = 0; i < arr.length; i++) {
+      const v = arr[i];
+      if (v < 12) buckets.lt_12ms++;
+      else if (v < 20) buckets.ok_12_20ms++;
+      else if (v < 28) buckets.late_20_28ms++;
+      else if (v < 42) buckets.missed1_28_42ms++;
+      else if (v < 60) buckets.missed2_42_60ms++;
+      else buckets.stall_ge_60ms++;
+      // Stall (>= 28ms) followed within 3 samples by a fast catch-up (< 13ms)
+      if (v >= 28) {
+        for (let j = i + 1; j <= Math.min(arr.length - 1, i + 3); j++) {
+          if (arr[j] < 13) { stallCatchup++; break; }
+        }
+      }
+    }
+    return {
+      n: arr.length,
+      mean: round2(mean),
+      std: round2(std),
+      p50: round2(pct(arr, 50)),
+      p95: round2(pct(arr, 95)),
+      p99: round2(pct(arr, 99)),
+      max: round2(Math.max(...arr)),
+      min: round2(Math.min(...arr)),
+      pct_gt_20ms: round2(100 * arr.filter(x => x > 20).length / arr.length),
+      pct_gt_33ms: round2(100 * arr.filter(x => x > 33.3).length / arr.length),
+      stall_catchup_pairs: stallCatchup,
+      buckets,
+    };
+  }
+
+  function getEnvInfo() {
+    let glVendor = null, glRenderer = null;
+    try {
+      const c = document.createElement('canvas');
+      const gl = c.getContext('webgl2') || c.getContext('webgl');
+      if (gl) {
+        const ext = gl.getExtension('WEBGL_debug_renderer_info');
+        if (ext) {
+          glVendor = gl.getParameter(ext.UNMASKED_VENDOR_WEBGL);
+          glRenderer = gl.getParameter(ext.UNMASKED_RENDERER_WEBGL);
+        } else {
+          glVendor = gl.getParameter(gl.VENDOR);
+          glRenderer = gl.getParameter(gl.RENDERER);
+        }
+      }
+    } catch (e) {}
+    return {
+      userAgent: navigator.userAgent,
+      dpr: window.devicePixelRatio,
+      screen: `${screen.width}x${screen.height}`,
+      viewport: `${window.innerWidth}x${window.innerHeight}`,
+      glVendor,
+      glRenderer,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  async function synthesize1080p60Blob(codecPref) {
+    const mimeCandidates = {
+      vp9: ['video/webm;codecs=vp9', 'video/webm;codecs=vp09.00.41.08', 'video/webm'],
+      h264: ['video/mp4;codecs=avc1.64002a', 'video/webm;codecs=h264', 'video/webm;codecs=avc1'],
+      vp8: ['video/webm;codecs=vp8', 'video/webm'],
+    }[codecPref] || ['video/webm;codecs=vp9', 'video/webm'];
+    let mime = '';
+    for (const m of mimeCandidates) {
+      if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)) {
+        mime = m; break;
+      }
+    }
+    if (!mime) mime = 'video/webm';
+
+    setStatus(`Generating 4s 1080p60 high-motion clip (${mime})...`);
+    const c = document.createElement('canvas');
+    c.width = 1920; c.height = 1080;
+    const ctx = c.getContext('2d', { alpha: false });
+    const stream = c.captureStream(60);
+    const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 10_000_000 });
+    const chunks = [];
+    rec.ondataavailable = e => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+    const done = new Promise(resolve => { rec.onstop = resolve; });
+    rec.start();
+
+    const start = performance.now();
+    let f = 0;
+    await new Promise(resolve => {
+      function draw() {
+        const elapsed = performance.now() - start;
+        // High-motion background
+        ctx.fillStyle = '#141820';
+        ctx.fillRect(0, 0, 1920, 1080);
+        for (let i = 0; i < 12; i++) {
+          const x = ((f * 17 + i * 160) % 2100) - 180;
+          ctx.fillStyle = (i & 1) ? '#2b4c7e' : '#567ebb';
+          ctx.fillRect(x, 0, 90, 1080);
+        }
+        // Sweeping white motion bar
+        const bx = (f * 16) % 1920;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(bx, 0, 32, 1080);
+        // Counter-moving yellow bar
+        const bx2 = 1920 - ((f * 24) % 1920);
+        ctx.fillStyle = '#ffdc28';
+        ctx.fillRect(bx2, 540, 24, 540);
+        // Frame counter text
+        ctx.fillStyle = '#000';
+        ctx.fillRect(24, 24, 300, 64);
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 42px monospace';
+        ctx.fillText(`F=${f}`, 40, 72);
+        f++;
+        if (elapsed < 4000) requestAnimationFrame(draw);
+        else resolve();
+      }
+      requestAnimationFrame(draw);
+    });
+    rec.stop();
+    await done;
+    return { blob: new Blob(chunks, { type: mime }), mime };
+  }
+
+  async function measureVideo(srcUrl, durationMs, label) {
+    rafCanvas.style.display = 'none';
+    vid.style.display = 'block';
+    vid.src = srcUrl;
+    vid.muted = true;
+    vid.loop = true;
+    await vid.play();
+
+    // 1.5s warm-up before collecting steady-state metrics
+    setStatus(`Warming up (${label})...`);
+    await new Promise(r => setTimeout(r, 1500));
+
+    const q0 = vid.getVideoPlaybackQuality ? vid.getVideoPlaybackQuality() : null;
+    const rvfcIntervals = [];
+    const mediaTimeDeltas = [];
+    const processingMs = [];
+    const presentAheadMs = [];
+    const presentedJumps = [];
+    const rafIntervals = [];
+    let lastRvfcNow = null;
+    let lastMediaTime = null;
+    let lastPresented = null;
+    let lastRaf = null;
+    let running = true;
+
+    function onRaf(now) {
+      if (!running) return;
+      if (lastRaf !== null) rafIntervals.push(now - lastRaf);
+      lastRaf = now;
+      requestAnimationFrame(onRaf);
+    }
+    requestAnimationFrame(onRaf);
+
+    function onRvfc(now, meta) {
+      if (!running) return;
+      if (lastRvfcNow !== null) {
+        rvfcIntervals.push(now - lastRvfcNow);
+      }
+      if (lastMediaTime !== null) {
+        const dt = (meta.mediaTime - lastMediaTime) * 1000.0;
+        if (dt >= 0 && dt < 2000) mediaTimeDeltas.push(dt);
+      }
+      if (lastPresented !== null) {
+        presentedJumps.push(meta.presentedFrames - lastPresented);
+      }
+      if (typeof meta.processingDuration === 'number') {
+        processingMs.push(meta.processingDuration * 1000.0);
+      }
+      if (typeof meta.expectedDisplayTime === 'number') {
+        presentAheadMs.push(meta.expectedDisplayTime - now);
+      }
+      lastRvfcNow = now;
+      lastMediaTime = meta.mediaTime;
+      lastPresented = meta.presentedFrames;
+      vid.requestVideoFrameCallback(onRvfc);
+    }
+    if (typeof vid.requestVideoFrameCallback === 'function') {
+      vid.requestVideoFrameCallback(onRvfc);
+    }
+
+    setStatus(`Measuring ${durationMs / 1000}s (${label})...`);
+    const tStart = performance.now();
+    await new Promise(r => setTimeout(r, durationMs));
+    running = false;
+    const tElapsed = performance.now() - tStart;
+    const q1 = vid.getVideoPlaybackQuality ? vid.getVideoPlaybackQuality() : null;
+
+    const totalFrames = (q0 && q1) ? (q1.totalVideoFrames - q0.totalVideoFrames) : null;
+    const droppedFrames = (q0 && q1) ? (q1.droppedVideoFrames - q0.droppedVideoFrames) : null;
+    const dropPct = (totalFrames && totalFrames > 0) ? round2(100 * droppedFrames / totalFrames) : null;
+
+    const result = {
+      mode: 'video',
+      label,
+      duration_ms: round2(tElapsed),
+      video_size: `${vid.videoWidth}x${vid.videoHeight}`,
+      env: getEnvInfo(),
+      playback_quality: {
+        total_frames: totalFrames,
+        dropped_frames: droppedFrames,
+        dropped_pct: dropPct,
+        corrupted_frames: (q0 && q1) ? (q1.corruptedVideoFrames - q0.corruptedVideoFrames) : null,
+      },
+      rvfc_interval_ms: stats(rvfcIntervals),
+      rvfc_media_time_delta_ms: stats(mediaTimeDeltas),
+      rvfc_processing_ms: stats(processingMs),
+      rvfc_expected_ahead_ms: stats(presentAheadMs),
+      rvfc_presented_jump_gt1: presentedJumps.filter(x => x > 1).length,
+      raf_interval_ms: stats(rafIntervals),
+    };
+    window.__pacingResult = result;
+    outEl.textContent = JSON.stringify(result, null, 2);
+    if (qs.get('post') === '1') {
+      fetch('/__result', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(result) }).catch(() => {});
+    }
+    setStatus(`Done (${label}): rVFC p50=${result.rvfc_interval_ms.p50}ms p99=${result.rvfc_interval_ms.p99}ms max=${result.rvfc_interval_ms.max}ms | dropped=${droppedFrames}/${totalFrames} (${dropPct}%) | rAF p99=${result.raf_interval_ms.p99}ms`);
+    return result;
+  }
+
+  async function measureRafOnly(durationMs) {
+    vid.pause();
+    vid.style.display = 'none';
+    rafCanvas.style.display = 'block';
+    const ctx = rafCanvas.getContext('2d', { alpha: false });
+    const rafIntervals = [];
+    let last = null;
+    let f = 0;
+    const t0 = performance.now();
+    const warmupMs = 1000;
+    setStatus(`Measuring ${durationMs / 1000}s rAF-only sweeping bar...`);
+    await new Promise(resolve => {
+      function step(now) {
+        ctx.fillStyle = '#10141c';
+        ctx.fillRect(0, 0, 1920, 1080);
+        const bx = (f * 16) % 1920;
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(bx, 0, 32, 1080);
+        f++;
+        const elapsed = now - t0;
+        if (elapsed >= warmupMs) {
+          if (last !== null) rafIntervals.push(now - last);
+          last = now;
+        }
+        if (elapsed < warmupMs + durationMs) requestAnimationFrame(step);
+        else resolve();
+      }
+      requestAnimationFrame(step);
+    });
+    const result = {
+      mode: 'raf_only',
+      duration_ms: durationMs,
+      env: getEnvInfo(),
+      raf_interval_ms: stats(rafIntervals),
+    };
+    window.__pacingResult = result;
+    outEl.textContent = JSON.stringify(result, null, 2);
+    if (qs.get('post') === '1') {
+      fetch('/__result', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(result) }).catch(() => {});
+    }
+    setStatus(`Done (rAF-only): p50=${result.raf_interval_ms.p50}ms p99=${result.raf_interval_ms.p99}ms max=${result.raf_interval_ms.max}ms`);
+    return result;
+  }
+
+  document.getElementById('btnRunBuiltin').onclick = async () => {
+    const { blob, mime } = await synthesize1080p60Blob(codecSel.value);
+    const url = URL.createObjectURL(blob);
+    await measureVideo(url, 10000, `builtin-${mime}`);
+  };
+  document.getElementById('btnRunRaf').onclick = () => measureRafOnly(10000);
+  document.getElementById('filePick').onchange = async (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    const url = URL.createObjectURL(f);
+    await measureVideo(url, 10000, `file-${f.name}`);
+  };
+  document.getElementById('btnCopy').onclick = () => {
+    navigator.clipboard?.writeText(outEl.textContent).then(
+      () => setStatus('Copied JSON to clipboard!'),
+      () => setStatus('Clipboard copy failed; select & copy from box below.')
+    );
+  };
+
+  // Automated mode: ?autorun=1&src=motion_1080p60_h264.mp4&duration=10&hud=0
+  if (qs.get('autorun') === '1') {
+    const src = qs.get('src');
+    const durMs = Math.max(2000, parseInt(qs.get('duration') || '10', 10) * 1000);
+    window.addEventListener('load', async () => {
+      if (src === 'raf') {
+        await measureRafOnly(durMs);
+      } else if (src) {
+        await measureVideo(src, durMs, src);
+      } else {
+        const { blob, mime } = await synthesize1080p60Blob(qs.get('codec') || 'vp9');
+        await measureVideo(URL.createObjectURL(blob), durMs, `builtin-${mime}`);
+      }
+    });
+  }
+})();
+</script>
+</body>
+</html>

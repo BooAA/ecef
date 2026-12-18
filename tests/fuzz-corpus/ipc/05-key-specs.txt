@@ -1,0 +1,7 @@
+C-g
+<escape>
+M-x
+C-S-F12
+s-a
+<pageup>
+<backspace>

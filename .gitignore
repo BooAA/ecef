@@ -1,0 +1,29 @@
+# Build artifacts
+/build/
+/build-*/
+*.elc
+*.orig
+*.rej
+
+# Test binaries and local logs
+/tests/proto-fuzz
+/tests/wayland-wire-fuzz
+/tests/ipc-fuzz
+/tests/xsettings-provider
+/tests/*.d
+/tests/flake-history.jsonl
+__pycache__/
+
+# Local benchmark outputs
+/bench/results.json
+/bench/history.jsonl
+/bench/std-history.jsonl
+/bench/power-results.json
+/bench/scorecard.md
+
+# Generated Info manuals (built by make info / shipped in make dist)
+doc/ecef.info
+doc/ecef-dev.info
+doc/ecef-dev.texi
+doc/version.texi
+doc/dir

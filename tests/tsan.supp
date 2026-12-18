@@ -1,0 +1,92 @@
+# ThreadSanitizer suppressions for ecef (E2E + CTest under SAN=thread).
+#
+# Policy: TSan reports FAIL the run (tests/run-test.sh scans every process's
+# log_path file and stderr).  Entries here are ONLY for third-party libraries
+# built without TSan, each documenting why TSan cannot see their internal
+# synchronization.  Never suppress a report whose racing access is in
+# ecef-module.so or ecef-host: fix the race or use TSan-visible locking.
+#
+# `called_from_lib:' ignores accesses inside interceptors (malloc, memcpy,
+# strcmp, operator new/delete, ...) whose direct caller is the named
+# uninstrumented library; any race whose access is in instrumented ecef code
+# is still reported.
+
+# Pinned Qt6 libraries (if present): built without TSan.
+# Qt's QMutex/QBasicAtomic/QSemaphore and Chromium's base::Lock/futexes
+# (e.g. QDBusConnectionManager -> QMetaCallEvent::~QMetaCallEvent, QQuick
+# render thread, Chromium IO/compositor/network threads) synchronize without
+# TSan instrumentation, so TSan sees operator new/delete or heap accesses
+# across threads without the happens-before edge.
+called_from_lib:libQt6Core.so
+called_from_lib:libQt6Gui.so
+called_from_lib:libQt6DBus.so
+called_from_lib:libQt6Quick.so
+called_from_lib:libQt6Qml.so
+called_from_lib:libQt6Network.so
+called_from_lib:libQt6OpenGL.so
+called_from_lib:libQt6WebEngineCore.so
+called_from_lib:libQt6WebEngineQuick.so
+called_from_lib:libQt6XcbQpa.so
+called_from_lib:libQt6WaylandClient.so
+
+# Mesa Gallium driver (radeonsi/iris/llvmpipe backends behind libGLX_mesa /
+# libEGL_mesa, versioned as libgallium-<mesa version>.so).  Built without TSan;
+# its threaded GL context ("gl0") and shader-compiler queue ("sh0") synchronize
+# via simple_mtx_t / util_queue_fence raw futexes invisible to TSan.
+called_from_lib:libgallium-
+
+# libdrm_amdgpu / libdrm_radeon / libdrm_intel: DRM BO state initialized on
+# the host render thread and handed to Mesa's gl0 thread via raw futexes.
+called_from_lib:libdrm_amdgpu.so
+
+# libdbus-1: built without TSan; libQt6DBus initializes and calls libdbus-1
+# from both the main thread and QDBusConnection worker thread using Qt's
+# uninstrumented synchronization, triggering false races, lock-order-inversion,
+# and double-lock reports inside libdbus-1.so.3 (e.g. dbus_connection_send_with_reply).
+# Use `race:`/`deadlock:`/`mutex:` rather than `called_from_lib:` so TSan
+# doesn't swallow unlock tracking across callers in Emacs dbusbind.c/PKCS#11.
+race:libdbus-1.so
+deadlock:libdbus-1.so
+mutex:libdbus-1.so
+
+# GLib / GIO / GObject (pulled in indirectly by desktop/portal/GTK/GStreamer
+# plugins loaded by Qt or XCB): built without TSan; g_atomic_* and
+# GMutex/GCond futexes are invisible to TSan.
+called_from_lib:libglib-2.0.so
+called_from_lib:libgio-2.0.so
+called_from_lib:libgobject-2.0.so
+
+# libxcb / libX11 / libxcb-icccm / libxkbcommon: Qt's QXcbEventQueue thread (T2)
+# reads X11 events/replies from the socket into heap blocks via libxcb.so.1
+# while the main thread reads replies (e.g. xcb_translate_coordinates_reply,
+# xcb_intern_atom_reply, _XReply) and compiles XKB keymaps.  Because these
+# X11 libraries are built without TSan and use libxcb's internal iolock /
+# xcb_take_socket / pthread_cond_wait handoff, TSan misses the happens-before
+# edge between T2's malloc/memcpy inside libxcb and main-thread reads/free.
+called_from_lib:libxcb.so.1
+called_from_lib:libxcb-icccm.so.4
+called_from_lib:libxkbcommon.so.0
+deadlock:libxcb.so.1
+mutex:libxcb.so.1
+
+# libX11: Emacs main thread acquires Emacs global_lock (thread.c) and libX11's
+# Display lock in both orders around X event/select hooks; ecef-module.so does
+# not touch Xlib from its worker thread, so this cycle is inside Emacs+libX11.
+deadlock:libX11.so.6
+mutex:libX11.so.6
+race:^_XReply$
+race:^_XRead$
+race:^_XReadPad$
+
+# Mesa EGL / GLX: display rwlock vs LLVM MCJIT / driver mutex acquired inside
+# display initialization on a single thread; libGLX_mesa unlocks an Xlib
+# display/XCB lock acquired inside libxcb.so.1 and writes to Xlib's display
+# buffer on the GL thread using uninstrumented libX11/libxcb locking.
+race:libGLX_mesa.so
+deadlock:libEGL_mesa.so
+deadlock:libGLX_mesa.so
+mutex:libGLX_mesa.so
+
+# glibc: tzset_internal serializes on libc's internal tzset_lock (an lll lock
+# not intercepted by TSan) when threads format local timestamps concurrently.
+race:tzset_internal

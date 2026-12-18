@@ -1,0 +1,19 @@
+# Ordered node list for doc/ecef-dev.info (generated from docs/*.md + docs/agents/*.md).
+# Format: path_relative_to_docs | Texinfo_Node_Name | kind (top|chapter|appendix) | Display_Title
+DESIGN.md | Top | top | ecef Developer Manual
+how-it-works.md | How It Works | chapter | How @code{ecef} Works
+architecture.md | Architecture | chapter | Architecture
+embedding-and-rendering.md | Embedding and Rendering | chapter | Embedding and Rendering
+input-and-focus.md | Input and Focus | chapter | Input, Focus, and IME
+lifecycle-and-resources.md | Lifecycle and Resources | chapter | Lifecycle and Resources
+building.md | Building | chapter | Building and Packaging
+testing.md | Testing | chapter | Testing
+performance.md | Performance | chapter | Performance
+patches.md | Engine Patches | chapter | Engine Patches
+compatibility.md | Compatibility | chapter | Compatibility Matrix
+DECISIONS.md | Architecture Decision Records | chapter | Architecture Decision Records
+glossary.md | Glossary | chapter | Glossary
+agents/cef-upgrade.md | CEF Upgrade Procedure | appendix | CEF Upgrade & Engine Patch Procedure
+agents/optimization-loop.md | Optimization Loop Procedure | appendix | Optimization Loop Procedure
+agents/release-process.md | Release Process | appendix | Release Process
+agents/testing-harness.md | Testing Harness Procedures | appendix | Testing Harness & Debugging Procedures

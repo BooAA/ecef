@@ -1,0 +1,14 @@
+# Known-flaky live-network checks (format: <suite>:<check-name>  # reason).
+# Blank lines and `#` comments are ignored.
+#
+# Rules:
+# - ONLY live-network suites (cuj, gpu, youtube-ui, youtube-human, yt-nav, qa)
+#   may be quarantined here; hermetic tier-1 checks must be fixed, never
+#   quarantined.
+# - Every quarantined entry MUST carry a written `# reason` explaining the
+#   upstream/network cause and tracking expectation.
+# - Quarantined failures are always reported distinctly in run-suite.py output
+#   and recorded in tests/flake-history.jsonl (never silently dropped).
+#
+# Example:
+# youtube-ui:yt-r1-auto-translate-fr  # upstream captions menu experiment

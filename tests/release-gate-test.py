@@ -1,0 +1,954 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Hermetic tests of tests/release-gate.py result bookkeeping, P1/P2/P3/P4 logic (no X, no Emacs).
+
+  python3 tests/release-gate-test.py
+"""
+import argparse
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+_spec = importlib.util.spec_from_file_location("release_gate", HERE / "release-gate.py")
+rg = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(rg)
+# Hermetic: never pick up real release tags of the checkout under test.
+rg.GIT_DIR = Path("/nonexistent-ecef-git-dir")
+
+
+class ResultCounts(unittest.TestCase):
+    def test_qa_reads_every_part_not_just_last(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            (out / "results").mkdir()
+            (out / "results" / "perf.result").write_text("PASS a\nFAIL qa-perf-main-loop stall\n")
+            (out / "results" / "heap.result").write_text("PASS b\nSKIP c skipped\n")
+            (out / "qa.result").write_text("PASS b\n")  # fallback only if qa.result absent; wait: if results/ exists and qa.result absent:
+            (out / "qa.result").unlink()
+            passes, nfail, lines, skips = rg.parse_result_counts(out, "qa")
+            self.assertEqual((passes, nfail), (2, 1))
+            self.assertEqual(lines, ["FAIL qa-perf-main-loop stall"])
+            self.assertEqual(skips, ["SKIP c skipped"])
+
+    def test_plain_suite(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            (out / "keys.result").write_text("PASS a\nFAIL b\nSKIP c r\n")
+            self.assertEqual(rg.parse_result_counts(out, "keys"), (1, 1, ["FAIL b"], ["SKIP c r"]))
+
+
+class RetriesKept(unittest.TestCase):
+    def test_every_attempt_log_and_fail_lines_kept(self):
+        calls = []
+
+        def fake_once(spec, disp, out_dir, mp4_path, log_path, emacs, fps, dm):
+            n = len(calls) + 1
+            calls.append(n)
+            log_path.write_text(f"log of attempt {n}\n")
+            (out_dir / "results").mkdir(exist_ok=True)
+            (out_dir / "results" / "perf.result").write_text(f"FAIL stall-{n}\n")
+            return 1, 1.0, 0, 1, [f"FAIL stall-{n}"]
+
+        class DM:
+            def pick_display(self):
+                return ":189"
+
+        saved = (rg._run_cuj_once, rg._cuj_specs, rg.score_recording)
+        rg._run_cuj_once = fake_once
+        rg._cuj_specs = lambda profile: [{
+            "id": "cuj8-qa-sites", "name": "qa", "suite": "qa",
+            "mode": "reparent", "live_net": True, "criteria": "",
+        }]
+        rg.score_recording = lambda mp4: {}
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                rel, scratch = Path(d) / "rel", Path(d) / "scratch"
+                args = argparse.Namespace(profile="full", emacs="emacs")
+                with contextlib.redirect_stdout(io.StringIO()):
+                    res = rg.run_p2_cujs(args, rel, scratch, DM(), None, rg.FlakeTracker())
+                cuj = res["cujs"][0]
+                self.assertEqual(cuj["attempts"], 3)
+                logs = rel / "logs" / "p2"
+                self.assertEqual((logs / "cuj8-qa-sites.attempt1.log").read_text(), "log of attempt 1\n")
+                self.assertEqual((logs / "cuj8-qa-sites.attempt2.log").read_text(), "log of attempt 2\n")
+                self.assertEqual((logs / "cuj8-qa-sites.log").read_text(), "log of attempt 3\n")
+                p2 = scratch / "p2" / "cuj8-qa-sites"
+                self.assertEqual((p2 / "results.attempt1" / "perf.result").read_text(), "FAIL stall-1\n")
+                self.assertEqual(
+                    [a["fail_lines"] for a in cuj["retried_attempts"]],
+                    [["FAIL stall-1"], ["FAIL stall-2"]],
+                )
+                self.assertEqual(cuj["fail_lines"], ["FAIL stall-3"])
+        finally:
+            rg._run_cuj_once, rg._cuj_specs, rg.score_recording = saved
+
+
+class SoakGrowth(unittest.TestCase):
+    """Growth totals use only web processes alive for the whole steady window."""
+
+    def _rows(self, leak_per_sample):
+        rows = []
+        for i in range(40):
+            each = [[10, 30, 50000], [20, 60 + int(leak_per_sample * i), 150000]]
+            each.append([100 + i // 6, 60, 150000])
+            if i % 6 == 0 and i:
+                each.append([100 + i // 6 - 1, 60, 150000])
+            rows.append({
+                "t": 30 * i, "emacs_fd": 30, "host_fd": 75, "emacs_rss": 70000,
+                "host_rss": 187000, "web_fd": sum(e[1] for e in each),
+                "web_rss": sum(e[2] for e in each), "web_procs": len(each),
+                "web_each": each,
+            })
+        return rows
+
+    def _checks(self, rows):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "soak-samples.jsonl"
+            path.write_text("".join(rg.json.dumps(r) + "\n" for r in rows))
+            merged = rg.merge_soak_samples(path, [])
+            return {c["key"]: c for c in rg.evaluate_resource_growth(merged)}, merged
+
+    def test_churn_alone_passes_and_excludes_transient(self):
+        checks, merged = self._checks(self._rows(0))
+        self.assertTrue(checks["fds"]["ok"] and checks["rss_mb"]["ok"])
+        self.assertEqual(merged[-1]["fds"], 30 + 75 + 30 + 60)
+        self.assertIn("web_procs", merged[-1])
+
+    def test_leak_in_persistent_process_fails(self):
+        checks, _ = self._checks(self._rows(1.0))
+        self.assertFalse(checks["fds"]["ok"])
+
+    def test_rows_without_web_each_keep_totals(self):
+        rows = [{k: v for k, v in r.items() if k != "web_each"} for r in self._rows(0)]
+        _, merged = self._checks(rows)
+        self.assertEqual(merged[0]["fds"], 30 + 75 + rows[0]["web_fd"])
+
+
+def _memory_curves():
+    """(name, warm-up, steady, should_pass) memory curves in KB, 22 + 68 samples."""
+    wobble = [0, 300, -200, 100, -300, 200]
+    w = lambda i: wobble[i % len(wobble)]
+    gate_warm = [400000 + 15000 * i for i in range(8)] + [500000, 470000] + [463000 + w(i) for i in range(12)]
+    gate_steady = (
+        [463000 + w(i) for i in range(18)]
+        + [477000, 488000, 505000, 509000]
+        + [509000 + w(i) for i in range(46)]
+    )
+    flat_warm = [480000 + w(i) for i in range(22)]
+    return [
+        ("flat", flat_warm, [500000 + w(i) for i in range(68)], True),
+        ("gate-dip-then-regrow", gate_warm, gate_steady, True),
+        ("dip-then-recover", flat_warm,
+         [500000 + w(i) for i in range(10)] + [440000 + w(i) for i in range(15)]
+         + [500000 + w(i) for i in range(43)], True),
+        ("linear-leak", flat_warm, [500000 + 1000 * i + w(i) for i in range(68)], False),
+        ("staircase-leak", flat_warm, [500000 + 12000 * (i // 17) + w(i) for i in range(68)], False),
+        ("leak-starting-late", flat_warm,
+         [500000 + w(i) for i in range(40)] + [500000 + 1500 * i + w(i) for i in range(28)], False),
+    ]
+
+
+class SoakPlateauGrowth(unittest.TestCase):
+    """Memory growth ignores allocator dip/re-grow but catches leaks (plateau_growth)."""
+
+    def test_cases(self):
+        for name, warm, steady, should_pass in _memory_curves():
+            with self.subTest(name):
+                g = rg.plateau_growth(warm, steady, rg.SOAK_MAX_GROWTH_PCT, 8192)
+                self.assertEqual(g["ok"], should_pass, (name, g))
+
+    def test_old_linear_fit_failed_the_gate_shape(self):
+        _, warm, steady, _ = _memory_curves()[1]
+        delta = rg._fit_slope(steady) * (len(steady) - 1)
+        self.assertGreater(delta, 0.05 * steady[0])
+
+    def test_evaluate_resource_growth_uses_it_for_memory(self):
+        _, warm, steady, _ = _memory_curves()[1]
+        rows = [{"rss_mb": v / 1024.0, "pss_mb": v / 2048.0, "fds": 100} for v in warm + steady]
+        checks = {c["key"]: c for c in rg.evaluate_resource_growth(rows)}
+        self.assertTrue(checks["rss_mb"]["ok"] and checks["pss_mb"]["ok"], checks)
+        _, warm, steady, _ = _memory_curves()[4]
+        rows = [{"rss_mb": v / 1024.0, "pss_mb": v / 2048.0, "fds": 100} for v in warm + steady]
+        checks = {c["key"]: c for c in rg.evaluate_resource_growth(rows)}
+        self.assertFalse(checks["rss_mb"]["ok"] or checks["pss_mb"]["ok"], checks)
+
+    def test_soak_el_matches(self):
+        """soak.el's ecef-soak--plateau-growth gives the same results."""
+        emacs = os.environ.get("ECEF_TEST_EMACS") or os.environ.get("EMACS") or shutil.which("emacs")
+        if not emacs or not os.access(emacs, os.X_OK):
+            cand = HERE.parent.parent / "build-notk" / "src" / "emacs"
+            emacs = str(cand) if cand.is_file() and os.access(cand, os.X_OK) else None
+        if not emacs:
+            self.skipTest("no emacs")
+        cases = _memory_curves()
+        forms = " ".join(
+            "(let ((g (ecef-soak--plateau-growth '(%s) '(%s) 5.0 8192)))"
+            " (princ (format \"%%s %%.1f %%.1f\\n\" (if (plist-get g :ok) 1 0)"
+            " (plist-get g :growth) (plist-get g :tail))))"
+            % (" ".join(map(str, warm)), " ".join(map(str, steady)))
+            for _, warm, steady, _ in cases
+        )
+        with tempfile.TemporaryDirectory() as d:
+            env = dict(
+                os.environ, ECEF_TEST_OUT_DIR=d, ECEF_TEST_OUT=d,
+                ECEF_TEST_RESULT=str(Path(d) / "r"), XDG_CACHE_HOME=d,
+            )
+            out = subprocess.run(
+                [emacs, "-Q", "--batch", "-L", str(HERE), "-L", str(HERE.parent / "lisp"),
+                 "-l", str(HERE / "soak.el"), "--eval", f"(progn {forms})"],
+                env=env, capture_output=True, text=True, timeout=60, check=True,
+            ).stdout
+        lines = [l.split() for l in out.splitlines() if l[:1] in "01" and l.strip()]
+        self.assertEqual(len(lines), len(cases), out)
+        for (name, warm, steady, should_pass), (ok, growth, tail) in zip(cases, lines):
+            g = rg.plateau_growth(warm, steady, rg.SOAK_MAX_GROWTH_PCT, 8192)
+            self.assertEqual(ok == "1", should_pass, name)
+            self.assertAlmostEqual(float(growth), g["growth"], delta=0.1, msg=name)
+            self.assertAlmostEqual(float(tail), g["tail_delta"], delta=0.1, msg=name)
+
+
+class ArtifactsLayout(unittest.TestCase):
+    def test_default_artifacts_dir_respects_xdg_and_fallback(self):
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": "/tmp/custom-xdg"}, clear=False):
+            self.assertEqual(rg.default_artifacts_dir(), Path("/tmp/custom-xdg/ecef/release-gate"))
+        env = {k: v for k, v in os.environ.items() if k != "XDG_CACHE_HOME"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(rg.default_artifacts_dir(), Path.home() / ".cache" / "ecef" / "release-gate")
+
+    def test_resolve_artifacts_root_explicit_override(self):
+        with tempfile.TemporaryDirectory() as d:
+            explicit = Path(d) / "my-artifacts"
+            self.assertEqual(rg.resolve_artifacts_root(str(explicit)), explicit.resolve())
+
+    def test_prev_artifact_lookup_prefers_artifacts_dir_then_legacy(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            art_root = root / "cache"
+            prev_rel = root / "releases" / "v0.1.0"
+            art_vid = art_root / "v0.1.0" / "videos" / "cuj1.mp4"
+            leg_vid = prev_rel / "videos" / "cuj1.mp4"
+            leg_vid.parent.mkdir(parents=True)
+            leg_vid.write_bytes(b"legacy")
+
+            self.assertEqual(
+                rg.find_prev_artifact("videos/cuj1.mp4", "v0.1.0", art_root, prev_rel),
+                leg_vid,
+            )
+
+            art_vid.parent.mkdir(parents=True)
+            art_vid.write_bytes(b"cached")
+            self.assertEqual(
+                rg.find_prev_artifact("videos/cuj1.mp4", "v0.1.0", art_root, prev_rel),
+                art_vid,
+            )
+
+            self.assertIsNone(
+                rg.find_prev_artifact("videos/missing.mp4", "v0.1.0", art_root, prev_rel)
+            )
+
+    def test_p2_routes_bulky_outputs_to_art_dir_and_diff_uses_prev_lookup(self):
+        seen_prev = []
+
+        def fake_once(spec, disp, out_dir, mp4_path, log_path, emacs, fps, dm):
+            mp4_path.parent.mkdir(parents=True, exist_ok=True)
+            mp4_path.write_bytes(b"new-mp4")
+            log_path.write_text("cuj failed\n")
+            (out_dir / "shot.png").write_bytes(b"png")
+            return 1, 1.0, 0, 1, ["FAIL boom"]
+
+        def fake_diff(mp4_path, diff_path, prev_mp4=None):
+            seen_prev.append(prev_mp4)
+            diff_path.write_bytes(b"diff-mp4")
+            return True
+
+        class DM:
+            def pick_display(self):
+                return ":189"
+
+        saved = (rg._run_cuj_once, rg._cuj_specs, rg.score_recording, rg.make_diff_clip)
+        rg._run_cuj_once = fake_once
+        rg._cuj_specs = lambda profile: [{
+            "id": "cuj1-test", "name": "CUJ 1", "suite": "lifecycle",
+            "mode": "reparent", "live_net": False, "criteria": "",
+        }]
+        rg.score_recording = lambda mp4: {"fvc_ms": 10.0}
+        rg.make_diff_clip = fake_diff
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                rel = root / "releases" / "v0.2.0"
+                prev_rel = root / "releases" / "v0.1.0"
+                art_root = root / "cache"
+                art = art_root / "v0.2.0"
+                scratch = root / "scratch"
+                prev_art_vid = art_root / "v0.1.0" / "videos" / "cuj1-test.mp4"
+                prev_art_vid.parent.mkdir(parents=True)
+                prev_art_vid.write_bytes(b"prev-mp4")
+
+                args = argparse.Namespace(profile="smoke", emacs="emacs")
+                with contextlib.redirect_stdout(io.StringIO()):
+                    res = rg.run_p2_cujs(
+                        args, rel, scratch, DM(), prev_rel, rg.FlakeTracker(),
+                        art_dir=art, prev_ver="v0.1.0", artifacts_root=art_root,
+                    )
+                self.assertEqual(seen_prev, [prev_art_vid])
+                self.assertTrue((art / "videos" / "cuj1-test.mp4").is_file())
+                self.assertTrue((art / "videos" / "cuj1-test-diff.mp4").is_file())
+                self.assertTrue((art / "logs" / "p2" / "cuj1-test.log").is_file())
+                self.assertTrue((art / "artifacts" / "cuj1-test" / "pngs" / "shot.png").is_file())
+                self.assertFalse((rel / "videos").exists())
+                self.assertFalse((rel / "logs").exists())
+                self.assertFalse((rel / "artifacts").exists())
+
+                cuj = res["cujs"][0]
+                self.assertEqual(cuj["video"], "videos/cuj1-test.mp4")
+                self.assertEqual(cuj["diff_video"], "videos/cuj1-test-diff.mp4")
+                self.assertEqual(cuj["log"], "logs/p2/cuj1-test.log")
+                self.assertEqual(cuj["pngs"], ["artifacts/cuj1-test/pngs/shot.png"])
+        finally:
+            rg._run_cuj_once, rg._cuj_specs, rg.score_recording, rg.make_diff_clip = saved
+
+    def test_report_html_renders_file_uris_for_bulky_artifacts(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            rel = root / "releases" / "v0.2.0"
+            art = root / "cache" / "v0.2.0"
+            rel.mkdir(parents=True)
+            art.mkdir(parents=True)
+            summary = {
+                "version": "v0.2.0",
+                "profile": "smoke",
+                "timestamp": "2026-12-10T00:00:00Z",
+                "duration_s": 1.0,
+                "verdict": "PASS",
+                "prev_version": "v0.1.0",
+                "artifacts_dir": str(art),
+                "flake_policy": {"flaky_count": 0, "max_flaky": 2, "passed": True},
+                "phases": {
+                    "p1_safety": {
+                        "verdict": "PASS", "duration_s": 0.5,
+                        "items": [{"name": "lint", "status": "PASS", "duration_s": 0.5,
+                                   "log": "logs/p1/lint.log", "backtraces": ["artifacts/p1-tier1/backtraces/bt.txt"]}],
+                    },
+                    "p2_cujs": {
+                        "verdict": "PASS", "duration_s": 0.5,
+                        "cujs": [{"name": "CUJ 1", "mode": "reparent", "status": "PASS",
+                                  "passes": 1, "fails": 0, "visual": {},
+                                  "video": "videos/cuj1.mp4", "diff_video": "videos/cuj1-diff.mp4",
+                                  "log": "logs/p2/cuj1.log", "pngs": ["artifacts/cuj1/pngs/p.png"],
+                                  "backtraces": []}],
+                    },
+                    "p4_soak": {
+                        "verdict": "PASS", "duration_s": 0.5,
+                        "soak": {"status": "PASS", "csv": "soak-resources.csv",
+                                 "svg": "soak-resources.svg", "log": "logs/p4/soak.log",
+                                 "growth_checks": []},
+                        "focus_fuzz": [{"mode": "reparent", "steps": 10, "status": "PASS",
+                                        "passes": 1, "fails": 0, "duration_s": 0.1,
+                                        "log": "logs/p4/focus-fuzz-reparent.log"}],
+                        "backtraces": [],
+                    },
+                },
+            }
+            html_out = rg.render_html_report(summary, rel)
+            self.assertIn((art / "logs/p1/lint.log").resolve().as_uri(), html_out)
+            self.assertIn((art / "artifacts/p1-tier1/backtraces/bt.txt").resolve().as_uri(), html_out)
+            self.assertIn((art / "videos/cuj1.mp4").resolve().as_uri(), html_out)
+            self.assertIn((art / "videos/cuj1-diff.mp4").resolve().as_uri(), html_out)
+            self.assertIn((art / "artifacts/cuj1/pngs/p.png").resolve().as_uri(), html_out)
+            self.assertIn((art / "logs/p4/soak.log").resolve().as_uri(), html_out)
+            self.assertIn((art / "logs/p4/focus-fuzz-reparent.log").resolve().as_uri(), html_out)
+            self.assertIn('href="soak-resources.csv"', html_out)
+            self.assertIn('href="soak-resources.svg"', html_out)
+            self.assertIn('href="summary.json"', html_out)
+
+    def test_prune_keeps_only_current_and_prev_and_logs(self):
+        with tempfile.TemporaryDirectory() as d:
+            art_root = Path(d) / "cache"
+            for name in ("v0.1.0", "v0.1.1", "v0.2.0-rc1", "v0.2.0"):
+                (art_root / name / "videos").mkdir(parents=True)
+            (art_root / "note.txt").write_text("keep plain files\n")
+            ext = Path(d) / "outside"
+            ext.mkdir()
+            (art_root / "link-run").symlink_to(ext)
+
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                pruned = rg.prune_artifacts(art_root, keep_names={"v0.2.0", "v0.1.1"})
+            self.assertEqual(pruned, ["v0.1.0", "v0.2.0-rc1"])
+            self.assertFalse((art_root / "v0.1.0").exists())
+            self.assertFalse((art_root / "v0.2.0-rc1").exists())
+            self.assertTrue((art_root / "v0.1.1").is_dir())
+            self.assertTrue((art_root / "v0.2.0").is_dir())
+            self.assertTrue((art_root / "note.txt").is_file())
+            self.assertTrue(ext.is_dir())
+            self.assertIn("Pruned 2 artifact dir(s)", out.getvalue())
+
+    def test_cli_keep_artifacts_and_summary_artifacts_dir(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            releases = root / "releases"
+            art_root = root / "cache"
+            (releases / "v0.1.0").mkdir(parents=True)
+            (releases / "v0.1.0" / "summary.json").write_text(json.dumps({"version": "v0.1.0"}))
+            for name in ("v0.0.9", "v0.1.0"):
+                (art_root / name).mkdir(parents=True)
+
+            argv_keep = [
+                "release-gate.py", "--profile", "smoke", "--version", "v0.2.0",
+                "--prev", "v0.1.0", "--releases-dir", str(releases),
+                "--artifacts-dir", str(art_root), "--displays", ":189",
+                "--phases", "", "--keep-artifacts",
+            ]
+            with mock.patch.object(sys, "argv", argv_keep), contextlib.redirect_stdout(io.StringIO()):
+                rc = rg.main()
+            self.assertEqual(rc, 0)
+            self.assertTrue((art_root / "v0.0.9").is_dir())
+            summary = json.loads((releases / "v0.2.0" / "summary.json").read_text())
+            self.assertEqual(summary["artifacts_dir"], str((art_root / "v0.2.0").resolve()))
+
+            argv_prune = [a for a in argv_keep if a != "--keep-artifacts"]
+            with mock.patch.object(sys, "argv", argv_prune), contextlib.redirect_stdout(io.StringIO()) as out:
+                rc = rg.main()
+            self.assertEqual(rc, 0)
+            self.assertFalse((art_root / "v0.0.9").exists())
+            self.assertTrue((art_root / "v0.1.0").is_dir())
+            self.assertTrue((art_root / "v0.2.0").is_dir())
+            self.assertIn("v0.0.9", out.getvalue())
+
+
+class SanitizerE2E(unittest.TestCase):
+    """Verify P1 sanitizer build + CTest + E2E run-suite wiring."""
+
+    def test_san_options_include_tsan_supp(self):
+        opts_asan = rg._san_options_env("address,undefined", {})
+        self.assertIn("detect_leaks=0", opts_asan["ASAN_OPTIONS"])
+        self.assertIn("new_delete_type_mismatch=0", opts_asan["ASAN_OPTIONS"])
+        self.assertIn("halt_on_error=1", opts_asan["UBSAN_OPTIONS"])
+
+        opts_tsan = rg._san_options_env("thread", {})
+        self.assertIn("halt_on_error=1", opts_tsan["TSAN_OPTIONS"])
+        if (HERE / "tsan.supp").is_file():
+            self.assertIn("suppressions=", opts_tsan["TSAN_OPTIONS"])
+            self.assertIn("tsan.supp", opts_tsan["TSAN_OPTIONS"])
+
+    def test_run_san_build_and_test_runs_ctest_and_e2e_and_cleans_bdir(self):
+        calls = []
+        with tempfile.TemporaryDirectory() as d:
+            scratch = Path(d) / "scratch"
+            scratch.mkdir()
+            log_path = Path(d) / "san.log"
+
+            def fake_run(cmd, lp, env=None, cwd=None, timeout=None, append=False, header=""):
+                lp.parent.mkdir(parents=True, exist_ok=True)
+                with open(lp, "ab" if append else "wb") as f:
+                    f.write(f"fake: {header}\n".encode())
+                calls.append({"cmd": list(cmd), "env": dict(env or {}), "header": header})
+                if cmd[:2] == ["cmake", "--build"]:
+                    bdir = Path(cmd[cmd.index("--build") + 1])
+                    (bdir / "module").mkdir(parents=True, exist_ok=True)
+                    (bdir / "host").mkdir(parents=True, exist_ok=True)
+                    (bdir / "module" / "ecef-module.so").write_bytes(b"")
+                    (bdir / "host" / "ecef-host").write_bytes(b"")
+                elif cmd[0] == "ctest":
+                    bdir = Path(cmd[cmd.index("--test-dir") + 1])
+                    self.assertTrue(
+                        (bdir / ".qt" / "prefix").is_symlink()
+                        or not (rg.PROJ_DIR / ".qt" / "prefix").exists()
+                    )
+                return 0, 0.1
+
+            with mock.patch.object(rg, "run_cmd_logged", side_effect=fake_run), \
+                 mock.patch.object(rg, "_find_san_preload", return_value="/tmp/fake-libtsan.so"):
+                rc, _dur = rg._run_san_build_and_test(
+                    "thread", "tsan", "/usr/bin/emacs", scratch, log_path,
+                    {"ECEF_TEST_DISPLAYS": ":189"}, profile="full",
+                    san_out=Path(d) / "san-out", flake_history=Path(d) / "fh.jsonl",
+                )
+            self.assertEqual(rc, 0)
+            self.assertFalse((scratch / "build-tsan").exists())
+            headers = [c["header"] for c in calls]
+            self.assertTrue(any(h.startswith("ctest ") for h in headers), headers)
+            e2e = [c for c in calls if h_match(c["header"])]
+            self.assertEqual(len(e2e), 1, headers)
+            cmd = e2e[0]["cmd"]
+            self.assertIn("--tier", cmd)
+            self.assertIn("1", cmd)
+            self.assertEqual(e2e[0]["env"]["ECEF_TEST_SAN"], "thread")
+            self.assertEqual(e2e[0]["env"]["ECEF_TEST_PRELOAD"], "/tmp/fake-libtsan.so")
+            self.assertNotIn("LD_PRELOAD", e2e[0]["env"])
+            self.assertTrue(e2e[0]["env"]["ECEF_TEST_MODULE"].endswith("module/ecef-module.so"))
+            self.assertTrue(e2e[0]["env"]["ECEF_TEST_HOST"].endswith("host/ecef-host"))
+
+
+def h_match(h: str) -> bool:
+    return h.startswith("e2e run-suite ")
+
+
+class P3InterleavedBaseline(unittest.TestCase):
+    """Hermetic tests for P3 interleaved A/B baseline, fallback, and verdict logic."""
+
+    @staticmethod
+    def _fake_prev_summary(page_load_samples):
+        return {
+            "version": "v0.1.1",
+            "phases": {
+                "p3_performance": {
+                    "metrics": {
+                        "bench.page_load_ms": {
+                            "group": "bench",
+                            "samples": list(page_load_samples),
+                            "median": float(sorted(page_load_samples)[len(page_load_samples) // 2]),
+                            "unit": "ms",
+                            "higher_is_better": False,
+                            "min_rel_delta": 0.05,
+                            "min_abs_delta": 15.0,
+                        },
+                    }
+                }
+            },
+        }
+
+    def _make_fake_runner(self, prev_dir, prev_pl, cur_pl, calls, power=None):
+        def fake_run(cmd, log_path, env=None, cwd=None, timeout=None, append=False, header=""):
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(log_path, "ab" if append else "wb") as f:
+                f.write(f"fake: {header}\n".encode())
+            if "--from-json" in cmd:
+                return 0, 0.1
+            ecef_dir = cmd[cmd.index("--ecef-dir") + 1] if "--ecef-dir" in cmd else ""
+            script = next((c for c in cmd if c.endswith(".py")), "")
+            name = Path(script).name
+            is_prev = (ecef_dir == str(prev_dir)) or (str(prev_dir) in script)
+            side = "prev" if is_prev else "cur"
+            pl = prev_pl if is_prev else cur_pl
+            calls.append({"script": name, "side": side, "cmd": list(cmd)})
+            n_runs = int(cmd[cmd.index("--runs") + 1]) if "--runs" in cmd else 1
+            if name == "bench.py":
+                out_p = Path(cmd[cmd.index("--out") + 1])
+                out_p.parent.mkdir(parents=True, exist_ok=True)
+                raw = [{"engine": "ecef", "page_load_ms": pl + i * 0.1, "idle_cpu_pct": 0.2} for i in range(n_runs)]
+                doc = {"raw_runs": raw, "results": [raw[0]]}
+                out_p.write_text(json.dumps(doc))
+            elif name == "bench-chrome.py":
+                out_p = Path(cmd[cmd.index("--json-out") + 1])
+                out_p.parent.mkdir(parents=True, exist_ok=True)
+                browsers = cmd[cmd.index("--browsers") + 1] if "--browsers" in cmd else "ecef,chrome"
+                doc = {
+                    "meta": {"runs": n_runs},
+                    "ecef_reparent_runs": [{"first_paint_ms": pl + i * 0.1} for i in range(n_runs)],
+                    "ecef_exwm_runs": [{"first_paint_ms": pl + 1.0 + i * 0.1} for i in range(n_runs)],
+                    "chrome_runs": [{"first_paint_ms": 60.0}] if "chrome" in browsers else [],
+                    "ecef_reparent_median": {"first_paint_ms": pl},
+                    "ecef_exwm_median": {"first_paint_ms": pl + 1.0},
+                    "chrome_median": {"first_paint_ms": 60.0} if "chrome" in browsers else None,
+                }
+                out_p.write_text(json.dumps(doc))
+            elif name == "bench-std.py":
+                out_p = Path(cmd[cmd.index("--json-out") + 1])
+                out_p.parent.mkdir(parents=True, exist_ok=True)
+                browsers = cmd[cmd.index("--browsers") + 1] if "--browsers" in cmd else "ecef,chrome"
+                doc = {
+                    "meta": {"runs": n_runs, "suites": ["speedometer3"]},
+                    "medians": {"ecef_reparent": {"speedometer3": 20.0}, "ecef_exwm": None, "chrome": None},
+                    "runs": {
+                        "ecef_reparent": [{"suites": {"speedometer3": {"score": 20.0}}}] * n_runs,
+                        "ecef_exwm": [{"suites": {"speedometer3": {"score": 19.8}}}] * n_runs if "--mode" in cmd and cmd[cmd.index("--mode") + 1] == "both" else [],
+                        "chrome": [{"suites": {"speedometer3": {"score": 30.0}}}] if "chrome" in browsers else [],
+                    },
+                }
+                out_p.write_text(json.dumps(doc))
+            elif name == "bench-power.py":
+                out_p = Path(cmd[cmd.index("--json") + 1])
+                out_p.parent.mkdir(parents=True, exist_ok=True)
+                wl = {"browser_cpu_pct": 12.0}
+                if power:
+                    jitter = 0.01 * sum(1 for c in calls if c["script"] == name)
+                    wl = {k: v + jitter for k, v in power[side].items()}
+                doc = {
+                    "meta": {"runs": n_runs},
+                    "medians": {"gpu": {"scroll-1080p": wl}, "sw": {}},
+                    "runs": {
+                        "gpu": [{"workloads": {"scroll-1080p": dict(wl)}} for _ in range(n_runs)],
+                        "sw": [],
+                    },
+                }
+                out_p.write_text(json.dumps(doc))
+            return 0, 0.25
+        return fake_run
+
+    def test_find_prev_tarball(self):
+        with tempfile.TemporaryDirectory() as d:
+            prev_rel = Path(d) / "v0.1.1"
+            self.assertIsNone(rg.find_prev_tarball(None))
+            self.assertIsNone(rg.find_prev_tarball(prev_rel))
+            prev_rel.mkdir(parents=True)
+            self.assertIsNone(rg.find_prev_tarball(prev_rel))
+            other = prev_rel / "ecef-0.1.1-rc1.tar.gz"
+            other.write_bytes(b"fake-tarball")
+            self.assertEqual(rg.find_prev_tarball(prev_rel), other)
+            tb = prev_rel / "ecef-0.1.1.tar.gz"
+            tb.write_bytes(b"fake-tarball")
+            self.assertEqual(rg.find_prev_tarball(prev_rel), tb)
+            args = argparse.Namespace(prev="v0.1.1")
+            self.assertEqual(rg.describe_prev_source(args, prev_rel), ("tarball", str(tb)))
+            kind, why = rg.describe_prev_source(args, None)
+            self.assertIsNone(kind)
+            self.assertIn("no git tag v0.1.1", why)
+
+    @unittest.skipUnless(shutil.which("git"), "git not installed")
+    def test_prev_source_from_git_tag(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d) / "repo"
+            repo.mkdir()
+            (repo / "Makefile").write_text("all:\n")
+            git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t",
+                   "-c", "core.hooksPath=/dev/null",
+                   "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"]
+            git_env = {k: v for k, v in os.environ.items() if k != "LD_PRELOAD"}
+            for cmd in (["init", "-q"], ["add", "Makefile"], ["commit", "--no-verify", "-q", "-m", "r"],
+                        ["tag", "-a", "-m", "v0.1.1", "v0.1.1"]):
+                subprocess.run(git + cmd, check=True, stdout=subprocess.DEVNULL, env=git_env)
+            prev_rel = Path(d) / "releases" / "v0.1.1"
+            prev_rel.mkdir(parents=True)
+            (prev_rel / "ecef-0.1.1.tar.gz").write_bytes(b"fake")
+            with mock.patch.object(rg, "GIT_DIR", repo):
+                self.assertEqual(rg.prev_git_tag("v0.1.1"), "v0.1.1")
+                self.assertIsNone(rg.prev_git_tag("v9.9.9"))
+                args = argparse.Namespace(prev="v0.1.1")
+                self.assertEqual(rg.describe_prev_source(args, prev_rel), ("git-tag", "git tag v0.1.1"))
+                self.assertEqual(rg.describe_prev_source(args, None)[0], "git-tag")
+                tb = rg.git_archive_prev("v0.1.1", Path(d) / "out")
+            self.assertEqual(tb.name, "ecef-0.1.1.tar.gz")
+            with tarfile.open(tb) as t:
+                self.assertIn("ecef-0.1.1/Makefile", t.getnames())
+
+    def test_default_releases_dir_outside_tree(self):
+        argv = ["release-gate.py", "--phases", "", "--dry-run", "--displays", ":189"]
+        for env, want in (({}, Path.home() / ".cache" / "ecef" / "release-gate"),
+                          ({"RELEASE_DIR": "/nonexistent/rel"}, Path("/nonexistent/rel"))):
+            with mock.patch.dict(os.environ, env), mock.patch.object(sys, "argv", argv), \
+                 mock.patch.object(rg, "resolve_prev_summary", return_value=(None, None, None)) as rps, \
+                 contextlib.redirect_stdout(io.StringIO()):
+                if not env:
+                    os.environ.pop("RELEASE_DIR", None)
+                self.assertEqual(rg.main(), 0)
+            self.assertEqual(rps.call_args[0][1], want.resolve())
+
+    def test_interleaved_abab_order_and_regression(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            rel = root / "releases" / "v0.3.0"
+            prev_rel = root / "releases" / "v0.1.1"
+            prev_rel.mkdir(parents=True)
+            tb = prev_rel / "ecef-0.1.1.tar.gz"
+            tb.write_bytes(b"fake")
+            prev_built = root / "prev-built"
+            (prev_built / "bench").mkdir(parents=True)
+            (prev_built / "bench" / "bench.py").write_text("# stub\n")
+            calls = []
+            build_calls = []
+
+            def fake_build(tarball, scratch_dir, log_path, art_dir=None):
+                build_calls.append(tarball)
+                return prev_built, {
+                    "tarball": str(tarball), "status": "PASS", "duration_s": 1.2,
+                    "log": "logs/p3/prev-build.log", "error": None,
+                }
+
+            fake_run = self._make_fake_runner(prev_built, prev_pl=125.0, cur_pl=125.0, calls=calls)
+            args = argparse.Namespace(profile="full", emacs="emacs", no_perf_lock=True)
+            with mock.patch.object(rg, "build_prev_release", side_effect=fake_build), \
+                 mock.patch.object(rg, "run_cmd_logged", side_effect=fake_run), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                p3 = rg.run_p3_performance(
+                    args, rel, root / "scratch", [":189"], None,
+                    art_dir=rel, prev_rel_dir=prev_rel, dm=None,
+                )
+            self.assertEqual(build_calls, [tb])
+            self.assertEqual(p3["comparison_mode"], "interleaved")
+            self.assertEqual(p3["verdict"], "PASS")
+            expected_abab = ["prev", "cur"] * rg.P3_INTERLEAVED_RUNS
+            self.assertEqual(p3["interleaving"]["bench"], expected_abab)
+            for group, script in (
+                ("bench", "bench.py"),
+                ("bench-chrome-dual", "bench-chrome.py"),
+                ("bench-std", "bench-std.py"),
+                ("bench-power", "bench-power.py"),
+            ):
+                if group in p3["interleaving"]:
+                    seq = [c["side"] for c in calls if c["script"] == script]
+                    self.assertEqual(seq, expected_abab, f"{group} not ABAB: {seq}")
+                    self.assertEqual(p3["interleaving"][group], expected_abab)
+
+            # Now simulate real regression (cur 160ms vs prev 100ms).
+            calls.clear()
+            fake_bad = self._make_fake_runner(prev_built, prev_pl=100.0, cur_pl=160.0, calls=calls)
+            with mock.patch.object(rg, "build_prev_release", side_effect=fake_build), \
+                 mock.patch.object(rg, "run_cmd_logged", side_effect=fake_bad), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                p3_bad = rg.run_p3_performance(
+                    args, rel, root / "scratch2", [":189"], None,
+                    art_dir=rel, prev_rel_dir=prev_rel, dm=None,
+                )
+            self.assertEqual(p3_bad["verdict"], "FAIL")
+            self.assertIn("bench.page_load_ms", p3_bad["regressions"])
+
+    def test_fallback_to_stored_when_build_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            rel = root / "releases" / "v0.3.0"
+            prev_rel = root / "releases" / "v0.1.1"
+            prev_rel.mkdir(parents=True)
+            (prev_rel / "ecef-0.1.1.tar.gz").write_bytes(b"corrupt")
+            prev_summary = self._fake_prev_summary([100.0, 100.5, 99.5, 100.2, 99.8])
+
+            def fake_fail_build(tarball, scratch_dir, log_path, art_dir=None):
+                return None, {"tarball": str(tarball), "status": "FAIL", "duration_s": 0.2, "log": None, "error": "boom"}
+
+            fake_run = self._make_fake_runner(root / "unused", prev_pl=100.0, cur_pl=140.0, calls=[])
+            args = argparse.Namespace(profile="full", emacs="emacs", no_perf_lock=True)
+            with mock.patch.object(rg, "build_prev_release", side_effect=fake_fail_build), \
+                 mock.patch.object(rg, "run_cmd_logged", side_effect=fake_run), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                p3 = rg.run_p3_performance(
+                    args, rel, root / "scratch", [":189"], prev_summary,
+                    art_dir=rel, prev_rel_dir=prev_rel, dm=None,
+                )
+            self.assertEqual(p3["comparison_mode"], "stored")
+            self.assertEqual(p3["verdict"], "FAIL")
+            self.assertIn("bench.page_load_ms", p3["regressions"])
+            self.assertEqual(p3["prev_build"]["status"], "FAIL")
+
+    def _p3_with_power(self, power):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            rel = root / "releases" / "v0.3.0"
+            prev_rel = root / "releases" / "v0.1.1"
+            prev_rel.mkdir(parents=True)
+            (prev_rel / "ecef-0.1.1.tar.gz").write_bytes(b"fake")
+            prev_built = root / "prev-built"
+            (prev_built / "bench").mkdir(parents=True)
+            (prev_built / "bench" / "bench.py").write_text("# stub\n")
+
+            def fake_build(tarball, scratch_dir, log_path, art_dir=None):
+                return prev_built, {"tarball": str(tarball), "status": "PASS", "duration_s": 0.5, "log": None, "error": None}
+
+            fake_run = self._make_fake_runner(prev_built, prev_pl=100.0, cur_pl=100.0, calls=[], power=power)
+            args = argparse.Namespace(profile="full", emacs="emacs", no_perf_lock=True)
+            with mock.patch.object(rg, "build_prev_release", side_effect=fake_build), \
+                 mock.patch.object(rg, "run_cmd_logged", side_effect=fake_run), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                p3 = rg.run_p3_performance(args, rel, root / "scratch", [":189"], None,
+                                           art_dir=rel, prev_rel_dir=prev_rel, dm=None)
+            html_out = rg.render_html_report({
+                "version": "v0.3.0", "profile": "full", "timestamp": "2026-12-11T00:00:00Z",
+                "duration_s": 1.0, "verdict": p3["verdict"], "prev_version": "v0.1.1",
+                "artifacts_dir": str(rel), "flake_policy": {"flaky_count": 0, "max_flaky": 2, "passed": True},
+                "phases": {"p3_performance": p3},
+            }, rel)
+            return p3, html_out
+
+    def test_power_is_informational_cpu_gates(self):
+        if not (rg.PROJ_DIR / "bench" / "bench-power.py").is_file():
+            self.skipTest("bench-power.py absent")
+        base = {"browser_cpu_pct": 12.0, "gpu_busy_pct": 20.0}
+        p3, html_out = self._p3_with_power({
+            "prev": dict(base, gpu_power_w=20.0, rapl_pkg_w=10.0),
+            "cur": dict(base, gpu_power_w=25.0, rapl_pkg_w=13.0),
+        })
+        self.assertEqual(p3["comparison_mode"], "interleaved")
+        self.assertEqual(p3["verdict"], "PASS")
+        self.assertEqual(p3["regressions"], [])
+        self.assertEqual(sorted(p3["informational_worse"]),
+                         ["power.gpu.scroll-1080p.gpu_power_w", "power.gpu.scroll-1080p.rapl_pkg_w"])
+        row = next(d for d in p3["deltas"] if d["metric"] == "power.gpu.scroll-1080p.gpu_power_w")
+        self.assertTrue(row["informational"])
+        self.assertEqual(row["verdict"], "INFO-WORSE")
+        self.assertAlmostEqual(row["rel_delta_pct"], 25.0, delta=0.5)
+        self.assertIn("INFO-WORSE", html_out)
+        self.assertIn("badge warn", html_out)
+
+        p3_bad, _ = self._p3_with_power({
+            "prev": dict(base, gpu_power_w=20.0),
+            "cur": dict(base, browser_cpu_pct=18.0, gpu_power_w=20.0),
+        })
+        self.assertEqual(p3_bad["verdict"], "FAIL")
+        self.assertEqual(p3_bad["regressions"], ["power.gpu.scroll-1080p.browser_cpu_pct"])
+        cpu = next(d for d in p3_bad["deltas"] if d["metric"] == "power.gpu.scroll-1080p.browser_cpu_pct")
+        self.assertFalse(cpu["informational"])
+
+
+class MannWhitneyAndBaselines(unittest.TestCase):
+    """Direct tests for mann_whitney_u and baselines.json threshold fallback."""
+
+    def test_mann_whitney_u(self):
+        _, p_empty = rg.mann_whitney_u([], [1.0, 2.0])
+        self.assertEqual(p_empty, 1.0)
+        _, p_same = rg.mann_whitney_u([10.0, 10.2, 10.1, 9.9, 10.0], [10.0, 10.1, 9.9, 10.2, 10.0])
+        self.assertGreater(p_same, rg.MWU_ALPHA)
+        _, p_diff = rg.mann_whitney_u([20.0, 20.1, 20.2, 20.3, 20.4], [10.0, 10.1, 10.2, 10.3, 10.4])
+        self.assertLess(p_diff, rg.MWU_ALPHA)
+        _, p_ties = rg.mann_whitney_u([5.0, 5.0, 5.0, 5.0, 5.0], [5.0, 5.0, 5.0, 5.0, 5.0])
+        self.assertEqual(p_ties, 1.0)
+
+    def test_baselines_json_fallback_thresholds(self):
+        with tempfile.TemporaryDirectory() as d:
+            bpath = Path(d) / "baselines.json"
+            bpath.write_text(json.dumps({
+                "metrics": {
+                    "idle_cpu_pct": {"baseline": 0.1, "max_ratio": 1.5, "max_abs_delta": 0.5, "unit": "%"},
+                    "first_paint_ms": {"baseline": 100.0, "max_ratio": 1.35, "max_abs_delta": 10.0, "unit": "ms"},
+                }
+            }))
+            cur = {
+                # max(0.1*1.5=0.15, 0.1+0.5=0.6) -> 0.6; 0.55 <= 0.6 PASS
+                "bench.idle_cpu_pct": {"group": "bench", "samples": [0.55], "unit": "%", "higher_is_better": False},
+                # max(100*1.35=135, 100+10=110) -> 135; 140 > 135 REGRESSION
+                "bench.first_paint_ms": {"group": "bench", "samples": [140.0], "unit": "ms", "higher_is_better": False},
+                # Not in baselines.json -> BASELINE
+                "bench.unknown_metric": {"group": "bench", "samples": [42.0], "unit": "ms", "higher_is_better": False},
+            }
+            rows = {r["metric"]: r for r in rg.compare_metrics_mwu(cur, None, bpath)}
+            self.assertEqual(rows["bench.idle_cpu_pct"]["source"], "baselines.json")
+            self.assertEqual(rows["bench.idle_cpu_pct"]["verdict"], "PASS")
+            self.assertEqual(rows["bench.first_paint_ms"]["source"], "baselines.json")
+            self.assertEqual(rows["bench.first_paint_ms"]["verdict"], "REGRESSION")
+            self.assertEqual(rows["bench.unknown_metric"]["source"], "first_release")
+            self.assertEqual(rows["bench.unknown_metric"]["verdict"], "BASELINE")
+
+    def test_repo_baselines_json_schema_matches_gate(self):
+        bpath = HERE / "baselines.json"
+        self.assertTrue(bpath.is_file(), "tests/baselines.json missing")
+        doc = json.loads(bpath.read_text(encoding="utf-8"))
+        self.assertIn("metrics", doc)
+        for key in ("idle_cpu_pct", "first_paint_ms", "max_stall_ms", "pss_total_mb", "pss_web_per_view_mb"):
+            self.assertIn(key, doc["metrics"])
+            self.assertIn("baseline", doc["metrics"][key])
+        self.assertFalse(doc["metrics"]["pss_total_mb"].get("informational", False))
+        self.assertFalse(doc["metrics"]["pss_web_per_view_mb"].get("informational", False))
+        self.assertTrue(doc["metrics"]["pss_host_mb"].get("informational", False))
+        self.assertIn("pss_priv_mb", rg.INFORMATIONAL_BENCH_METRICS)
+        self.assertIn("pss_host_mb", rg.INFORMATIONAL_BENCH_METRICS)
+        self.assertNotIn("pss_total_mb", rg.INFORMATIONAL_BENCH_METRICS)
+        th = doc.get("p3_p4_thresholds", {})
+        self.assertEqual(th.get("mwu_alpha"), rg.MWU_ALPHA)
+        self.assertEqual(th.get("min_rel_delta"), rg.MIN_REL_DELTA)
+        self.assertEqual(th.get("soak_max_growth_pct"), rg.SOAK_MAX_GROWTH_PCT)
+
+
+class P2CujSpecsAndDispatch(unittest.TestCase):
+    """Verify P2 CUJ specs cover required areas and dispatch specialized runners."""
+
+    def test_full_specs_cover_hidpi_exwm_ime_flicker_youtube(self):
+        specs = rg._cuj_specs("full")
+        suites = {s["suite"] for s in specs}
+        modes = {s["mode"] for s in specs}
+        self.assertTrue(any(s.get("scale") == "2" for s in specs), specs)
+        self.assertIn("exwm", modes)
+        self.assertIn("ime", suites)
+        self.assertIn("flicker", suites)
+        self.assertIn("yt-nav", suites)
+        self.assertIn("qa", suites)
+
+    def test_run_cuj_once_dispatches_ime_and_qa(self):
+        seen_cmds = []
+
+        class DM:
+            def start_x(self, disp, geom):
+                pass
+
+            def stop_x(self, disp):
+                pass
+
+        def fake_run(cmd, log_path, env=None, cwd=None, timeout=None, append=False, header=""):
+            seen_cmds.append((list(cmd), dict(env or {})))
+            return 0, 0.1
+
+        with tempfile.TemporaryDirectory() as d:
+            out_dir = Path(d) / "out"
+            out_dir.mkdir()
+            mp4 = Path(d) / "v.mp4"
+            log = Path(d) / "cuj.log"
+            with mock.patch.object(rg, "run_cmd_logged", side_effect=fake_run), \
+                 mock.patch.object(rg.subprocess, "Popen") as popen_m, \
+                 mock.patch.object(rg, "stop_ffmpeg"):
+                popen_m.return_value = mock.MagicMock()
+                rg._run_cuj_once(
+                    {"id": "cuj15-ime", "suite": "ime", "mode": "reparent", "geom": "1280x1024x24"},
+                    ":189", out_dir, mp4, log, "emacs", 30, DM(),
+                )
+                rg._run_cuj_once(
+                    {"id": "cuj17-qa-sites", "suite": "qa", "mode": "reparent", "geom": "1280x1024x24"},
+                    ":189", out_dir, mp4, log, "emacs", 30, DM(),
+                )
+            self.assertTrue(seen_cmds[0][0][0].endswith("ime-run.sh"))
+            self.assertEqual(seen_cmds[0][0][1], "ime")
+            self.assertEqual(seen_cmds[1][0][0], "bash")
+            self.assertTrue(seen_cmds[1][0][1].endswith("qa-run.sh"))
+            self.assertEqual(seen_cmds[1][1]["QA_RESULTS"], str(out_dir / "results"))
+
+
+class TestEnvPreflight(unittest.TestCase):
+    """Verify release-gate test-environment preflight and incomplete banner."""
+
+    def test_check_test_environment_detects_missing_variants(self):
+        with tempfile.TemporaryDirectory() as d:
+            env = {
+                "ECEF_EWM_EMACS_DIR": str(Path(d) / "no-emacs"),
+                "ECEF_TEST_ELPA": str(Path(d) / "no-elpa"),
+                "ECEF_TEST_EMACS": str(Path(d) / "no-notk"),
+            }
+            with mock.patch.dict(os.environ, env), \
+                 contextlib.redirect_stdout(io.StringIO()), \
+                 contextlib.redirect_stderr(io.StringIO()):
+                info = rg.check_test_environment(require=True)
+            self.assertFalse(info["complete"])
+            self.assertEqual(info["rc"], 1)
+            self.assertEqual(set(info["missing_or_stale"]), {"notk", "pwayl", "pgtk", "ewm", "exwm"})
+
+    def test_full_gate_refuses_incomplete_unless_allowed(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            incomplete = {
+                "complete": False, "require": True, "rc": 1,
+                "variants": {"pwayl": {"status": "MISSING", "detail": "not found"}},
+                "missing_or_stale": ["pwayl"],
+            }
+            argv = [
+                "release-gate.py", "--profile", "full", "--version", "v0.9.0",
+                "--releases-dir", str(root / "rel"), "--artifacts-dir", str(root / "art"),
+                "--displays", ":189", "--phases", "P1",
+            ]
+            with mock.patch.object(sys, "argv", argv), \
+                 mock.patch.object(rg, "check_test_environment", return_value=incomplete), \
+                 contextlib.redirect_stdout(io.StringIO()), \
+                 contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(rg.main(), 2)
+
+            allowed = dict(incomplete, require=False, rc=0)
+            p1_pass = {"verdict": "PASS", "duration_s": 0.1, "items": []}
+            with mock.patch.object(sys, "argv", argv + ["--allow-missing-test-env"]), \
+                 mock.patch.object(rg, "check_test_environment", return_value=allowed), \
+                 mock.patch.object(rg, "run_p1_safety", return_value=p1_pass), \
+                 contextlib.redirect_stdout(io.StringIO()), \
+                 contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(rg.main(), 0)
+            summary = json.loads((root / "rel" / "v0.9.0" / "summary.json").read_text())
+            self.assertFalse(summary["test_env"]["complete"])
+            report = (root / "rel" / "v0.9.0" / "report.html").read_text()
+            self.assertIn("INCOMPLETE TEST ENVIRONMENT", report)
+
+
+if __name__ == "__main__":
+    sys.exit(unittest.main())

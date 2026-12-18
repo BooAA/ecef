@@ -1,0 +1,233 @@
+# ecef CEF engine patch: cef-autoplay-policy.patch
+#
+# Problem:
+#   ecef supports per-view autoplay policies (`ecef-autoplay` = 'allow, 'muted,
+#   'deny).
+#   `allow` must let media play without a prior user gesture (e.g. YouTube
+#   initial load in yt-nav), while `deny` must block unmuted autoplay (both
+#   <video autoplay> attributes and HTMLMediaElement.prototype.play(), across
+#   main frames, new realms, and cross-origin iframes) without user activation.
+#
+# Root cause:
+#   CEF 158 does not expose Blink's per-WebContents
+#   `blink::mojom::AutoplayPolicy` (`WebPreferences::autoplay_policy`) on
+#   CefBrowserSettings or CefBrowserHost.
+#
+# Why non-patch alternatives fail:
+#   1. `--autoplay-policy=no-user-gesture-required` is process-global and
+#      unlocks autoplay for every view/origin, breaking per-view `deny`.
+#   2. `CefRequestContext::SetContentSetting(CEF_CONTENT_SETTING_TYPE_AUTOPLAY)`
+#      is ignored by Blink's desktop Linux AutoplayPolicy.
+#   3. Wrapping `HTMLMediaElement.prototype.play` in page world 0 is observable
+#      to sites (fingerprinting / frozen intrinsics / CSP) and bypassable via
+#      HTML `<video autoplay>` attributes, new realms, or cross-origin iframes.
+#   4. Chromium's `WebPreferences::autoplay_policy` applied in
+#      `ChromeContentBrowserClientCef::OverrideWebPreferences` is the single
+#      authoritative per-browser mechanism (identical to QtWebEngine's
+#      `PlaybackRequiresUserGesture` and CEF's own `SetAxViewportCollapse`).
+#
+# Chrome comparison:
+#   Chrome manages per-site autoplay via MEI/policies; Emacs browser buffers expose
+#   per-view autoplay (`allow`/`muted`/`deny`). Verified in CEF 158.0.7
+#   (`89004482e`): no per-browser autoplay policy exists in CEF headers or
+#   `renderer_prefs.cc`.
+#
+# Realistic user impact:
+#   Medium (required for per-view autoplay control).
+#
+# Upstream status:
+#   Unfixed in CEF 158.0.7 (`89004482e`); not yet upstreamed. Follows CEF's
+#   `CefBrowserHost::SetAxViewportCollapse` / `CefBrowserSettings` pattern. Run
+#   `tools/translator.sh` after applying so C API & libcef_dll wrappers are
+#   regenerated cleanly.
+#
+# Drop condition:
+#   Drop once upstream CEF exposes per-browser autoplay policy on
+#   CefBrowserSettings / CefBrowserHost in a release we adopt.
+#
+# Target repository: cef/ (CEF 158.0.7+g8900448+chromium-158.0.8127.108)
+--- a/include/internal/cef_types.h
++++ b/include/internal/cef_types.h
+@@ -757,6 +757,15 @@ typedef struct _cef_browser_settings_t {
+   /// CefBrowserHost::SetAxViewportCollapse.
+   ///
+   cef_state_t ax_viewport_collapse;
+ #endif
++
++  ///
++  /// Controls whether media playback requires a user gesture for this browser
++  /// (Blink WebPreferences::autoplay_policy). STATE_ENABLED requires document
++  /// user activation; STATE_DISABLED allows autoplay without a user gesture;
++  /// STATE_DEFAULT uses Chromium's default policy. Can also be configured at
++  /// runtime using CefBrowserHost::SetPlaybackRequiresGesture.
++  ///
++  cef_state_t playback_requires_gesture;
+ } cef_browser_settings_t;
+ 
+ ///
+--- a/include/internal/cef_types_wrappers.h
++++ b/include/internal/cef_types_wrappers.h
+@@ -648,6 +648,9 @@ struct CefBrowserSettingsTraits {
+       target->ax_viewport_collapse = src->ax_viewport_collapse;
+     }
+ #endif
++    if (CEF_MEMBER_EXISTS(src, playback_requires_gesture)) {
++      target->playback_requires_gesture = src->playback_requires_gesture;
++    }
+   }
+ };
+ 
+--- a/include/cef_browser.h
++++ b/include/cef_browser.h
+@@ -1122,6 +1122,16 @@ class CefBrowserHost : public virtual CefBaseRefCounted {
+   virtual void SetAxViewportCollapse(bool enabled) = 0;
+ #endif
+ 
++  ///
++  /// Set whether media playback requires a user gesture for this browser
++  /// (overrides CefBrowserSettings.playback_requires_gesture). When true,
++  /// Blink enforces document user activation; when false, autoplay is allowed
++  /// without a user gesture. Applied immediately on the UI thread or
++  /// asynchronously otherwise.
++  ///
++  /*--cef()--*/
++  virtual void SetPlaybackRequiresGesture(bool required) = 0;
++
+ #if CEF_API_ADDED(15800)
+   ///
+   /// Returns true if the browser is currently in fullscreen mode.
+--- a/libcef/browser/browser_host_base.h
++++ b/libcef/browser/browser_host_base.h
+@@ -285,6 +285,7 @@ class CefBrowserHostBase : public CefBrowserHost,
+   bool IsRenderProcessUnresponsive() override;
+   cef_runtime_style_t GetRuntimeStyle() override;
+   void SetAxViewportCollapse(bool enabled) override;
++  void SetPlaybackRequiresGesture(bool required) override;
+ 
+   // CefBrowser methods:
+   bool IsValid() override;
+@@ -391,7 +392,10 @@ class CefBrowserHostBase : public CefBrowserHost,
+   SkColor GetBackgroundColor() const;
+   std::optional<bool> ax_viewport_collapse() const {
+     return ax_viewport_collapse_;
+   }
++  std::optional<bool> playback_requires_gesture() const {
++    return playback_requires_gesture_;
++  }
+ 
+   // Returns true if windowless rendering is enabled.
+   virtual bool IsWindowless() const = 0;
+@@ -529,6 +533,9 @@ class CefBrowserHostBase : public CefBrowserHost,
+   // Runtime override for CDP accessibility tree viewport collapse.
+   std::optional<bool> ax_viewport_collapse_;
+ 
++  // Runtime override for per-browser autoplay policy.
++  std::optional<bool> playback_requires_gesture_;
++
+  private:
+   IMPLEMENT_REFCOUNTING(CefBrowserHostBase);
+ };
+--- a/libcef/browser/browser_host_base.cc
++++ b/libcef/browser/browser_host_base.cc
+@@ -1000,6 +1000,20 @@
+   }
+ }
+ 
++void CefBrowserHostBase::SetPlaybackRequiresGesture(bool required) {
++  if (!CEF_CURRENTLY_ON_UIT()) {
++    CEF_POST_TASK(CEF_UIT,
++                  base::BindOnce(&CefBrowserHostBase::SetPlaybackRequiresGesture,
++                                 this, required));
++    return;
++  }
++
++  playback_requires_gesture_ = required;
++  if (auto* web_contents = GetWebContents()) {
++    web_contents->OnWebPreferencesChanged();
++  }
++}
++
+ void CefBrowserHostBase::ReplaceMisspelling(const CefString& word) {
+   if (!CEF_CURRENTLY_ON_UIT()) {
+     CEF_POST_TASK(
+--- a/libcef/browser/prefs/renderer_prefs.cc
++++ b/libcef/browser/prefs/renderer_prefs.cc
+@@ -99,6 +99,14 @@ void SetCefPrefs(const CefBrowserSettings& cef,
+     SET_STATE(cef.ax_viewport_collapse, web.accessibility_viewport_collapse);
+   }
+ 
++  if (cef.playback_requires_gesture == STATE_ENABLED) {
++    web.autoplay_policy =
++        blink::mojom::AutoplayPolicy::kDocumentUserActivationRequired;
++  } else if (cef.playback_requires_gesture == STATE_DISABLED) {
++    web.autoplay_policy =
++        blink::mojom::AutoplayPolicy::kNoUserGestureRequired;
++  }
++
+   // Never explicitly enable GPU-related functions in this method because the
+   // GPU blacklist is not being checked here.
+   if (cef.webgl == STATE_DISABLED) {
+--- a/libcef/browser/chrome/chrome_content_browser_client_cef.h
++++ b/libcef/browser/chrome/chrome_content_browser_client_cef.h
+@@ -74,4 +74,8 @@
+   void OverrideWebPreferences(content::WebContents* web_contents,
+                               content::SiteInstance& main_frame_site,
+                               blink::web_pref::WebPreferences* prefs) override;
++  bool OverrideWebPreferencesAfterNavigation(
++      content::WebContents* web_contents,
++      content::SiteInstance& main_frame_site,
++      blink::web_pref::WebPreferences* prefs) override;
+   void WillCreateURLLoaderFactory(
+--- a/libcef/browser/chrome/chrome_content_browser_client_cef.cc
++++ b/libcef/browser/chrome/chrome_content_browser_client_cef.cc
+@@ -465,6 +465,13 @@ void ChromeContentBrowserClientCef::OverrideWebPreferences(
+           browser->ax_viewport_collapse().value();
+     }
+ 
++    if (browser->playback_requires_gesture().has_value()) {
++      prefs->autoplay_policy =
++          browser->playback_requires_gesture().value()
++              ? blink::mojom::AutoplayPolicy::kDocumentUserActivationRequired
++              : blink::mojom::AutoplayPolicy::kNoUserGestureRequired;
++    }
++
+     // Set the background color for the WebView.
+     base_background_color = browser->GetBackgroundColor();
+   } else {
+@@ -482,4 +489,36 @@ void ChromeContentBrowserClientCef::OverrideWebPreferences(
+   web_contents->SetPageBaseBackgroundColor(base_background_color);
+ }
+ 
++bool ChromeContentBrowserClientCef::OverrideWebPreferencesAfterNavigation(
++    content::WebContents* web_contents,
++    content::SiteInstance& main_frame_site,
++    blink::web_pref::WebPreferences* prefs) {
++  const auto prev_autoplay_policy = prefs->autoplay_policy;
++  bool prefs_changed =
++      ChromeContentBrowserClient::OverrideWebPreferencesAfterNavigation(
++          web_contents, main_frame_site, prefs);
++
++  if (auto browser = CefBrowserHostBase::GetBrowserForContents(web_contents)) {
++    std::optional<blink::mojom::AutoplayPolicy> override_policy;
++    if (browser->playback_requires_gesture().has_value()) {
++      override_policy =
++          browser->playback_requires_gesture().value()
++              ? blink::mojom::AutoplayPolicy::kDocumentUserActivationRequired
++              : blink::mojom::AutoplayPolicy::kNoUserGestureRequired;
++    } else if (browser->settings().playback_requires_gesture == STATE_ENABLED) {
++      override_policy =
++          blink::mojom::AutoplayPolicy::kDocumentUserActivationRequired;
++    } else if (browser->settings().playback_requires_gesture == STATE_DISABLED) {
++      override_policy = blink::mojom::AutoplayPolicy::kNoUserGestureRequired;
++    }
++    if (override_policy.has_value()) {
++      prefs->autoplay_policy = *override_policy;
++      if (prefs->autoplay_policy != prev_autoplay_policy) {
++        prefs_changed = true;
++      }
++    }
++  }
++  return prefs_changed;
++}
++
+ void ChromeContentBrowserClientCef::WillCreateURLLoaderFactory(

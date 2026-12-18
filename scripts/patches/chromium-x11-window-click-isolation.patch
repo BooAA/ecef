@@ -1,0 +1,81 @@
+# ecef Chromium engine patch: chromium-x11-window-click-isolation.patch
+#
+# Problem:
+#   In multi-window / multi-frame X11 sessions (e.g. clicking an input at the
+#   same window-local coordinates across two side-by-side Emacs frames within
+#   500 ms), Chromium's Ozone/X11 mouse event translation merges clicks on
+#   distinct X11 windows into double/triple clicks (`click_count` = 2 or 3),
+#   causing single clicks in Frame 2 and back in Frame 1 to select-all text.
+#
+# Root cause:
+#   `ui::MouseEvent::GetRepeatCount` (`ui/events/event.cc`) maintains a
+#   process-global `MouseEvent* last_click_event_` and `IsRepeatedClickEvent`
+#   compares window-local `location()` (`event.x()`, `event.y()`) without
+#   scoping to the target X11 window (`x11::Window`).
+#
+# Why non-patch alternatives fail:
+#   1. Rewriting X11 pointer timestamps in `host/xcb_filter.cpp` (`g_backShiftMs`)
+#      breaks Blink's `PerformanceEventTiming` / `SoftNavigationHeuristics`
+#      invariant (`CHECK_GT(context->TimeOrigin(), ReferenceMonotonicTime())`),
+#      causing `ecef-helper` `SIGTRAP` crashes on SPAs such as YouTube.
+#   2. Mutating X11 modifier masks (e.g. `XCB_MOD_MASK_3`) alters real event
+#      modifier state (`Mod3` is Hyper / ISO_Level5_Shift on some layouts).
+#   3. Mutating `(event_x, event_y)` shifts the click target, and `libcef.so`
+#      does not export `ui::MouseEvent::ResetLastClickForTest()` or expose
+#      native X11 click-count control through the CEF API.
+#
+# Fix:
+#   In `ui::CreateMouseEvent` (`ui/events/x/x11_event_translation.cc`), when
+#   translating `EventType::kMousePressed` for a valid `x11::Window` that
+#   differs from the previous press's `x11::Window`, reset `last_click_event_`
+#   via `MouseEvent::ResetLastClickForTest()` before `InitializeNative()`.
+#   Timestamps, modifiers, and coordinates remain 100% untouched.
+#
+# Chrome comparison:
+#   Chrome on X11 has this exact same bug when clicking identical window-local
+#   coordinates across two side-by-side Chrome windows within 500 ms (verified
+#   in Chromium 158 `ui/events/event.cc:467-521`: `IsRepeatedClickEvent` checks
+#   window-local coordinates against a process-global `last_click_event_`
+#   without checking `x11::Window` or `root_location()`). Justified because
+#   merging clicks across separate OS windows is clearly unintentional and
+#   multi-frame Emacs X11 workflows hit it frequently (spurious select-all).
+#
+# Realistic user impact:
+#   Medium-High in multi-frame Emacs X11 workflows.
+#
+# Upstream status:
+#   Unfixed in Chromium 158.0.8127.108; not yet upstreamed. Scoped to
+#   `ui/events/x/x11_event_translation.cc`.
+#
+# Drop condition:
+#   Drop once upstream Chromium scopes `MouseEvent::last_click_event_` per
+#   window / root_location in `ui/events/x/x11_event_translation.cc` or
+#   `ui/events/event.cc`.
+#
+# Target repository: chromium/src (Chromium 158.0.8127.108)
+--- a/ui/events/x/x11_event_translation.cc
++++ b/ui/events/x/x11_event_translation.cc
+@@ -167,6 +167,23 @@
+       GetChangedMouseButtonFlagsFromXEvent(x11_event), details);
+ 
+   DCHECK(event);
++  if (type == EventType::kMousePressed) {
++    x11::Window target_window = x11::Window::None;
++    if (auto* button = x11_event.As<x11::ButtonEvent>()) {
++      target_window = button->event;
++    } else if (auto* device = x11_event.As<x11::Input::DeviceEvent>()) {
++      target_window = device->event;
++    }
++    static x11::Window last_press_window = x11::Window::None;
++    if (target_window != x11::Window::None &&
++        last_press_window != x11::Window::None &&
++        target_window != last_press_window) {
++      MouseEvent::ResetLastClickForTest();
++    }
++    if (target_window != x11::Window::None) {
++      last_press_window = target_window;
++    }
++  }
+   SetEventSourceDeviceId(event.get(), x11_event);
+   event->SetProperties(GetEventPropertiesFromXEvent(type, x11_event));
+   event->InitializeNative();

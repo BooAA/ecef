@@ -1,0 +1,67 @@
+# ecef Chromium/ANGLE engine patch: chromium-angle-glx-window-check.patch
+#
+# Problem:
+#   Rapidly closing a newly created X11 popup or browser view (`popups@xfwm4`,
+#   `qa` teardown) can intermittently crash `ecef-helper --type=gpu-process`
+#   with `SIGSEGV` at `WindowSurfaceGLX.cpp:75` (`rx::WindowSurfaceGLX::initialize`),
+#   which in turn stalls `TID_UI` in synchronous `DestroyCompositorFrameSink()`
+#   past the 2.1 s watchdog (`HOST_DIED: (:reason "hung")`).
+#
+# Root cause:
+#   In `third_party/angle/src/libANGLE/renderer/gl/glx/WindowSurfaceGLX.cpp`,
+#   `WindowSurfaceGLX::initialize` calls `XGetWindowAttributes(mDisplay, mParent,
+#   &windowAttributes)` without checking its `Status` return value and
+#   immediately dereferences `windowAttributes.visual->visualid`. When CEF's
+#   `CefWindowX11` destroys `xwindow_` asynchronously while the GPU process's
+#   `viz::SkiaOutputDeviceGL::Reshape` is still initializing the GLX surface,
+#   `XGetWindowAttributes` fails (`0` / `BadWindow`), leaving
+#   `windowAttributes.visual` uninitialized.
+#
+# Why non-patch alternatives fail:
+#   `CefWindowX11::ProcessXEvent` (`cef/libcef/browser/native/window_x11.cc:428`)
+#   destroys `xwindow_` on `WM_DELETE_WINDOW` independently of `ecef-host`'s
+#   `containerXid_` lifecycle (even when `ecef-host` parks `containerXid_` and
+#   defers `XDestroyWindow(containerXid_)` until `CloseNow()` finishes).
+#
+# Fix:
+#   Check the return status of `XGetWindowAttributes` and `windowAttributes.visual`
+#   in `WindowSurfaceGLX::initialize` (matching `getWindowDimensions` right
+#   below it) and return `egl::Error(EGL_BAD_NATIVE_WINDOW, ...)` cleanly.
+#
+# Chrome comparison:
+#   Chrome can hit the same upstream ANGLE race on X11/GLX if a window is
+#   destroyed during `WindowSurfaceGLX::initialize`; CEF's `CefWindowX11`
+#   destroys `xwindow_` asynchronously on `WM_DELETE_WINDOW`, making it easier
+#   to trigger in popup/view teardown. Confirmed genuine upstream bug in
+#   Chromium 158's ANGLE (`WindowSurfaceGLX.cpp:73-80`; `getWindowDimensions()`
+#   25 lines below and `DisplayGLX::isValidNativeWindow()` both check
+#   `XGetWindowAttributes`'s return value).
+#
+# Realistic user impact:
+#   High (GPU process SIGSEGV + 2.1 s UI hang / HOST_DIED when closing
+#   popups or tabs rapidly).
+#
+# Upstream status:
+#   Unfixed in Chromium 158.0.8127.108's ANGLE; not yet upstreamed.
+#
+# Drop condition:
+#   Drop once upstream ANGLE checks `XGetWindowAttributes` return status in
+#   `WindowSurfaceGLX::initialize`.
+#
+# Target repository: chromium/src (third_party/angle)
+--- a/third_party/angle/src/libANGLE/renderer/gl/glx/WindowSurfaceGLX.cpp
++++ b/third_party/angle/src/libANGLE/renderer/gl/glx/WindowSurfaceGLX.cpp
+@@ -71,7 +71,12 @@ egl::Error WindowSurfaceGLX::initialize(const egl::ThreadSafeDisplay *display)
+     if (!mUseChildWindow)
+     {
+         XWindowAttributes windowAttributes;
+-        XGetWindowAttributes(mDisplay, mParent, &windowAttributes);
++        if (!XGetWindowAttributes(mDisplay, mParent, &windowAttributes) ||
++            !windowAttributes.visual)
++        {
++            return egl::Error(EGL_BAD_NATIVE_WINDOW,
++                              "Failed to get XWindowAttributes for parent window.");
++        }
+         unsigned long visualId = windowAttributes.visual->visualid;
+         // If the window's visual ID is different from the one provided by
+         // ANGLE_X11_VISUAL_ID, fallback to using a child window.

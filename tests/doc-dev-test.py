@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Verify doc/ecef-dev.info generation, node coverage, and zero-warning builds."""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DOC_DIR = REPO_ROOT / "doc"
+DOCS_DIR = REPO_ROOT / "docs"
+
+sys.dont_write_bytecode = True
+_SPEC = importlib.util.spec_from_file_location("build_dev_texi", DOC_DIR / "build-dev-texi.py")
+assert _SPEC and _SPEC.loader
+build_dev_texi = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(build_dev_texi)
+
+
+class DocDevTest(unittest.TestCase):
+    def test_all_markdown_docs_are_listed(self) -> None:
+        nodes_file = DOC_DIR / "ecef-dev-nodes.txt"
+        self.assertTrue(nodes_file.is_file(), f"Missing {nodes_file}")
+        entries = build_dev_texi.parse_nodes_file(nodes_file)
+        listed = {(DOCS_DIR / e["rel_path"]).resolve() for e in entries}
+
+        on_disk = {
+            p.resolve()
+            for p in list(DOCS_DIR.glob("*.md")) + list((DOCS_DIR / "agents").glob("*.md"))
+        }
+
+        missing = sorted(p.relative_to(REPO_ROOT).as_posix() for p in (on_disk - listed))
+        extra = sorted(p.as_posix() for p in listed if not p.is_file())
+        self.assertEqual(missing, [], f"Markdown docs missing from ecef-dev-nodes.txt: {missing}")
+        self.assertEqual(extra, [], f"Missing files listed in ecef-dev-nodes.txt: {extra}")
+
+        node_names = [e["node"] for e in entries]
+        self.assertEqual(len(node_names), len(set(node_names)), "Duplicate node names in ecef-dev-nodes.txt")
+
+    def test_user_manual_makeinfo_zero_warnings(self) -> None:
+        makeinfo = shutil.which("makeinfo")
+        if not makeinfo:
+            self.skipTest("makeinfo not installed")
+        with tempfile.TemporaryDirectory() as tmp:
+            out_info = Path(tmp) / "ecef.info"
+            res = subprocess.run(
+                [makeinfo, "--no-split", "-I", str(DOC_DIR), "-o", str(out_info), str(DOC_DIR / "ecef.texi")],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+            self.assertEqual(res.returncode, 0, f"makeinfo failed:\n{res.stderr}")
+            self.assertEqual(res.stderr.strip(), "", f"makeinfo emitted warnings:\n{res.stderr}")
+            self.assertTrue(out_info.is_file())
+
+    def test_dev_manual_build_links_and_zero_warnings(self) -> None:
+        pandoc = shutil.which("pandoc")
+        makeinfo = shutil.which("makeinfo")
+        if not pandoc or not makeinfo:
+            self.skipTest("pandoc and makeinfo required to build ecef-dev.info")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            ver_texi = DOC_DIR / "version.texi"
+            if ver_texi.is_file():
+                shutil.copy(ver_texi, tmp_path / "version.texi")
+            else:
+                el = (REPO_ROOT / "lisp" / "ecef.el").read_text(encoding="utf-8")
+                m = re.search(r'\(defconst ecef-version "([^"]+)"', el)
+                ver = m.group(1) if m else "0.0.0"
+                (tmp_path / "version.texi").write_text(f"@set VERSION {ver}\n@set UPDATED test\n", encoding="utf-8")
+            out_texi = tmp_path / "ecef-dev.texi"
+            out_info = tmp_path / "ecef-dev.info"
+
+            build_dev_texi.build_dev_texi(REPO_ROOT, DOC_DIR / "ecef-dev-nodes.txt", out_texi)
+            texi_text = out_texi.read_text(encoding="utf-8")
+
+            # Ensure no relative .md link survived as an unresolved @uref
+            bad_urefs = re.findall(r"@uref\{([^}]*\.md[^}]*)\}", texi_text)
+            bad_rel_urefs = [u for u in bad_urefs if not u.startswith(("http://", "https://"))]
+            self.assertEqual(bad_rel_urefs, [], f"Unresolved relative .md @uref links: {bad_rel_urefs}")
+
+            res = subprocess.run(
+                [makeinfo, "--no-split", "-I", str(tmp_path), "-o", str(out_info), str(out_texi)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+            self.assertEqual(res.returncode, 0, f"makeinfo failed on ecef-dev:\n{res.stderr}")
+            self.assertEqual(res.stderr.strip(), "", f"makeinfo warnings on ecef-dev:\n{res.stderr}")
+            self.assertTrue(out_info.is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()

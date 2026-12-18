@@ -1,0 +1,2088 @@
+\input texinfo   @c -*-texinfo-*-
+@c %**start of header
+@setfilename ecef.info
+@include version.texi
+@settitle ecef User Manual
+@documentencoding UTF-8
+@documentlanguage en
+@c %**end of header
+
+@synindex ky fn
+
+@copying
+This manual documents @code{ecef}, version @value{VERSION}, a Chromium-based
+web browser embedded in GNU Emacs.
+
+Copyright @copyright{} 2026 ecef contributors
+
+@quotation
+Permission is granted to copy, distribute and/or modify this document
+under the terms of the GNU General Public License as published by the
+Free Software Foundation; either version 3 of the License, or (at your
+option) any later version.
+
+This document is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+@end quotation
+@end copying
+
+@dircategory Emacs misc features
+@direntry
+* ecef: (ecef).                 Chromium-based web browser embedded in Emacs.
+@end direntry
+
+@titlepage
+@title ecef User Manual
+@subtitle Chromium Web Views Embedded in GNU Emacs (Version @value{VERSION})
+@author ecef contributors
+@page
+@vskip 0pt plus 1filll
+@insertcopying
+@end titlepage
+
+@contents
+
+@ifnottex
+@node Top
+@top ecef User Manual
+
+@code{ecef} embeds Chromium web views as ordinary Emacs buffers.  This
+manual describes how to install, configure, and use @code{ecef},
+version @value{VERSION}.
+
+For internal architecture, protocol details, CEF build instructions, and
+benchmarking methodology, see @ref{Top, , ecef Developer Manual, ecef-dev}
+(or @file{docs/DESIGN.md} in the source tree).
+
+@insertcopying
+
+@menu
+* Overview::                    What @code{ecef} is and how it fits into Emacs.
+* Installation::                Requirements, prebuilt tarballs, and building from source.
+* Getting Started::             Your first browsing session in five minutes.
+* Browsing Basics::             Opening URLs, navigation, modes, scrolling, and searching.
+* Link Hints and Caret Mode::  Keyboard-driven clicking, selection, and kill-ring integration.
+* Downloads and PDFs::          Saving files, download actions, and inline vs.@: external PDFs.
+* Media and Permissions::       Video decode, autoplay, background tabs, and site permissions.
+* Input Methods::               Using X11 (fcitx5, IBus) and Wayland input methods.
+* Window Managers::             X11 reparenting, EXWM, and EWM Wayland (@code{pwayl} and PGTK).
+* DRM::                         Opt-in Widevine L3 setup and caveats.
+* Customization::               User options, hooks, and Lisp extension points.
+* Commands::                    Complete command and keybinding reference.
+* How It Works::                Plain-words summary of the out-of-process design.
+* Troubleshooting and Bug Reports::  Common issues, diagnostics, and @code{M-x ecef-bug-report}.
+* FAQ::                         Frequently asked questions.
+* Glossary::                    Definitions of Emacs, display, and browser terms.
+
+Indices
+* Command and Key Index::       Interactive commands and default keybindings.
+* Variable Index::              User options and public variables.
+* Concept Index::               General concepts.
+@end menu
+@end ifnottex
+
+@node Overview
+@chapter Overview
+@cindex overview
+@cindex web browsing in Emacs
+
+@dfn{ecef} displays live web pages inside ordinary Emacs buffers.  You
+can switch to web pages with @kbd{C-x b} (@code{switch-to-buffer}),
+place them beside source files with @kbd{C-x 2} or @kbd{C-x 3}, follow
+links and select text entirely from the keyboard, and script browser
+views from Emacs Lisp.
+
+Emacs evaluates Lisp on a single thread, so running a modern browser
+engine inside the Emacs process would risk blocking the editor or
+destabilizing it on a renderer crash.  @code{ecef} therefore runs the
+Chromium Embedded Framework (@acronym{CEF}) out of process in
+@command{ecef-host} and sandboxed @command{ecef-helper} subprocesses,
+communicating over a Unix-domain socket through a small pure-C dynamic
+module (@file{ecef-module.so}).  Chromium renders directly into a
+native X11 or Wayland surface kept aligned over the Emacs window, giving
+hardware-accelerated video decoding, native input methods, and smooth
+frame pacing without copying pixel buffers through Emacs.
+
+By design, @code{ecef} leaves browser chrome out of Chromium and lets
+Emacs manage windows, buffers, completion, and history:
+
+@itemize
+@item
+There is no URL bar, tab strip, bookmark manager, global history UI,
+extension store, password manager, or account sync inside the web view.
+@item
+Buffers start in @dfn{normal mode}, where Emacs owns the keyboard and
+single-key bindings scroll, follow links, search, or open URLs.
+@item
+Entering @dfn{insert mode} (@kbd{i}, @kbd{g i}, or clicking a text
+field) sends keystrokes directly to the page while keeping escape keys
+such as @kbd{C-g}, @kbd{M-x}, and @kbd{C-x} available to return to Emacs.
+@end itemize
+
+@node Installation
+@chapter Installation
+@cindex installation
+@cindex requirements
+
+@menu
+* System Requirements::         Supported OS, GPU, glibc, and Emacs builds.
+* Prebuilt Tarball::            Recommended installation from a release tarball.
+* Building from Source::        Compiling CEF and @code{ecef} locally.
+* Info Manual Path::            Reading @code{ecef} and @code{ecef-dev} with @kbd{C-h i}.
+@end menu
+
+@node System Requirements
+@section System Requirements
+@cindex system requirements
+@cindex GPU requirement
+@cindex glibc requirement
+@cindex dynamic modules
+
+@code{ecef} targets Linux @code{x86_64} systems (macOS and Windows are
+not supported) and requires:
+
+@table @asis
+@item Hardware GPU
+A working hardware GPU render node (@file{/dev/dri/renderD*}) with
+OpenGL/Mesa/DRM drivers.  @code{ecef} disables software rendering by
+design (@code{--disable-software-rasterizer}); headless VMs and remote X
+forwarding without a GPU are not supported.
+
+@item GNU C Library
+@code{glibc} 2.38 or newer for prebuilt release tarballs (for example
+Debian 13+, Ubuntu 24.04+, or current Fedora and Arch Linux releases).
+Older distributions such as Debian 12 or Ubuntu 22.04 must build from
+source.
+
+@item GNU Emacs (@code{master} branch, 32.0.50)
+Requires GNU Emacs built from the @code{master} branch (tested at commit
+@code{9bf212f7a51f}; older Emacs releases are not tested) with dynamic
+module support (@code{--with-modules}).  You can verify this inside Emacs
+by evaluating @kbd{M-: module-file-suffix @key{RET}}: it must return a
+non-@code{nil} string such as @code{".so"}.
+
+@item Supported Display Setup
+Check @kbd{M-: window-system @key{RET}}:
+@itemize
+@item
+X11 Emacs (@code{x}), including no-toolkit, Lucid, and
+GTK builds, on native X11 window managers or Wayland via Xwayland.
+@item
+@acronym{EXWM} (X11 top-level window embedding).
+@item
+Native Wayland Emacs (@code{pwayl} or @acronym{PGTK}) running inside
+@acronym{EWM} (Emacs Wayland Manager).  Standalone @acronym{PGTK} Emacs
+outside @acronym{EWM} is not supported because Wayland prevents one
+client from reparenting another client's window.
+@end itemize
+@end table
+
+@node Prebuilt Tarball
+@section Prebuilt Release Tarball
+@cindex tarball installation
+@cindex updating
+@cindex uninstalling
+
+Installing from a prebuilt release tarball is recommended for most
+users.
+
+@enumerate
+@item
+Download @file{ecef-v@value{VERSION}-linux-x86_64.tar.gz} and its
+@file{.sha256} file, verify the checksum, unpack it, and run @command{make
+check}:
+
+@example
+sha256sum -c ecef-v@value{VERSION}-linux-x86_64.tar.gz.sha256
+tar -xf ecef-v@value{VERSION}-linux-x86_64.tar.gz
+cd ecef-v@value{VERSION}-linux-x86_64
+make check
+@end example
+
+@command{make check} verifies required system shared libraries via
+@file{scripts/check-runtime.sh}, checks @file{SHA256SUMS}, and prints
+the host version.  On Debian/Ubuntu, if any runtime library is missing,
+it prints the @command{apt install} command to run.
+
+@item
+Add the unpacked @file{lisp} directory to @code{load-path} in your
+Emacs init file:
+
+@lisp
+(add-to-list 'load-path "/path/to/ecef-v@value{VERSION}-linux-x86_64/lisp")
+(require 'ecef)
+(setq browse-url-browser-function #'ecef-browse-url)
+@end lisp
+
+Or with @code{use-package}:
+
+@lisp
+(use-package ecef
+  :load-path "/path/to/ecef-v@value{VERSION}-linux-x86_64/lisp"
+  :commands (ecef ecef-browse-url)
+  :custom
+  (browse-url-browser-function #'ecef-browse-url))
+@end lisp
+@end enumerate
+
+Running @command{make} inside an extracted tarball verifies that the
+prebuilt binaries match @file{BUILD-MANIFEST} and prints the
+@code{load-path} snippet without compiling.
+
+@subsubheading Updating and Uninstalling
+
+To upgrade, unpack the new tarball and update your @code{load-path} to
+point to it.  Cookies, logins, and site storage live separately in
+@file{$@{XDG_CACHE_HOME:-~/.cache@}/ecef/cef-profile} (overridable via
+@env{ECEF_PROFILE_DIR}), so upgrades preserve your browser state.
+
+To uninstall, delete the unpacked directory, remove the @code{ecef}
+forms from your init file, and optionally remove @file{~/.cache/ecef}
+and @file{~/.local/share/ecef}.
+
+@node Building from Source
+@section Building from Source
+@cindex building from source
+@cindex CEF_ROOT
+
+Building from source compiles @acronym{CEF} and Chromium unless you supply
+a matching self-built @acronym{CEF} tree via @env{CEF_ROOT}.  Full
+Chromium compilation requires 100+ GB of free disk space (under
+@env{CEF_WORK}, defaulting to @file{~/cef-build}), 32 GB RAM recommended
+(64 GB for full parallel linking), and roughly 3 hours on a 96-core
+machine.  Build stages are stamped so interrupted builds resume cleanly.
+
+@example
+make deps   # Debian/Ubuntu only; runs sudo apt-get for build packages
+make        # fetches, patches, and builds CEF if needed, then builds ecef
+@end example
+
+Plain @command{make} never invokes @command{sudo}.  To reuse an existing
+matching @acronym{CEF} build, run @command{make
+CEF_ROOT=/path/to/cef_binary_*_linux64}.  To rebuild an extracted
+tarball from source, run @command{make clean-prebuilt && make}.  To also
+fetch Google's proprietary Widevine CDM during the build, pass
+@command{WIDEVINE=1} (@pxref{DRM}).
+
+For all @file{Makefile} targets, GN build flags, and @file{BUILD-MANIFEST}
+reproducibility checks, see @ref{Building, , Building and Packaging,
+ecef-dev}.
+
+@node Info Manual Path
+@section Reading This Manual in Info
+@cindex Info directory
+
+Loading @code{ecef} (@code{(require 'ecef)}) automatically adds
+@code{ecef}'s @file{doc/} directory to
+@code{Info-additional-directory-list} once @code{info} is loaded.  You
+can then open either manual from anywhere in Emacs with @kbd{C-h i m
+ecef @key{RET}} (user manual) or @kbd{C-h i m ecef-dev @key{RET}}
+(developer manual), or via @kbd{M-x info-display-manual @key{RET} ecef
+@key{RET}}.
+
+To build the Info manuals from a source checkout, run @command{make
+info} (which requires @command{makeinfo} from GNU Texinfo, and
+@command{pandoc} for @file{doc/ecef-dev.info}).
+
+@node Getting Started
+@chapter Getting Started
+@cindex getting started
+@cindex first session
+
+Once @code{ecef} is on your @code{load-path}, start a session by typing
+@kbd{M-x ecef @key{RET}}.  Emacs prompts for a URL or search query in the
+minibuffer; enter for example @samp{gnu emacs} or @samp{https://example.com}
+and press @key{RET}.
+
+@enumerate
+@item
+@strong{First launch:} Emacs creates an @code{ecef-mode} buffer named
+@samp{*ecef: @dots{}*} and starts @command{ecef-host} in the background.
+On a fresh machine with an empty @file{~/.cache/fontconfig}, the first
+launch takes roughly one second extra while Chromium indexes system
+fonts; subsequent launches reuse the cache and start in under a second.
+
+@item
+@strong{Normal mode scrolling:} Your new buffer begins in @dfn{normal
+mode}, where Emacs handles all keystrokes.  Press @kbd{j} and @kbd{k}
+(or @kbd{C-n} and @kbd{C-p}, or arrow keys) to scroll by line,
+@key{SPC} and @kbd{S-@key{SPC}} (or @kbd{C-v} and @kbd{M-v}) to scroll
+by page, and @kbd{g g} or @kbd{G} to jump to the top or bottom.
+
+@item
+@strong{Following links from the keyboard:} Press @kbd{f}
+(@code{ecef-hints}) to display short letter labels over every visible
+clickable element.  Type a label to click that link, or @kbd{C-g} to
+cancel.  Press @kbd{F} (@code{ecef-hints-new-buffer}) to open the chosen
+link in a new @code{ecef} buffer.
+
+@item
+@strong{Typing into web forms:} Press @kbd{i} (@code{ecef-insert-mode}),
+@kbd{g i} (@code{ecef-focus-input}), or click directly inside a text
+field on the page.  The mode line shows @samp{[INS]}, and subsequent
+keystrokes go straight to the web page.  When finished, press @kbd{C-g}
+or @key{ESC} to return to normal mode.  Even while in insert mode,
+@kbd{M-x} and @kbd{C-x} always escape back to Emacs.
+
+@item
+@strong{Selecting and copying text:} Press @kbd{v}
+(@code{ecef-caret-mode}) to place a keyboard caret on the page.  Move
+with @kbd{h}/@kbd{j}/@kbd{k}/@kbd{l} or @kbd{w}/@kbd{b}, press @kbd{v}
+or @key{SPC} to toggle visual selection, and press @kbd{y}
+(@code{ecef-caret-yank}) to copy the selected text into the Emacs kill
+ring.
+
+@item
+@strong{Managing windows and buffers:} Split your frame with @kbd{C-x 3}
+to read documentation alongside code, switch away with @kbd{C-x b},
+cycle among open browser buffers with @kbd{J} and @kbd{K}, and close the
+current browser buffer with @kbd{x} (@code{ecef-close}).
+@end enumerate
+
+To make Emacs open links from Org, Gnus, MU4E, or other packages in
+@code{ecef}, set @code{browse-url-browser-function}:
+
+@lisp
+(setq browse-url-browser-function #'ecef-browse-url)
+@end lisp
+
+@node Browsing Basics
+@chapter Browsing Basics
+
+@menu
+* Opening Pages and Searching::  URL expansion, search keywords, and @code{browse-url}.
+* Mode Line Indicators::         Reading page status in the mode line.
+* Normal Mode and Insert Mode::  Switching focus between Emacs and Chromium.
+* Scrolling::                    Line, half-page, full-page, and inner containers.
+* History and Reloading::        Back, forward, completion over history, and reloading.
+* Find in Page::                 Incremental search inside a web page.
+* Zoom and Buffers::             Zooming, cycling buffers, and closing views.
+@end menu
+
+@node Opening Pages and Searching
+@section Opening Pages and Searching
+@cindex opening URLs
+@cindex search engines
+
+The primary entry points are @kbd{M-x ecef}, @kbd{o} (@code{ecef-open}),
+@kbd{O} (@code{ecef-open-new-buffer}), @kbd{g e} (@code{ecef-edit-url}),
+@kbd{p} (@code{ecef-open-clipboard}), and @kbd{P}
+(@code{ecef-open-clipboard-new-buffer}).
+
+Input entered at the URL prompt is expanded according to these rules:
+
+@enumerate
+@item
+Strings with an explicit scheme (such as @samp{https://}, @samp{http://},
+@samp{file://}, or @samp{about:}) are opened verbatim.
+@item
+Strings matching @samp{@var{keyword} @var{query}} where @var{keyword} is
+in @code{ecef-search-engines} expand using that engine's URL template.
+By default, @samp{g emacs} searches Google, @samp{ddg emacs} searches
+DuckDuckGo, @samp{w emacs} searches Wikipedia, and @samp{gh emacs}
+searches GitHub.
+@item
+Strings without whitespace that look like a hostname, @samp{localhost},
+an IPv4/IPv6 address, or @samp{@var{host}:@var{port}} automatically get
+@samp{https://} prepended.
+@item
+All other input is formatted as a search query using
+@code{ecef-search-url} (falling back to @code{eww-search-prefix} if
+@code{ecef-search-url} is @code{nil}).
+@end enumerate
+
+At the URL prompt, @key{SPC} and @kbd{?} insert literally rather than
+performing minibuffer completion so multi-word search queries can be
+typed naturally.
+
+To navigate relative to the current URL path, press @kbd{g u}
+(@code{ecef-url-up}) to ascend one (or @var{n} with a prefix argument)
+path segment, or @kbd{g U} (@code{ecef-url-root}) to jump to the site
+root.
+
+@node Mode Line Indicators
+@section Mode Line Indicators
+@cindex mode line
+@cindex lighters
+
+Each @code{ecef} buffer displays compact status tags in the mode line:
+
+@table @samp
+@item [@var{N}%]
+Current page load progress while a navigation is between 1% and 99%.
+@item [dl @var{N}%]
+@itemx [dl @var{count}]
+Active download progress (percentage when total size is known, or active
+download count).
+@item [INS]
+Insert mode is active (customizable via @code{ecef-insert-mode-lighter}).
+@item [caret]
+@itemx [visual]
+@itemx [visual-line]
+Caret mode is active, in collapsed caret, character visual, or line
+visual selection state.
+@item [AUD]
+The view is currently producing audible audio.
+@item [MUTE]
+Audio is muted for the view (@pxref{Media and Permissions}).
+@item [insecure]
+The page is an unencrypted @samp{http://} page (outside localhost) or
+had a TLS certificate error overridden.
+@end table
+
+@node Normal Mode and Insert Mode
+@section Normal Mode and Insert Mode
+@cindex normal mode
+@cindex insert mode
+@cindex escaping insert mode
+
+Every @code{ecef} buffer operates in one of two keyboard states:
+
+@itemize
+@item
+@strong{Normal mode (default):} Emacs owns keyboard focus.  Commands in
+@code{ecef-page-mode-map} execute immediately without leaving Emacs.
+Clicking inside a web page switches the buffer to insert mode when
+appropriate; following a normal link via link hints suppresses
+click-to-focus briefly so you remain in normal mode unless the hinted
+element is an editable field.
+@item
+@strong{Insert mode:} Typing @kbd{i} (@code{ecef-insert-mode}) or
+@kbd{g i} (@code{ecef-focus-input}), or clicking an input field, directs
+keyboard focus to the Chromium view and displays @samp{[INS]} in the
+mode line.
+@end itemize
+
+While in insert mode, keys listed in @code{ecef-unfocus-keys} (by
+default @kbd{C-g} and @key{ESC}) leave insert mode and return focus to
+Emacs, and keys listed in @code{ecef-forward-keys} (by default @kbd{M-x}
+and @kbd{C-x}) exit insert mode and immediately replay in Emacs.
+
+Plain @key{ESC} follows web-friendly precedence before unfocusing:
+@enumerate
+@item
+If an input method (@acronym{IME}) preedit composition is active,
+@key{ESC} cancels the composition first.
+@item
+If HTML5 fullscreen or pointer lock is active, @key{ESC} exits
+fullscreen or unlocks the pointer first.
+@item
+If the page has an open @code{<dialog>}, @code{aria-modal="true"}, or
+@code{:popover-open} overlay, @key{ESC} dismisses it first.
+@end enumerate
+By contrast, @kbd{C-g} (@code{ecef-keyboard-quit}) returns focus to
+Emacs immediately.
+
+@node Scrolling
+@section Scrolling
+@cindex scrolling
+@cindex scrollable containers
+
+Normal mode supports both Vim-style and Emacs-style scrolling commands,
+including numeric prefix arguments (digits @kbd{0}--@kbd{9} invoke
+@code{digit-argument} directly in @code{ecef-page-mode-map}):
+
+@itemize
+@item
+@kbd{j}, @kbd{C-n}, @kbd{@key{DOWN}} scroll down and @kbd{k}, @kbd{C-p},
+@kbd{@key{UP}} scroll up by @code{ecef-scroll-step} CSS pixels (default
+60).  @kbd{h}/@kbd{l}, @kbd{C-b}/@kbd{C-f}, and
+@kbd{@key{LEFT}}/@kbd{@key{RIGHT}} scroll horizontally.
+@item
+@kbd{d} and @kbd{u} scroll half a viewport down and up.
+@item
+@key{SPC}, @kbd{C-v}, @kbd{@key{NEXT}} scroll down a page and
+@kbd{S-@key{SPC}}, @key{DEL}, @kbd{@key{BACKSPACE}}, @kbd{M-v},
+@kbd{@key{PRIOR}} scroll up a page (controlled by
+@code{ecef-scroll-page-fraction}, default 0.9).
+@item
+@kbd{g g}, @kbd{<}, @kbd{M-<}, @kbd{@key{HOME}}, @kbd{C-@key{HOME}} jump
+to the top; @kbd{G}, @kbd{>}, @kbd{M->}, @kbd{@key{END}}, @kbd{C-@key{END}}
+jump to the bottom.
+@end itemize
+
+For pages with multiple scrollable panes (such as sidebars, split
+documentation layouts, or chat panels), press @kbd{g s}
+(@code{ecef-scroll-cycle-target}) to cycle which scrollable container
+receives subsequent scroll commands.
+
+@node History and Reloading
+@section History and Reloading
+@cindex history navigation
+
+Press @kbd{H}, @kbd{b}, @kbd{C-c C-b}, or @kbd{M-@key{LEFT}} to go back
+in session history (@code{ecef-back}), and @kbd{L}, @kbd{C-c C-f}, or
+@kbd{M-@key{RIGHT}} to go forward (@code{ecef-forward}).  To jump to any
+earlier or forward entry by title or URL using minibuffer completion, run
+@kbd{M-x ecef-history-back} or @kbd{M-x ecef-history-forward}.
+
+Press @kbd{r} or @kbd{g r} (@code{ecef-reload}) to reload the current
+page.
+
+@node Find in Page
+@section Find in Page
+@cindex find in page
+@cindex incremental search
+
+Press @kbd{C-s} or @kbd{/} (@code{ecef-isearch}) to search forward in
+the current page, or @kbd{C-r} (@code{ecef-isearch-backward}) to search
+backward.  While typing in the minibuffer prompt, Chromium highlights
+matches and displays the current match count; press @kbd{C-s}
+(@code{ecef-isearch-repeat-forward}) or @kbd{C-r}
+(@code{ecef-isearch-repeat-backward}) to step between matches, and
+@key{RET} to finish or @kbd{C-g} to cancel.
+
+After closing the prompt, press @kbd{n} (@code{ecef-search-next}) and
+@kbd{N} (@code{ecef-search-previous}) to continue stepping through the
+last query stored in @code{ecef-search-last-query}.
+
+@node Zoom and Buffers
+@section Zoom and Buffers
+@cindex zoom
+@cindex buffer management
+
+Press @kbd{+} or @kbd{z i} (@code{ecef-zoom-in}), @kbd{-} or @kbd{z o}
+(@code{ecef-zoom-out}), and @kbd{=} or @kbd{z 0}
+(@code{ecef-zoom-reset}) to adjust page zoom in increments of
+@code{ecef-zoom-step} (default 0.1).
+
+To cycle among open @code{ecef} buffers (ordered oldest first), press
+@kbd{J} or @kbd{g T} (@code{ecef-previous-buffer}) and @kbd{K} or
+@kbd{g t} (@code{ecef-next-buffer}).  Press @kbd{x} (@code{ecef-close})
+to kill the current buffer immediately without a confirmation prompt.
+
+@node Link Hints and Caret Mode
+@chapter Link Hints, Caret Mode, and Copying
+@cindex link hints
+@cindex caret mode
+@cindex kill ring
+@cindex clipboard
+
+@menu
+* Link Hints::                  Activating, copying, or hovering elements by label.
+* Caret and Visual Mode::       Moving a text cursor and yanking selections.
+* Clipboard Commands::          Copying URLs, titles, selections, and pasting.
+@end menu
+
+@node Link Hints
+@section Link Hints
+@cindex link hints
+
+Link hints allow you to click, open in a new buffer, copy, or hover any
+visible interactive element without touching the mouse:
+
+@itemize
+@item
+@kbd{f} (@code{ecef-hints}) --- label clickable elements; typing a label
+clicks the element (or focuses it and enters insert mode if it is a text
+input).
+@item
+@kbd{F} (@code{ecef-hints-new-buffer}) --- open the chosen link in a new
+@code{ecef} buffer.
+@item
+@kbd{y f} (@code{ecef-hints-copy-link}) --- copy the chosen link's URL
+into the Emacs kill ring.
+@item
+@kbd{g h} (@code{ecef-hints-hover}) --- dispatch pointer and mouse
+enter/over/move events on the chosen element without clicking, opening
+hover-only menus and tooltips from the keyboard.
+@end itemize
+
+While hints are active, a non-blocking transient keymap reads characters
+from @code{ecef-hints-chars} (default @code{"asdfghjklweio"}).  Press
+@key{DEL} or @kbd{@key{BACKSPACE}} (@code{ecef-hints-backspace}) to erase
+the last typed character, or @kbd{C-g} / @key{ESC}
+(@code{ecef-hints-cancel}) to dismiss the labels.
+
+Link hints run inside Chromium's isolated JavaScript world 1, so they
+work even on sites with strict Content Security Policies
+(@code{default-src 'none'; sandbox}).
+
+@node Caret and Visual Mode
+@section Caret and Visual Mode
+@cindex caret mode
+@cindex visual selection
+
+Press @kbd{v} (@code{ecef-caret-mode}) to place a visible keyboard caret
+on the page (or enter visual mode immediately if the page already has a
+text selection).  Caret mode runs via a transient keymap
+(@code{ecef-caret-mode-map}) with these bindings:
+
+@table @kbd
+@item h, C-b, @key{LEFT}
+Move caret left one character (@code{ecef-caret-left}).
+@item l, C-f, @key{RIGHT}
+Move caret right one character (@code{ecef-caret-right}).
+@item j, C-n, @key{DOWN}
+Move caret down one line (@code{ecef-caret-down}).
+@item k, C-p, @key{UP}
+Move caret up one line (@code{ecef-caret-up}).
+@item w, e, M-f, C-@key{RIGHT}
+Move caret forward one word (@code{ecef-caret-word-forward}).
+@item b, M-b, C-@key{LEFT}
+Move caret backward one word (@code{ecef-caret-word-backward}).
+@item 0, C-a, @key{HOME}
+Move caret to the start of the line (@code{ecef-caret-line-start}).
+@item $, C-e, @key{END}
+Move caret to the end of the line (@code{ecef-caret-line-end}).
+@item v, @key{SPC}
+Toggle character-wise visual selection (@code{ecef-caret-toggle-visual}).
+@item V
+Toggle line-wise visual selection (@code{ecef-caret-toggle-line}).
+@item o
+Swap the anchor and focus ends of the selection (@code{ecef-caret-swap}).
+@item y, M-w
+Copy the selected text into @code{kill-ring} and exit caret mode
+(@code{ecef-caret-yank}).
+@item q, C-g, @key{ESC}
+Exit caret mode without copying (@code{ecef-caret-exit}).
+@end table
+
+@node Clipboard Commands
+@section Clipboard Commands
+@cindex copying URLs
+@cindex pasting
+
+Outside caret mode, normal-mode clipboard commands are:
+
+@itemize
+@item
+@kbd{y y} or @kbd{C-l} (@code{ecef-copy-url}) --- copy the current page
+URL to the kill ring.
+@item
+@kbd{M-x ecef-copy-title} --- copy the current page title to the kill
+ring.
+@item
+@kbd{M-w} (@code{ecef-copy-selection}) --- copy the page's current text
+selection to the kill ring.
+@item
+@kbd{C-y} (@code{ecef-yank}) --- paste the latest kill-ring entry into
+the currently focused field on the page.
+@end itemize
+
+@code{ecef} also synchronizes the Emacs kill ring with the browser
+clipboard automatically when entering and leaving insert mode so native
+@kbd{C-v} / @kbd{C-c} inside web apps interoperates smoothly with Emacs.
+
+@node Downloads and PDFs
+@chapter Downloads and PDFs
+@cindex downloads
+@cindex PDF viewer
+
+@menu
+* Managing Downloads::          Download directory, progress, actions, and cancellation.
+* Viewing PDFs::                Inline Chromium PDFium vs.@: downloading for DocView or pdf-tools.
+@end menu
+
+@node Managing Downloads
+@section Managing Downloads
+@cindex download actions
+
+When a page initiates a download (including @code{blob:}, @code{data:},
+@code{<a download>}, redirects, and cookie-protected attachments),
+@code{ecef} checks @code{ecef-download-action-alist} in order, matching
+each @var{regexp} against the suggested filename or download URL.  If no
+entry matches, @code{ecef-download-default} prompts you in the minibuffer
+for a destination path, defaulting to @code{ecef-download-directory}
+(which falls back to @code{eww-download-directory} if bound, or
+@file{~/Downloads/}).
+
+Three built-in download handler functions are provided for use in
+@code{ecef-download-action-alist}:
+
+@itemize
+@item
+@code{ecef-download-default} --- prompt interactively in the minibuffer
+for a file path.
+@item
+@code{ecef-download-save} --- save directly into
+@code{ecef-download-directory} without prompting.
+@item
+@code{ecef-download-open} --- save into @code{ecef-download-directory}
+and open the file in Emacs via @code{find-file} once complete.
+@end itemize
+
+Active downloads appear in the mode line as @samp{[dl @var{N}%]} (or
+@samp{[dl @var{count}]}).  To cancel an active download, run @kbd{M-x
+ecef-download-cancel @key{RET}} and select the download from completion.
+
+@node Viewing PDFs
+@section Viewing PDFs
+@cindex PDFium
+@cindex DocView
+@cindex pdf-tools
+
+By default (@code{ecef-pdf-viewer} is @code{t}), inline
+@code{application/pdf} responses (those without
+@code{Content-Disposition: attachment}) render directly inside
+Chromium's built-in PDFium viewer, whose extension process loads lazily
+on demand and is reclaimed once all PDF buffers are closed.  PDFs served
+with @code{Content-Disposition: attachment} still download as files.
+
+If you prefer viewing all PDFs inside Emacs with @code{DocView} or
+@code{pdf-tools}, configure:
+
+@lisp
+(setq ecef-pdf-viewer nil)
+(add-to-list 'ecef-download-action-alist '("\\.pdf\\'" . ecef-download-open))
+@end lisp
+
+Changes to @code{ecef-pdf-viewer} take effect when @command{ecef-host}
+restarts (for example after @kbd{M-x ecef-stop}).
+
+@node Media and Permissions
+@chapter Media, Camera, Microphone, and Permissions
+@cindex media playback
+@cindex hardware video decode
+@cindex permissions
+@cindex WebRTC
+
+@menu
+* Hardware Video Decode and Autoplay::  VA-API acceleration, muting, and autoplay policy.
+* Background Buffer Lifecycle::         How hidden buffers save resources safely.
+* Permissions and Prompts::             Camera, mic, screen share, notifications, and TLS certs.
+@end menu
+
+@node Hardware Video Decode and Autoplay
+@section Hardware Video Decode and Autoplay
+@cindex VA-API
+@cindex autoplay
+@cindex audio muting
+
+Hardware-accelerated video decoding (VA-API via
+@code{AcceleratedVideoDecodeLinuxGL}) is enabled by default
+(@code{ecef-hardware-video-decode} is @code{auto}).  Chromium decides
+per driver and codec and falls back to software decoding where
+unsupported (for example on NVIDIA's proprietary driver).  Setting
+@code{ecef-hardware-video-decode} to @code{nil} forces software decoding
+on the next @command{ecef-host} start.
+
+To mute or unmute audio in the current buffer, run @kbd{M-x
+ecef-toggle-mute}.  Muted views display @samp{[MUTE]} in the mode line;
+unmuted views playing sound display @samp{[AUD]}.
+
+Control whether newly opened views may autoplay media via
+@code{ecef-autoplay}: @code{allow} (the default), @code{muted} (start new
+views muted while allowing playback), or @code{deny} (require a user
+gesture).
+
+@node Background Buffer Lifecycle
+@section Background Buffer Lifecycle
+@cindex background buffers
+@cindex freezing
+
+Hidden @code{ecef} buffers behave like background tabs in Google
+Chrome: they stop painting immediately, undergo normal Chromium
+background timer throttling and cache purging, and idle tabs freeze
+after 5 minutes.
+
+To avoid interrupting live media or calls, @code{ecef} never pauses or
+freezes a hidden buffer that is producing audible audio, playing muted
+video, running an active WebRTC call or screen capture, running an active
+download, showing a pending dialog, or holding granted notification
+permissions.
+
+@node Permissions and Prompts
+@section Permissions, Auth, and Prompts
+@cindex camera and microphone
+@cindex screen sharing
+@cindex notifications
+@cindex TLS certificates
+
+Site requests that Chromium normally handles with browser popups are
+forwarded to Emacs:
+
+@table @asis
+@item Camera, microphone, and notifications
+Prompt in the minibuffer via @code{y-or-n-p}.  Session decisions are
+cached in @code{ecef-permission-memory}; run @kbd{M-x
+ecef-clear-permissions} to revoke cached decisions for one origin or all
+origins.
+
+@item Screen sharing (@code{getDisplayMedia})
+Presents available screens and windows in the minibuffer (via PipeWire
+or X11); pressing @kbd{C-g} cancels cleanly.
+
+@item Web notifications
+Always printed in the echo area and, when
+@code{ecef-desktop-notifications} is non-@code{nil} (the default) and a
+D-Bus notification daemon is running, forwarded via
+@code{notifications-notify}.
+
+@item JavaScript dialogs and HTTP authentication
+@code{alert} displays in the echo area; @code{confirm}, @code{prompt},
+@code{beforeunload}, and HTTP 401/407 authentication prompt in the
+minibuffer.
+
+@item TLS certificate errors
+Prompt via @code{yes-or-no-p}; overriding marks the buffer
+@samp{[insecure]} in the mode line.
+@end table
+
+@node Input Methods
+@chapter Input Methods
+@cindex input methods
+@cindex IME
+@cindex fcitx5
+@cindex IBus
+
+@code{ecef} supports @code{fcitx5} and @code{IBus} on X11 (via
+@env{GTK_IM_MODULE} and @env{XMODIFIERS}) as well as native Wayland
+text input (@code{zwp_text_input_v3}) under @acronym{EWM} (@code{pwayl}
+and @acronym{PGTK}).  Candidate popup windows track the active text
+caret at both 1x and 2x HiDPI scaling and survive input-method daemon
+restarts.
+
+When an @acronym{IME} composition preedit string is active:
+
+@itemize
+@item
+Pressing @key{ESC} or @kbd{C-g} cancels the composition inside the input
+method before unfocusing the view.
+@item
+Switching away from an @code{ecef} buffer or exiting insert mode cancels
+any open preedit string cleanly so uncommitted characters never leak into
+the page after blur.
+@end itemize
+
+For @code{<select>} dropdown lists and page context menus,
+@code{ecef-popup-menus} (default @code{t}) uses native @code{x-popup-menu}
+on toolkit X11 Emacs and falls back to Emacs minibuffer completion on
+no-toolkit X11 Emacs, @acronym{PGTK}, and @acronym{EWM}.  Set
+@code{ecef-popup-menus} to @code{always} to enable pop-up menus on
+no-toolkit X11 or @code{pwayl} under @acronym{EWM}, or @code{nil} to
+always use the minibuffer.
+
+@node Window Managers
+@chapter Window Managers
+@cindex window managers
+@cindex X11
+@cindex EXWM
+@cindex EWM
+@cindex Wayland
+
+@code{ecef} adapts its embedding strategy automatically when
+@code{ecef-embed-mode} is @code{auto} (the default):
+
+@table @asis
+@item X11 and Xwayland (@code{reparent})
+@command{ecef-host} creates an X11 child container window inside the
+Emacs frame and keeps it aligned with the Emacs window displaying the
+buffer.  No-toolkit, Lucid, and GTK X11 Emacs builds are supported.
+An XCB event filter forwards
+unfocused key events back to Emacs without using @code{XGrabKey}.
+
+@item @acronym{EXWM} (@code{toplevel})
+Because @acronym{EXWM} is already your X11 window manager,
+@command{ecef-host} creates standard X11 top-level windows with
+@code{WM_CLASS} @code{"ecef"} / @code{"Ecef"}, and @code{ecef-page-mode}
+provides normal-mode bindings on top of @code{exwm-mode}.
+
+@item @acronym{EWM} Wayland (@code{ewm}, with @code{pwayl} or @acronym{PGTK})
+Under @acronym{EWM}, @command{ecef-host} starts with @code{--wayland}
+and creates frameless @code{xdg_toplevel} Wayland surfaces with app ID
+@code{org.gnu.emacs.ecef} (@code{ecef-wayland-app-id}), paired by token
+to @code{ewm-surface-mode} buffers running @code{ecef-page-mode}.
+Per-surface intercept bindings keep @kbd{C-x}, @kbd{M-x}, and @kbd{C-g}
+working even while a page is busy.  Standalone @acronym{PGTK} Emacs
+without @acronym{EWM} cannot embed @code{ecef} because Wayland forbids
+client-side window reparenting.
+@end table
+
+HiDPI scaling is detected automatically from the active frame
+(@code{XSETTINGS} on X11/Xwayland, native Wayland scale on @acronym{EWM})
+or can be overridden with @code{ecef-scale-factor}.
+
+Popup dialogs (such as @code{new_dialog} or Document
+Picture-in-Picture) are displayed using @code{ecef-popup-display-action}.
+
+@node DRM
+@chapter Widevine DRM
+@cindex Widevine
+@cindex DRM
+
+@code{ecef} does not bundle Google's proprietary Widevine Content
+Decryption Module (@acronym{CDM}).  If you need Encrypted Media
+Extensions (@acronym{EME}) playback for DRM-protected streams, you can
+opt in to installing Widevine L3 locally without root privileges:
+
+@example
+cd /path/to/ecef
+make fetch-widevine
+@end example
+
+Or when building from source, pass @command{WIDEVINE=1} to @command{make}
+(which accepts Google's Chrome Terms of Service non-interactively).
+
+@command{fetch-widevine.sh} downloads Widevine directly from Google's
+official Chrome repository into
+@file{$@{XDG_DATA_HOME:-~/.local/share@}/ecef/WidevineCdm}.  You can
+inspect, update, or remove it at any time with:
+
+@example
+./scripts/fetch-widevine.sh --status
+./scripts/fetch-widevine.sh --update
+./scripts/fetch-widevine.sh --remove
+@end example
+
+When @code{ecef-widevine-cdm-path} is @code{auto} (the default),
+@code{ecef} honors @env{ECEF_WIDEVINE_CDM_PATH} if set, and otherwise
+searches in order:
+@enumerate
+@item
+@file{$@{XDG_DATA_HOME:-~/.local/share@}/ecef/WidevineCdm}
+@item
+A bundle-local @file{WidevineCdm/} directory next to @command{ecef-host}
+or at the package root
+@item
+@file{/opt/google/chrome/WidevineCdm} (if Google Chrome is installed)
+@end enumerate
+
+To disable Widevine without deleting files, set
+@code{ecef-widevine-cdm-path} to @code{nil} and restart @command{ecef-host}
+with @kbd{M-x ecef-stop}.
+
+@subsubheading Limitations and Legal Notice
+
+On desktop Linux, Widevine only supports @strong{L3} (software
+decryption); hardware-backed L1/TEE decryption and persistent offline
+licenses are unavailable.  Some commercial streaming tiers that enforce
+L1 or HDCP may cap video resolution or refuse playback.
+
+@file{libwidevinecdm.so} is proprietary software owned by Google LLC and
+governed by Google's Chrome Terms of Service
+(@url{https://www.google.com/chrome/terms/}), not @code{ecef}'s GPLv3+
+license.
+
+@node Customization
+@chapter Customization
+@cindex customization
+
+All user options belong to the @code{ecef} customization group and can
+be browsed interactively with @kbd{M-x customize-group @key{RET} ecef
+@key{RET}}.
+
+@menu
+* Binary and Host Options::     Paths, arguments, logging, and sandbox options.
+* Browsing and Search Options:: Search templates, keywords, and @code{browse-url}.
+* Navigation and Editing Options::  Scrolling, zoom, hints, and insert-mode keys.
+* Download and PDF Options::    Download directory, handlers, and PDFium toggle.
+* Media and DRM Options::       VA-API decode, autoplay, notifications, and Widevine.
+* Display and Window Options::  Embedding mode, scaling, and popup menus.
+* Privacy and User-Agent Options::  Per-site and default User-Agent overrides.
+* Hooks and Public Variables::  Hooks, history, and context-menu extension.
+* Lisp Entry Points::           Non-interactive public Emacs Lisp functions.
+@end menu
+
+@node Binary and Host Options
+@section Binary and Host Options
+
+@defopt ecef-module-file
+Path to the compiled @file{ecef-module.so} dynamic module.  By default,
+@code{ecef} locates it automatically relative to @file{ecef.el} (in both
+source checkouts and installed layouts).
+@end defopt
+
+@defopt ecef-host-program
+Path to the @command{ecef-host} browser host executable.  Located
+automatically relative to @file{ecef.el} by default.
+@end defopt
+
+@defopt ecef-host-args
+List of extra command-line argument strings passed to @command{ecef-host}
+when it starts.  The default is @code{nil}.  Changes take effect on the
+next host start (for example after @kbd{M-x ecef-stop}).
+@end defopt
+
+@defopt ecef-host-log-file
+File receiving @command{ecef-host} diagnostic output (its standard
+error), or @code{nil} to disable logging.  The default is
+@file{ecef/host.log} inside @env{XDG_STATE_HOME} (falling back to
+@file{~/.local/state/ecef/host.log}).  The host rotates the log below
+1 MB (keeping one backup @file{@var{file}.1}); @code{ecef-bug-report}
+includes its trailing lines.
+@end defopt
+
+@defopt ecef-allow-no-sandbox
+When non-@code{nil}, allow @command{ecef-host} to start without the
+Chromium OS sandbox.  The default is @code{nil}.
+
+@strong{Warning:} Disabling the sandbox removes OS-level isolation for
+web renderers and is strongly discouraged.  Leave @code{nil} unless
+running on a kernel where unprivileged user namespaces are blocked and no
+SUID @command{chrome-sandbox} helper is installed.
+@end defopt
+
+@node Browsing and Search Options
+@section Browsing and Search Options
+
+@defopt ecef-search-url
+Search URL template containing @samp{%s} for the URL-encoded query, used
+when input to @code{ecef}, @code{ecef-open}, or
+@code{ecef-open-new-buffer} is neither an explicit URL nor a host name.
+The default is @code{"https://duckduckgo.com/?q=%s"}.  When @code{nil},
+@code{ecef} falls back to @code{eww-search-prefix} (or DuckDuckGo if
+unset).
+@end defopt
+
+@defopt ecef-search-engines
+Alist mapping short keyword strings to search URL format strings
+containing @samp{%s}.  Typing @samp{@var{keyword} @var{query}} in
+@code{ecef}, @code{ecef-open}, or @code{ecef-open-new-buffer} expands to
+that engine.
+
+Default value:
+@lisp
+'(("g"   . "https://www.google.com/search?q=%s")
+  ("ddg" . "https://duckduckgo.com/?q=%s")
+  ("w"   . "https://en.wikipedia.org/w/index.php?search=%s")
+  ("gh"  . "https://github.com/search?q=%s"))
+@end lisp
+@end defopt
+
+@defopt ecef-browse-url-force-new
+When non-@code{nil}, @code{ecef-browse-url} always opens a new buffer by
+default, reversing the meaning of its @var{new-session} argument.  The
+default is @code{nil}.
+@end defopt
+
+@node Navigation and Editing Options
+@section Navigation and Editing Options
+
+@defopt ecef-scroll-step
+Integer number of CSS pixels scrolled by @code{ecef-scroll-down},
+@code{ecef-scroll-up}, @code{ecef-scroll-left}, and
+@code{ecef-scroll-right}.  The default is @code{60}.
+@end defopt
+
+@defopt ecef-scroll-page-fraction
+Number giving the fraction of the viewport height scrolled by
+@code{ecef-scroll-page-down} and @code{ecef-scroll-page-up}.  The
+default is @code{0.9}.
+@end defopt
+
+@defopt ecef-zoom-step
+Number specifying the zoom factor increment used by @code{ecef-zoom-in}
+and @code{ecef-zoom-out}.  The default is @code{0.1}.
+@end defopt
+
+@defopt ecef-hints-chars
+String of characters used to construct link hint labels.  The default is
+@code{"asdfghjklweio"}.
+@end defopt
+
+@defopt ecef-unfocus-keys
+List of key strings in @code{kbd} syntax that exit insert mode and
+return focus to Emacs.  The default is @code{'("C-g" "<escape>")}.
+Plain @code{<escape>} is forwarded to the page first when HTML5
+fullscreen, pointer lock, or an open modal dialog/menu/popover is
+active; @code{C-g} returns focus immediately.
+@end defopt
+
+@defopt ecef-forward-keys
+List of key strings in @code{kbd} syntax that exit insert mode and are
+immediately replayed in Emacs.  The default is @code{'("M-x" "C-x")}.
+@end defopt
+
+@defopt ecef-insert-mode-lighter
+String shown in the mode line while insert mode is active, or @code{nil}
+(or empty string) to hide it.  The default is @code{"[INS]"}.
+@end defopt
+
+@node Download and PDF Options
+@section Download and PDF Options
+
+@defopt ecef-download-directory
+Directory where downloads are saved by default, or a zero-argument
+function returning a directory, or @code{nil}.  The default is
+@code{nil}, which falls back to @code{eww-download-directory} if bound,
+or @file{~/Downloads/}.
+@end defopt
+
+@defopt ecef-download-action-alist
+Alist of @code{(@var{regexp} . @var{function})} entries controlling how
+downloads are handled.  When a download starts, the first @var{regexp}
+matching either the suggested filename or the download URL selects
+@var{function}, which is called with four arguments @code{(@var{url}
+@var{filename} @var{view-id} @var{dl-id})}.  When nothing matches,
+@code{ecef-download-default} is used.  The default is @code{nil}.
+
+Example: automatically open downloaded PDFs and silently save tarballs:
+@lisp
+(setq ecef-download-action-alist
+      '(("\\.pdf\\'"    . ecef-download-open)
+        ("\\.tar\\.gz\\'" . ecef-download-save)))
+@end lisp
+@end defopt
+
+@defopt ecef-pdf-viewer
+Whether @command{ecef-host} renders inline @code{application/pdf}
+responses using Chromium's built-in PDFium viewer.  The default is
+@code{t}.  Attachment PDFs still download normally.  Set to @code{nil}
+to download all PDFs so Emacs (@code{DocView} or @code{pdf-tools}) can
+open them.  Takes effect when @command{ecef-host} (re)starts.
+@end defopt
+
+@node Media and DRM Options
+@section Media and DRM Options
+
+@defopt ecef-hardware-video-decode
+Whether @command{ecef-host} uses VA-API hardware video decoding
+(@code{AcceleratedVideoDecodeLinuxGL}).  Allowed values are @code{auto}
+(the default), @code{t}, or @code{nil} (always decode in software).
+Chromium selects VA-API per driver and codec and falls back to software
+when unavailable.  Takes effect on the next @command{ecef-host} start.
+@end defopt
+
+@defopt ecef-autoplay
+Autoplay policy for newly created @code{ecef} views: @code{allow} (the
+default), @code{muted} (allow autoplay while initially muting new
+views), or @code{deny} (require a user gesture before playback).
+@end defopt
+
+@defopt ecef-desktop-notifications
+When non-@code{nil} (the default, @code{t}), forward web notifications
+to @code{notifications-notify} over D-Bus in addition to displaying them
+in the echo area.
+@end defopt
+
+@defopt ecef-widevine-cdm-path
+Path to the Widevine CDM directory for EME/DRM playback on Linux (L3
+only).  Allowed values are @code{auto} (the default), a directory path
+string, or @code{nil} (disable Widevine CDM registration).  When
+@code{auto}, respects @env{ECEF_WIDEVINE_CDM_PATH} if set, then searches
+XDG data, bundle-local @file{WidevineCdm/}, and
+@file{/opt/google/chrome/WidevineCdm}.  Takes effect when
+@command{ecef-host} (re)starts.
+@end defopt
+
+@node Display and Window Options
+@section Display and Window Options
+
+@defopt ecef-embed-mode
+How @code{ecef} embeds browser views into Emacs: @code{auto} (the
+default), @code{reparent} (X11 child window inside Emacs frame),
+@code{toplevel} (top-level WM-managed X11 window for EXWM), or
+@code{ewm} (Wayland top-level surface under EWM).
+@end defopt
+
+@defopt ecef-scale-factor
+Numeric HiDPI scale factor sent to @command{ecef-host}, or @code{nil}
+(the default) to detect the scale factor from the active Emacs frame.
+@end defopt
+
+@defopt ecef-popup-menus
+Whether HTML @code{<select>} lists and page context menus use native
+pop-up menus (@code{x-popup-menu}) or the Emacs minibuffer.  Allowed
+values are @code{t} (the default: pop-up menus on toolkit X11 Emacs,
+minibuffer on no-toolkit X11, @acronym{PGTK}, and @acronym{EWM}),
+@code{always} (also opt in on no-toolkit X11 and @code{pwayl} under
+@acronym{EWM}; @acronym{PGTK} always uses the minibuffer), or @code{nil}
+(always use the minibuffer).
+@end defopt
+
+@defopt ecef-popup-display-action
+Display action alist passed to @code{display-buffer} for popup dialog
+views (such as @code{new_dialog} or empty @code{about:blank} popups like
+Document Picture-in-Picture), or @code{nil} to defer to
+@code{display-buffer-alist}.  Default:
+@lisp
+'((display-buffer-pop-up-window display-buffer-use-some-window)
+  (inhibit-same-window . t))
+@end lisp
+@end defopt
+
+@defopt ecef-page-mode-hook
+Hook run after entering or leaving @code{ecef-page-mode} in top-level
+window-manager buffers (@acronym{EXWM} and @acronym{EWM}).  Default is
+@code{nil}.
+@end defopt
+
+@node Privacy and User-Agent Options
+@section Privacy and User-Agent Options
+
+@defopt ecef-user-agent
+Default User-Agent header override string for @code{ecef}, or @code{nil}
+(the default) to use Chromium's standard User-Agent.
+@end defopt
+
+@defopt ecef-user-agent-alist
+Alist of @code{(@var{regexp} . @var{user-agent})} entries mapping URL
+regexps to per-site User-Agent strings.  The default is @code{nil}.
+@end defopt
+
+@defopt ecef-bug-report-directory
+Directory where @code{ecef-bug-report} writes diagnostic archives.  The
+default is @code{"~/ecef-bug-reports/"}.
+@end defopt
+
+@defopt ecef-bug-report-host-log-lines
+Natural number specifying how many trailing lines of
+@code{ecef-host-log-file} are included in bug reports.  The default is
+@code{200}.
+@end defopt
+
+@node Hooks and Public Variables
+@section Hooks and Public Variables
+@cindex hooks
+@cindex context menu customization
+
+@defvar ecef-mode-hook
+Normal hook run when entering @code{ecef-mode}.
+@end defvar
+
+@defvar ecef-new-hook
+Normal hook run inside a new @code{ecef} buffer once its browser view
+has been created.
+@end defvar
+
+@defvar ecef-load-finished-hook
+Normal hook run inside an @code{ecef} buffer when a page finishes
+loading.
+@end defvar
+
+@defvar ecef-title-changed-functions
+Abnormal hook run inside an @code{ecef} buffer when the page title
+changes; each function receives the new title string.
+@end defvar
+
+@defvar ecef-uri-changed-functions
+Abnormal hook run inside an @code{ecef} buffer when the page URL changes;
+each function receives the new URL string.
+@end defvar
+
+@defvar ecef-progress-changed-functions
+Abnormal hook run inside an @code{ecef} buffer when load progress
+changes; each function receives an integer from 0 to 100.
+@end defvar
+
+@defvar ecef-context-menu-extra-items
+List of extra items appended to the page context menu, each of the form
+@code{(@var{title} . @var{action})} where @var{action} is an interactive
+command or zero-argument function invoked in the @code{ecef} buffer.
+Duplicate titles already present in the menu are not repeated.
+@end defvar
+
+@defvar ecef-permission-memory
+Session alist mapping @code{(@var{origin} . @var{permission})} pairs to
+@code{allow} or @code{deny}.  Cleared interactively with @code{M-x
+ecef-clear-permissions}.
+@end defvar
+
+@defvar ecef-url-history
+Minibuffer history list for @code{ecef} URL prompts.
+@end defvar
+
+@defvar ecef-search-history
+Minibuffer history list for @code{ecef-isearch}.
+@end defvar
+
+@defvar ecef-search-last-query
+Last non-empty query searched by @code{ecef-isearch}.
+@end defvar
+
+@defvar ecef-version
+Constant string holding the @code{ecef} version (currently
+@code{"@value{VERSION}"}).
+@end defvar
+
+@defvar ecef-wayland-app-id
+Constant Wayland @code{xdg_toplevel} @code{app_id} exposed by
+@command{ecef-host} under @acronym{EWM} (default
+@code{"org.gnu.emacs.ecef"}).
+@end defvar
+
+@node Lisp Entry Points
+@section Lisp Entry Points
+@cindex Lisp API
+
+@defun ecef-new &optional url
+Create and return a new @code{ecef} buffer loading @var{url} (default
+@code{"about:blank"}).
+@end defun
+
+@defun ecef-download-default url filename view-id dl-id
+Prompt interactively in the minibuffer for a destination path for
+download @var{dl-id}.  Suitable as a handler in
+@code{ecef-download-action-alist}.
+@end defun
+
+@defun ecef-download-save url filename view-id dl-id
+Save download @var{dl-id} directly into @code{ecef-download-directory}
+without prompting.
+@end defun
+
+@defun ecef-download-open url filename view-id dl-id
+Save download @var{dl-id} into @code{ecef-download-directory} without
+prompting and open the resulting file in Emacs with @code{find-file}.
+@end defun
+
+@defun ecef-hints-init &optional view-id
+Ensure @file{hints.js} is registered as an isolated-world user script on
+@var{view-id} (defaulting to the current buffer's view).
+@end defun
+
+@node Commands
+@chapter Commands
+@cindex commands reference
+
+This chapter documents every interactive command in @code{ecef} along
+with its default keybindings.  Press @kbd{?} (@code{describe-mode}) in
+any @code{ecef} buffer to inspect the live keymap, and use numeric
+prefix arguments (@kbd{0}--@kbd{9}, bound to @code{digit-argument}) with
+scrolling, buffer-cycling, and @code{ecef-url-up}.
+
+@menu
+* Opening and Navigation Commands::  Opening URLs, history, and reloading.
+* Scrolling Commands::               Scrolling pages and inner containers.
+* Find-in-Page Commands::            Incremental search and repeat commands.
+* Link-Hint Commands::               Hint overlays and transient hint keys.
+* Caret-Mode Commands::              Caret motion, visual mode, and yanking.
+* Clipboard Commands Reference::     Copying URLs, titles, selections, and pasting.
+* Zoom and Buffer Commands::         Zooming, buffer cycling, and closing.
+* Mode and Focus Commands::          Major/minor modes, insert mode, and escape keys.
+* Media and Diagnostic Commands::  Downloads, audio, JS, permissions, and reports.
+@end menu
+
+@node Opening and Navigation Commands
+@section Opening and Navigation Commands
+
+@deffn Command ecef url &optional arg
+Prompt for @var{url} (or search query) and open it in @code{ecef}.
+When invoked inside an @code{ecef} buffer without prefix argument
+@var{arg}, navigate that buffer; with @kbd{C-u}, always open a new
+buffer.
+@end deffn
+
+@deffn Command ecef-browse-url url &optional new-session
+Open @var{url} in @code{ecef}, suitable for
+@code{browse-url-browser-function}.  Reuses an existing @code{ecef}
+buffer unless @var{new-session} (or @code{ecef-browse-url-force-new},
+exclusively) is non-@code{nil}.
+@end deffn
+
+@deffn Command ecef-open url
+@kindex o
+Prompt for @var{url} (or search query) and open it in the current
+@code{ecef} buffer (or a new buffer if not in an @code{ecef} buffer).
+@end deffn
+
+@deffn Command ecef-open-new-buffer url
+@kindex O
+Prompt for @var{url} (or search query) and open it in a new
+@code{ecef} buffer.
+@end deffn
+
+@deffn Command ecef-edit-url url
+@kindex g e
+Read @var{url} in the minibuffer pre-populated with the current page's
+URL, then load the edited URL in the current buffer.
+@end deffn
+
+@deffn Command ecef-open-clipboard &optional new-buffer
+@kindex p
+Open the URL (or search for the text) currently on the clipboard or at
+the front of @code{kill-ring}.  With prefix argument @var{new-buffer},
+open in a new @code{ecef} buffer.
+@end deffn
+
+@deffn Command ecef-open-clipboard-new-buffer
+@kindex P
+Open the URL or search text from the clipboard or @code{kill-ring} in a
+new @code{ecef} buffer.
+@end deffn
+
+@deffn Command ecef-url-up &optional n
+@kindex g u
+Navigate @var{n} levels up (default 1) in the URL path of the current
+page.
+@end deffn
+
+@deffn Command ecef-url-root
+@kindex g U
+Navigate to the root path (@file{/}) of the current page's origin.
+@end deffn
+
+@deffn Command ecef-back
+@kindex H
+@kindex b
+@kindex C-c C-b
+@kindex M-<left>
+Go back one step in the current view's session history.
+@end deffn
+
+@deffn Command ecef-forward
+@kindex L
+@kindex C-c C-f
+@kindex M-<right>
+Go forward one step in the current view's session history.
+@end deffn
+
+@deffn Command ecef-history-back
+Complete over earlier pages visited in the current view and navigate to
+the chosen entry.
+@end deffn
+
+@deffn Command ecef-history-forward
+Complete over forward history entries in the current view and navigate
+to the chosen entry.
+@end deffn
+
+@deffn Command ecef-reload
+@kindex r
+@kindex g r
+Reload the current view.
+@end deffn
+
+@node Scrolling Commands
+@section Scrolling Commands
+
+@deffn Command ecef-scroll-down &optional n
+@kindex j
+@kindex C-n
+@kindex <down>
+Scroll the page down by @var{n} steps of @code{ecef-scroll-step} pixels.
+@end deffn
+
+@deffn Command ecef-scroll-up &optional n
+@kindex k
+@kindex C-p
+@kindex <up>
+Scroll the page up by @var{n} steps of @code{ecef-scroll-step} pixels.
+@end deffn
+
+@deffn Command ecef-scroll-line-down &optional n
+Alias for @code{ecef-scroll-down}.
+@end deffn
+
+@deffn Command ecef-scroll-line-up &optional n
+Alias for @code{ecef-scroll-up}.
+@end deffn
+
+@deffn Command ecef-scroll-left &optional n
+@kindex h
+@kindex C-b
+@kindex <left>
+Scroll the page left by @var{n} steps of @code{ecef-scroll-step} pixels.
+@end deffn
+
+@deffn Command ecef-scroll-right &optional n
+@kindex l
+@kindex C-f
+@kindex <right>
+Scroll the page right by @var{n} steps of @code{ecef-scroll-step} pixels.
+@end deffn
+
+@deffn Command ecef-scroll-half-page-down &optional n
+@kindex d
+Scroll the page down by @var{n} half viewports.
+@end deffn
+
+@deffn Command ecef-scroll-half-page-up &optional n
+@kindex u
+Scroll the page up by @var{n} half viewports.
+@end deffn
+
+@deffn Command ecef-scroll-page-down &optional n
+@kindex SPC
+@kindex C-v
+@kindex <next>
+Scroll the page down by @var{n} pages of @code{ecef-scroll-page-fraction}
+viewport height.
+@end deffn
+
+@deffn Command ecef-scroll-page-up &optional n
+@kindex S-SPC
+@kindex DEL
+@kindex <backspace>
+@kindex M-v
+@kindex <prior>
+Scroll the page up by @var{n} pages of @code{ecef-scroll-page-fraction}
+viewport height.
+@end deffn
+
+@deffn Command ecef-scroll-top &optional view-id
+@kindex g g
+@kindex <
+@kindex M-<
+@kindex <home>
+@kindex C-<home>
+Scroll @var{view-id} (defaulting to the current buffer) to the top of
+the document or active scrollable container.
+@end deffn
+
+@deffn Command ecef-scroll-bottom &optional view-id
+@kindex G
+@kindex >
+@kindex M->
+@kindex <end>
+@kindex C-<end>
+Scroll @var{view-id} (defaulting to the current buffer) to the bottom of
+the document or active scrollable container.
+@end deffn
+
+@deffn Command ecef-scroll-cycle-target &optional n
+@kindex g s
+Cycle the active scrollable container forward by @var{n} (default 1) and
+report its element description in the echo area.
+@end deffn
+
+@node Find-in-Page Commands
+@section Find-in-Page Commands
+
+@deffn Command ecef-isearch &optional backward
+@kindex C-s
+@kindex /
+Start incremental text search in the current page (backward when
+@var{backward} is non-@code{nil}).  Uses @code{ecef-isearch-minibuffer-map}.
+@end deffn
+
+@deffn Command ecef-isearch-backward
+@kindex C-r
+Start incremental text search backward in the current page.
+@end deffn
+
+@deffn Command ecef-isearch-repeat-forward
+@kindex C-s (isearch)
+Jump to the next match while the @code{ecef-isearch} minibuffer prompt
+is active.
+@end deffn
+
+@deffn Command ecef-isearch-repeat-backward
+@kindex C-r (isearch)
+Jump to the previous match while the @code{ecef-isearch} minibuffer
+prompt is active.
+@end deffn
+
+@deffn Command ecef-search-next
+@kindex n
+Repeat the current or last page search forward.
+@end deffn
+
+@deffn Command ecef-search-previous
+@kindex N
+Repeat the current or last page search backward.
+@end deffn
+
+@node Link-Hint Commands
+@section Link-Hint Commands
+
+@deffn Command ecef-hints &optional view-id
+@kindex f
+Display link hints on visible clickable elements in @var{view-id};
+typing a label clicks the element or focuses a text input in insert
+mode.
+@end deffn
+
+@deffn Command ecef-hints-new-buffer &optional view-id
+@kindex F
+Display link hints in @var{view-id}; typing a label opens the target URL
+in a new @code{ecef} buffer.
+@end deffn
+
+@deffn Command ecef-hints-copy-link &optional view-id
+@kindex y f
+Display link hints in @var{view-id}; typing a label copies its URL into
+@code{kill-ring}.
+@end deffn
+
+@deffn Command ecef-hints-hover &optional view-id
+@kindex g h
+Display link hints in @var{view-id}; typing a label sends pointer/mouse
+hover events to open hover menus or tooltips without clicking.
+@end deffn
+
+@deffn Command ecef-hints-key
+@kindex @var{hint-char} (hints)
+Bound to every character in @code{ecef-hints-chars} in the active hint
+transient keymap; appends the typed character to filter matching labels.
+@end deffn
+
+@deffn Command ecef-hints-backspace
+@kindex DEL (hints)
+@kindex <backspace> (hints)
+Delete the last typed hint character, or cancel link hints if no
+characters remain.
+@end deffn
+
+@deffn Command ecef-hints-cancel
+@kindex C-g (hints)
+@kindex <escape> (hints)
+Cancel the active hint session and remove all hint overlays.
+@end deffn
+
+@node Caret-Mode Commands
+@section Caret-Mode Commands
+
+@deffn Command ecef-caret-mode &optional view-id
+@kindex v
+Enter qutebrowser-style caret and visual selection mode in @var{view-id}.
+Starts in visual mode if the page already has a selection, or places a
+collapsed caret near the viewport center.
+@end deffn
+
+@deffn Command ecef-caret-left
+@kindex h (caret mode)
+@kindex C-b (caret mode)
+@kindex <left> (caret mode)
+Move the caret left by one character.
+@end deffn
+
+@deffn Command ecef-caret-right
+@kindex l (caret mode)
+@kindex C-f (caret mode)
+@kindex <right> (caret mode)
+Move the caret right by one character.
+@end deffn
+
+@deffn Command ecef-caret-down
+@kindex j (caret mode)
+@kindex C-n (caret mode)
+@kindex <down> (caret mode)
+Move the caret down by one line.
+@end deffn
+
+@deffn Command ecef-caret-up
+@kindex k (caret mode)
+@kindex C-p (caret mode)
+@kindex <up> (caret mode)
+Move the caret up by one line.
+@end deffn
+
+@deffn Command ecef-caret-word-forward
+@kindex w (caret mode)
+@kindex e (caret mode)
+@kindex M-f (caret mode)
+@kindex C-<right> (caret mode)
+Move the caret forward by one word.
+@end deffn
+
+@deffn Command ecef-caret-word-backward
+@kindex b (caret mode)
+@kindex M-b (caret mode)
+@kindex C-<left> (caret mode)
+Move the caret backward by one word.
+@end deffn
+
+@deffn Command ecef-caret-line-start
+@kindex 0 (caret mode)
+@kindex C-a (caret mode)
+@kindex <home> (caret mode)
+Move the caret to the start of the current line.
+@end deffn
+
+@deffn Command ecef-caret-line-end
+@kindex $ (caret mode)
+@kindex C-e (caret mode)
+@kindex <end> (caret mode)
+Move the caret to the end of the current line.
+@end deffn
+
+@deffn Command ecef-caret-toggle-visual
+@kindex v (caret mode)
+@kindex SPC (caret mode)
+Toggle character-wise visual selection mode.
+@end deffn
+
+@deffn Command ecef-caret-toggle-line
+@kindex V (caret mode)
+Toggle line-wise visual selection mode.
+@end deffn
+
+@deffn Command ecef-caret-swap
+@kindex o (caret mode)
+Swap the selection anchor and active focus end in visual mode.
+@end deffn
+
+@deffn Command ecef-caret-yank
+@kindex y (caret mode)
+@kindex M-w (caret mode)
+Yank the current caret selection into @code{kill-ring} and exit caret
+mode.
+@end deffn
+
+@deffn Command ecef-caret-exit
+@kindex q (caret mode)
+@kindex C-g (caret mode)
+@kindex <escape> (caret mode)
+Exit caret mode cleanly without modifying @code{kill-ring}.
+@end deffn
+
+@node Clipboard Commands Reference
+@section Clipboard Commands
+
+@deffn Command ecef-copy-url
+@kindex y y
+@kindex C-l
+Copy the current view's URL into @code{kill-ring}.
+@end deffn
+
+@deffn Command ecef-copy-title
+Copy the current view's page title into @code{kill-ring}.
+@end deffn
+
+@deffn Command ecef-copy-selection
+@kindex M-w
+Copy the page's current text selection into @code{kill-ring}.
+@end deffn
+
+@deffn Command ecef-yank &optional view-id
+@kindex C-y
+Paste the latest @code{kill-ring} entry into the focused field of
+@var{view-id}.
+@end deffn
+
+@node Zoom and Buffer Commands
+@section Zoom and Buffer Commands
+
+@deffn Command ecef-zoom-in
+@kindex +
+@kindex z i
+Increase the current view's zoom level by @code{ecef-zoom-step}.
+@end deffn
+
+@deffn Command ecef-zoom-out
+@kindex -
+@kindex z o
+Decrease the current view's zoom level by @code{ecef-zoom-step}.
+@end deffn
+
+@deffn Command ecef-zoom-reset
+@kindex =
+@kindex z 0
+Reset the current view's zoom level to 100%.
+@end deffn
+
+@deffn Command ecef-previous-buffer &optional n
+@kindex J
+@kindex g T
+Switch to the @var{n}th previous live @code{ecef} buffer (oldest-first
+order).
+@end deffn
+
+@deffn Command ecef-next-buffer &optional n
+@kindex K
+@kindex g t
+Switch to the @var{n}th next live @code{ecef} buffer (oldest-first order).
+@end deffn
+
+@deffn Command ecef-close
+@kindex x
+Kill the current @code{ecef} buffer immediately without asking for
+confirmation.
+@end deffn
+
+@node Mode and Focus Commands
+@section Mode and Focus Commands
+
+In addition to @code{ecef}'s own commands, @code{ecef-page-mode-map}
+binds @kbd{?} to @code{describe-mode} and digits @kbd{0}--@kbd{9} to
+@code{digit-argument}.
+@kindex ?
+@kindex 0 .. 9
+
+@deffn Command ecef-mode
+Major mode for @code{ecef} web view buffers (derived from
+@code{special-mode}, inheriting @code{ecef-page-mode-map}).
+@end deffn
+
+@deffn Command ecef-page-mode &optional arg
+Minor mode providing @code{ecef} normal-mode bindings and mode-line
+status in top-level window-manager buffers (@acronym{EXWM} and
+@acronym{EWM}).
+@end deffn
+
+@deffn Command ecef-insert-mode
+@kindex i
+Enter insert mode, sending keyboard focus to the current Chromium view.
+@end deffn
+
+@deffn Command ecef-focus-input &optional n
+@kindex g i
+Focus the @var{n}th visible text input on the page (default 1) and enter
+insert mode.
+@end deffn
+
+@deffn Command ecef-keyboard-quit
+@kindex C-g
+Exit insert mode and/or HTML5 fullscreen if active, or otherwise run
+@code{keyboard-quit}.
+@end deffn
+
+@deffn Command ecef-exit-fullscreen
+@kindex <escape>
+Exit HTML5 fullscreen if active in the current buffer.  Bound on
+@key{ESC} in @code{ecef-page-mode-map} via a conditional menu item that
+activates only while fullscreen is active.
+@end deffn
+
+@node Media and Diagnostic Commands
+@section Media, Download, and Diagnostic Commands
+
+@deffn Command ecef-download-cancel id
+Prompt for and cancel the active download with numeric @var{id}.
+@end deffn
+
+@deffn Command ecef-toggle-mute
+Toggle audio mute on the current @code{ecef} view.
+@end deffn
+
+@deffn Command ecef-enable-javascript &optional enable view-id
+Toggle or set JavaScript execution in @var{view-id} (default: current
+buffer).  Interactively, toggles JavaScript (or enables/disables with a
+positive/non-positive prefix argument).
+@end deffn
+
+@deffn Command ecef-set-user-agent user-agent &optional scope
+Override the User-Agent string for @var{scope} (@code{view} or
+@code{profile}, default @code{view}); an empty string restores the
+default User-Agent.
+@end deffn
+
+@deffn Command ecef-clear-permissions &optional origin
+Revoke cached site permissions in @code{ecef-permission-memory}.
+Interactively, prompts for an origin (empty clears all, prefix argument
+clears all without prompting).
+@end deffn
+
+@deffn Command ecef-stop &optional wait
+Stop the @command{ecef-host} process and close the IPC pipe.  With
+non-@code{nil} @var{wait}, wait briefly for clean shutdown.  Used when
+applying restart-only options such as @code{ecef-pdf-viewer} or
+@code{ecef-hardware-video-decode}.
+@end deffn
+
+@deffn Command ecef-version &optional insert
+Display and return the @code{ecef}, CEF, Chromium, @code{patch_set}, and
+@code{build_id} string.  With prefix argument @var{insert}, insert the
+version string at point.
+@end deffn
+
+@deffn Command ecef-info
+Display GPU pipeline backend, platform, VA-API, PipeWire, host process,
+IPC statistics, and current view details in the echo area.
+@end deffn
+
+@deffn Command ecef-bug-report &optional description keep-query
+Collect versions, display facts, host statistics, recent IPC events, a
+page state snapshot, trailing host log lines, and a best-effort
+screenshot into @code{ecef-bug-report-directory} and package them as a
+@file{.tar.gz} archive.  URL query strings and fragments are stripped
+unless prefix argument @var{keep-query} is non-@code{nil}.
+@end deffn
+
+@deffn Command ecef-video-selftest &optional callback
+Run an interactive hardware/software video pixel-correctness self-test
+by generating a test H.264 clip with @command{ffmpeg}, playing it in a
+temporary view, verifying decoded frame colors, and reporting PASS/FAIL
+along with the active decode path.
+@end deffn
+
+@node How It Works
+@chapter How It Works
+@cindex architecture overview
+@cindex process model
+
+@code{ecef} avoids blocking Emacs or exposing Emacs to Chromium crashes
+by splitting responsibilities across three layers:
+
+@enumerate
+@item
+@strong{Emacs Lisp (@file{lisp/ecef*.el})} owns buffers, keymaps,
+minibuffer prompts, link hints, caret mode, and window geometry.
+@item
+@strong{The dynamic module (@file{ecef-module.so})} is a small, pure-C11
+shared library loaded into Emacs.  A dedicated I/O thread moves
+length-prefixed JSON frames over a Unix socket and watches
+@command{ecef-host} with @code{pidfd_open} and a @code{timerfd}
+watchdog, delivering events to Emacs over a non-blocking pipe.
+@item
+@strong{The browser host (@command{ecef-host}) and sandboxed children
+(@command{ecef-helper})} run @acronym{CEF} / Chromium out of process
+with strict site isolation and Linux namespaces + @code{Seccomp}
+sandboxing enabled by default.  Chromium paints directly into a native
+X11 or Wayland window aligned with your Emacs window.
+@end enumerate
+
+For full architectural diagrams, the IPC protocol specification, the
+seven audited CEF/Chromium patches, and benchmark comparisons against Google
+Chrome, see @ref{Top, , ecef Developer Manual, ecef-dev} (or
+@file{docs/how-it-works.md} in the source tree).
+
+@node Troubleshooting and Bug Reports
+@chapter Troubleshooting and Bug Reports
+@cindex troubleshooting
+@cindex AppArmor
+@cindex bug reports
+
+@menu
+* Common Issues::               AppArmor userns, GPU errors, and Emacs modules.
+* Diagnostics and Bug Reports:: Running @code{ecef-info}, @code{ecef-version}, and @code{ecef-bug-report}.
+@end menu
+
+@node Common Issues
+@section Common Issues
+
+@table @asis
+@item Ubuntu 24.04+ sandbox startup failure
+Ubuntu 24.04 restricts unprivileged user namespaces via AppArmor by
+default, causing @command{ecef-host} to refuse starting without a
+sandbox.  Create @file{/etc/apparmor.d/ecef} allowing @code{userns} for
+@command{ecef-host} and @command{ecef-helper} (adjusting the install
+path) and reload AppArmor:
+
+@example
+sudo tee /etc/apparmor.d/ecef <<'EOF'
+abi <abi/4.0>,
+include <tunables/global>
+profile ecef /path/to/ecef/build/host/@{ecef-host,ecef-helper@} flags=(unconfined) @{
+  userns,
+@}
+EOF
+sudo systemctl reload apparmor
+@end example
+
+Alternatively, install @command{chrome-sandbox} owned by
+@code{root:root} with mode @code{4755}.  Only as a last resort in
+restricted containers, set @code{(setq ecef-allow-no-sandbox t)}.
+
+@item Missing hardware GPU or remote X forwarding
+@code{ecef} requires a working @file{/dev/dri/renderD*} node and fails
+loudly if hardware acceleration is unavailable.  Verify local OpenGL /
+DRI access before starting Emacs.
+
+@item Emacs lacks dynamic modules
+If @kbd{M-: module-file-suffix @key{RET}} returns @code{nil}, install or
+compile an Emacs build configured with @code{--with-modules}.
+
+@item First launch takes ~1 second longer
+On an empty @file{~/.cache/fontconfig}, Chromium's bundled
+@code{fontconfig} indexes system fonts once; subsequent launches reuse
+the cache.
+@end table
+
+@node Diagnostics and Bug Reports
+@section Diagnostics and Bug Reports
+
+@itemize
+@item
+Run @command{make check} in the @code{ecef} directory to check shared
+library dependencies and @file{SHA256SUMS}.
+@item
+Run @kbd{M-x ecef-version} to inspect the exact @code{ecef}, CEF,
+Chromium, @code{patch_set}, and @code{build_id} values.
+@item
+Run @kbd{M-x ecef-info} to inspect the active GPU backend, VA-API
+status, PipeWire status, host PID, and IPC statistics.
+@item
+Run @kbd{M-x ecef-video-selftest} to verify video decoding and frame
+color accuracy end to end.
+@item
+Run @kbd{M-x ecef-bug-report} to generate a self-contained
+@file{.tar.gz} report under @code{ecef-bug-report-directory} (default
+@file{~/ecef-bug-reports/}).  Query strings and fragments are stripped by
+default unless you pass a prefix argument (@kbd{C-u}).
+@end itemize
+
+@node FAQ
+@chapter Frequently Asked Questions
+@cindex FAQ
+
+@subsubheading Why browse inside Emacs instead of using a standalone browser?
+Keeping web documentation, code reviews, and web applications as Emacs
+buffers lets you split them beside source files, switch with @kbd{C-x b},
+copy text straight into the kill ring with keyboard caret mode, and
+automate pages from Emacs Lisp without leaving your window layout.
+
+@subsubheading How does @code{ecef} differ from a traditional browser?
+There is no URL bar, tab strip, bookmark manager, global history UI,
+browser extension store, password manager, or Google Account sync.  Those
+features belong in Emacs or are omitted so the embedded engine stays
+predictable and lean.
+
+@subsubheading Where are cookies, logins, and site data stored?
+Persistent Chromium profile data lives in
+@file{$@{XDG_CACHE_HOME:-~/.cache@}/ecef/cef-profile} (override with
+@env{ECEF_PROFILE_DIR}), separate from the installation directory, so
+logins survive Emacs restarts and tarball upgrades.
+
+@subsubheading Is @code{ecef} as isolated as Google Chrome?
+Yes.  @code{ecef} runs Chromium's Linux OS sandbox (@code{Seccomp: 2}
+plus user and PID namespaces) and strict site isolation
+(@code{--site-per-process}) by default.  If namespaces are blocked,
+@code{ecef} refuses to start unsandboxed unless you explicitly enable
+@code{ecef-allow-no-sandbox}.
+
+@subsubheading Why use @code{ecef} instead of EWW, @code{xwidget-webkit}, or EAF?
+@acronym{EWW} excels at static HTML and plain text but cannot run
+modern JavaScript web apps.  @code{xwidget-webkit} runs WebKit inside the
+Emacs GTK process, coupling Emacs stability to GTK and WebKit.
+@acronym{EAF} requires Python and Qt/PyQt.  @code{ecef} uses a tiny
+pure-C dynamic module and an out-of-process Chromium engine with zero Qt
+or Python runtime dependencies.
+
+@subsubheading Compatibility notes (EWM, WebAuthn, geolocation)
+WebAuthn (@code{navigator.credentials}) is supported in Chromium
+(physical USB/FIDO2 security keys are not yet hardware-tested and there
+is no passkey-manager UI).  Geolocation is off by default.  For Emacs
+Quail input methods under EWM, see @file{docs/compatibility.md}.  First launch with an empty
+@file{~/.cache/fontconfig} takes about 1 second longer while system
+fonts are indexed.
+
+@node Glossary
+@chapter Glossary
+@cindex glossary
+
+@table @dfn
+@item Alloy style
+CEF's minimal browser mode that omits Chrome's toolbar, tab strip, and
+window decorations while keeping Chromium's full rendering pipeline.
+@item Caret mode
+A keyboard-driven mode (@kbd{v}) that places a visible cursor inside a
+rendered web page for line/word navigation and visual text selection.
+@item Dynamic module
+A compiled @file{.so} shared library loaded into Emacs via
+@code{module-load} (requires Emacs built with @code{--with-modules}).
+@item @acronym{EWM}
+Emacs Wayland Manager --- a Wayland compositor integrated with Emacs
+that lets native Wayland Emacs builds (@code{pwayl} and @acronym{PGTK})
+manage application surfaces as Emacs buffers.
+@item @acronym{EXWM}
+Emacs X Window Manager --- an Emacs package that makes Emacs your X11
+window manager.
+@item Insert mode
+The buffer state (@samp{[INS]}) in which keystrokes are forwarded
+directly to Chromium rather than interpreted by Emacs.
+@item Normal mode
+The default @code{ecef} buffer state in which Emacs handles all
+keybindings.
+@item @code{pwayl}
+A native Wayland Emacs build without GTK.
+@item @acronym{PGTK}
+Pure GTK Emacs --- Emacs's GTK3 native Wayland build.
+@item @acronym{VA-API}
+Video Acceleration API --- Linux hardware-accelerated video decoding
+interface used by Chromium on Intel and AMD GPUs.
+@item Widevine L3
+Software-decryption tier of Google's Widevine @acronym{DRM}
+@acronym{CDM} supported on desktop Linux.
+@end table
+
+@node Command and Key Index
+@unnumbered Command and Key Index
+
+@printindex fn
+
+@node Variable Index
+@unnumbered Variable Index
+
+@printindex vr
+
+@node Concept Index
+@unnumbered Concept Index
+
+@printindex cp
+
+@bye
