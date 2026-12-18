@@ -335,7 +335,11 @@ int main(int argc, char **argv)
         ecef::geolocationRequested(argc, argv, std::getenv(ecef::kEnableGeolocationEnv));
 
     if (!wayland) {
-        unsetenv("WAYLAND_DISPLAY");
+        // WHY: Keep GTK/GDK strictly on X11 (for GtkIMContext and file dialogs)
+        // while leaving WAYLAND_DISPLAY intact so Chromium WebRTC detects
+        // Wayland sessions (XDG_SESSION_TYPE=wayland) and routes getDisplayMedia
+        // through PipeWire / xdg-desktop-portal on GNOME Wayland + Xwayland.
+        setenv("GDK_BACKEND", "x11", 1);
         // Infer GTK_IM_MODULE from XMODIFIERS when unset so Chromium's GtkIMContext
         // uses fcitx5/ibus over D-Bus (supporting cursor spot updates and daemon
         // restarts cleanly), while preserving XIM when XMODIFIERS names another IM.

@@ -14,6 +14,11 @@
 
 namespace ecef {
 
+struct DesktopSource {
+    std::string mediaId;
+    std::string name;
+};
+
 struct XSettingsScale {
     int gdkScale = 0;
     double xftDpiScale = 0.0;
@@ -69,8 +74,8 @@ public:
     bool isPointerInside(Window win) const;
     Window parentWindow(Window win) const;
     bool hasChildren(Window win) const;
-    std::vector<std::string> desktopScreens() const;
-    std::vector<std::string> desktopWindows() const;
+    std::vector<DesktopSource> desktopScreens() const;
+    std::vector<DesktopSource> desktopWindows() const;
     Atom wmStateAtom() const { return wmState_; }
     Atom netWmStateAtom() const { return netWmState_; }
     int xiOpcode() const { return xiOpcode_; }
@@ -129,6 +134,11 @@ private:
     Atom netWmState_ = None;
     Atom netWmStateHidden_ = None;
     Atom netClientList_ = None;
+    Atom netWmWindowType_ = None;
+    Atom netWmWindowTypeDock_ = None;
+    Atom netWmWindowTypeDesktop_ = None;
+    Atom netWmWindowTypeSplash_ = None;
+    Atom netWmWindowTypeNormal_ = None;
     struct FrameHiddenCache {
         bool hasWmState = false;
         bool wmIconic = false;

@@ -582,11 +582,20 @@ private:
         std::string selectedText;
     };
 
+    struct PendingMediaPerm {
+        CefRefPtr<CefMediaAccessCallback> callback;
+        uint32_t requestedPermissions = 0;
+        bool isDesktop = false;
+        bool isWaylandPortal = false;
+        std::vector<std::string> screenMediaIds;
+        std::vector<std::string> windowMediaIds;
+    };
+
     // Pending UI requests keyed by protocol serial
     std::unordered_map<uint32_t, CefRefPtr<CefJSDialogCallback>> pendingJsDialogs_;
     std::unordered_map<uint32_t, CefRefPtr<CefFileDialogCallback>> pendingFileDialogs_;
     std::unordered_map<uint32_t, PendingContextMenu> pendingContextMenus_;
-    std::unordered_map<uint32_t, std::pair<CefRefPtr<CefMediaAccessCallback>, uint32_t>> pendingMediaPerms_;
+    std::unordered_map<uint32_t, PendingMediaPerm> pendingMediaPerms_;
     std::unordered_map<uint32_t, CefRefPtr<CefPermissionPromptCallback>> pendingPerms_;
     std::unordered_set<uint32_t> pendingFocusPermSerials_;
     std::unordered_set<uint32_t> pendingNotifPermSerials_;

@@ -2931,7 +2931,7 @@ void View::rejectAllPending()
     }
     pendingContextMenus_.clear();
     for (auto &kv : pendingMediaPerms_) {
-        if (kv.second.first) kv.second.first->Cancel();
+        if (kv.second.callback) kv.second.callback->Cancel();
     }
     pendingMediaPerms_.clear();
     for (auto &kv : pendingPerms_) {
@@ -3071,12 +3071,51 @@ void View::handleUiReply(uint32_t serial, bool accepted, CefRefPtr<CefValue> val
         return;
     }
     if (auto it = pendingMediaPerms_.find(serial); it != pendingMediaPerms_.end()) {
-        auto cb = it->second.first;
-        uint32_t reqPerms = it->second.second;
+        PendingMediaPerm perm = std::move(it->second);
         pendingMediaPerms_.erase(it);
-        if (cb) {
-            if (accepted) cb->Continue(reqPerms);
-            else cb->Cancel();
+        if (perm.callback) {
+            if (!accepted) {
+                perm.callback->Cancel();
+            } else if (perm.isDesktop) {
+                std::string mediaId;
+                if (value && value->GetType() == VTYPE_DICTIONARY) {
+                    auto d = value->GetDictionary();
+                    auto resolveExplicit = [](const std::string &cand) -> std::string {
+                        if (cand.rfind("screen:", 0) == 0 || cand.rfind("window:", 0) == 0) {
+                            return cand;
+                        }
+                        return {};
+                    };
+                    if (d->HasKey("media_id")) {
+                        mediaId = resolveExplicit(d->GetString("media_id").ToString());
+                    } else if (d->HasKey("id")) {
+                        mediaId = resolveExplicit(d->GetString("id").ToString());
+                    }
+                    if (mediaId.empty()) {
+                        std::string typ = d->HasKey("type") ? d->GetString("type").ToString() : "screen";
+                        int idx = d->HasKey("index") ? d->GetInt("index") : 0;
+                        if (perm.isWaylandPortal) {
+                            mediaId = (typ == "window") ? "window:0:0" : "screen:-1:0";
+                        } else if (typ == "window" && idx >= 0 &&
+                                   static_cast<size_t>(idx) < perm.windowMediaIds.size()) {
+                            mediaId = perm.windowMediaIds[static_cast<size_t>(idx)];
+                        } else if (typ == "screen" && idx >= 0 &&
+                                   static_cast<size_t>(idx) < perm.screenMediaIds.size()) {
+                            mediaId = perm.screenMediaIds[static_cast<size_t>(idx)];
+                        }
+                    }
+                }
+                if (mediaId.empty()) {
+                    mediaId = "screen:-1:0";
+                }
+#ifdef CEF_HAS_DESKTOP_CAPTURE_SOURCE
+                perm.callback->ContinueWithDesktopSource(perm.requestedPermissions, mediaId);
+#else
+                perm.callback->Continue(perm.requestedPermissions);
+#endif
+            } else {
+                perm.callback->Continue(perm.requestedPermissions);
+            }
         }
         return;
     }
@@ -3653,51 +3692,68 @@ bool View::OnRequestMediaAccessPermission(CefRefPtr<CefBrowser> /*browser*/,
     if (desktopAudio || desktopVideo) {
         // WHY: On Wayland, Chromium's PipeWire ScreenCast capturer contacts
         // org.freedesktop.portal.Desktop asynchronously after permission is
-        // granted; when the portal is absent, getDisplayMedia() resolves with
-        // an immediately-ended track instead of rejecting.  Reject early on
-        // Wayland so pages get NotAllowedError, while keeping X11 capture intact.
-        if (ecef::waylandCaptureSession(host_->isWayland(),
-                                        std::getenv("WAYLAND_DISPLAY"),
-                                        std::getenv("XDG_SESSION_TYPE")) &&
-            !ecef::isDbusServiceAvailable("org.freedesktop.portal.Desktop")) {
+        // granted; when the portal (or ScreenCast interface) is absent,
+        // getDisplayMedia() resolves with an immediately-ended track instead of
+        // rejecting.  Reject early on Wayland so pages get NotAllowedError,
+        // while keeping X11 capture intact.
+        const bool waylandCapture = ecef::waylandCaptureSession(
+            host_->isWayland(),
+            std::getenv("WAYLAND_DISPLAY"),
+            std::getenv("XDG_SESSION_TYPE"));
+        if (waylandCapture && !ecef::isScreenCastPortalAvailable()) {
             std::fprintf(stderr,
                          "ecef-host: rejecting desktop capture on Wayland: "
-                         "org.freedesktop.portal.Desktop unavailable on session D-Bus\n");
+                         "org.freedesktop.portal.ScreenCast unavailable on session D-Bus\n");
             if (callback) callback->Cancel();
             return true;
         }
         uint32_t serial = host_->allocSerial();
-        pendingMediaPerms_[serial] = {callback, requested_permissions};
+        PendingMediaPerm perm;
+        perm.callback = callback;
+        perm.requestedPermissions = requested_permissions;
+        perm.isDesktop = true;
+        perm.isWaylandPortal = waylandCapture;
+
         auto d = CefDictionaryValue::Create();
         d->SetString("kind", "desktop_media");
         CefRefPtr<CefListValue> screens = CefListValue::Create();
-        if (!host_->isWayland() && host_->x11()) {
-            auto sc = host_->x11()->desktopScreens();
-            for (size_t i = 0; i < sc.size(); ++i) {
-                auto item = CefDictionaryValue::Create();
-                item->SetInt("index", static_cast<int>(i));
-                item->SetString("name", sc[i]);
-                screens->SetDictionary(i, item);
-            }
-        }
-        if (screens->GetSize() == 0) {
-            auto item = CefDictionaryValue::Create();
-            item->SetInt("index", 0);
-            item->SetString("name", "Screen 1");
-            screens->SetDictionary(0, item);
-        }
-        d->SetList("screens", screens);
-
         CefRefPtr<CefListValue> wins = CefListValue::Create();
-        if (!host_->isWayland() && host_->x11()) {
-            auto wl = host_->x11()->desktopWindows();
-            for (size_t i = 0; i < wl.size(); ++i) {
+        if (waylandCapture) {
+            d->SetBool("wayland_portal", true);
+        } else {
+            if (!host_->isWayland() && host_->x11()) {
+                auto sc = host_->x11()->desktopScreens();
+                for (size_t i = 0; i < sc.size(); ++i) {
+                    auto item = CefDictionaryValue::Create();
+                    item->SetInt("index", static_cast<int>(i));
+                    item->SetString("name", sc[i].name);
+                    item->SetString("id", sc[i].mediaId);
+                    screens->SetDictionary(i, item);
+                    perm.screenMediaIds.push_back(sc[i].mediaId);
+                }
+            }
+            if (screens->GetSize() == 0) {
                 auto item = CefDictionaryValue::Create();
-                item->SetInt("index", static_cast<int>(i));
-                item->SetString("name", wl[i]);
-                wins->SetDictionary(i, item);
+                item->SetInt("index", 0);
+                item->SetString("name", "Screen 1");
+                item->SetString("id", "screen:-1:0");
+                screens->SetDictionary(0, item);
+                perm.screenMediaIds.push_back("screen:-1:0");
+            }
+            if (!host_->isWayland() && host_->x11()) {
+                auto wl = host_->x11()->desktopWindows();
+                for (size_t i = 0; i < wl.size(); ++i) {
+                    auto item = CefDictionaryValue::Create();
+                    item->SetInt("index", static_cast<int>(i));
+                    item->SetString("name", wl[i].name);
+                    item->SetString("id", wl[i].mediaId);
+                    wins->SetDictionary(i, item);
+                    perm.windowMediaIds.push_back(wl[i].mediaId);
+                }
             }
         }
+        pendingMediaPerms_[serial] = std::move(perm);
+        d->SetList("screens", screens);
         d->SetList("windows", wins);
         d->SetBool("audio", desktopAudio);
         d->SetString("origin", requesting_origin.ToString());
@@ -3714,7 +3770,10 @@ bool View::OnRequestMediaAccessPermission(CefRefPtr<CefBrowser> /*browser*/,
     }
 
     uint32_t serial = host_->allocSerial();
-    pendingMediaPerms_[serial] = {callback, requested_permissions};
+    PendingMediaPerm mediaPerm;
+    mediaPerm.callback = callback;
+    mediaPerm.requestedPermissions = requested_permissions;
+    pendingMediaPerms_[serial] = std::move(mediaPerm);
     auto d = CefDictionaryValue::Create();
     d->SetString("kind", "permission");
     d->SetString("permission", perm);

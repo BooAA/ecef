@@ -41,10 +41,135 @@ struct ChildGuard {
     }
 };
 
+struct MockPortalVTable {
+    void *methodCall = nullptr;
+    void *(*getProperty)(void *, const char *, const char *, const char *,
+                         const char *, void **, void *) = nullptr;
+    void *setProperty = nullptr;
+    void *padding[8] = {};
+};
+
+struct MockNodeInfo {
+    int refCount;
+    char *path;
+    void **interfaces;
+    void **nodes;
+    void **annotations;
+};
+
+int gMockVersion = -1; // -1 = no ScreenCast interface, >=0 = uint32 version
+
+void *mockGetProperty(void * /*conn*/,
+                      const char * /*sender*/,
+                      const char * /*path*/,
+                      const char * /*iface*/,
+                      const char *prop,
+                      void ** /*err*/,
+                      void * /*userData*/)
+{
+    void *gio = dlopen("libgio-2.0.so.0", RTLD_LAZY | RTLD_NOLOAD);
+    if (!gio) return nullptr;
+    using VariantNewFn = void *(*)(const char *, ...);
+    auto variantNew = reinterpret_cast<VariantNewFn>(dlsym(gio, "g_variant_new"));
+    if (!variantNew || gMockVersion < 0 || !prop || std::strcmp(prop, "version") != 0) {
+        return nullptr;
+    }
+    return variantNew("u", static_cast<uint32_t>(gMockVersion));
+}
+
+int runMockPortal(int version, int readyFd)
+{
+    gMockVersion = version;
+
+    ecef::detail::GioDbusApi api;
+    if (!api.load()) return 2;
+
+    void *gio = dlopen("libgio-2.0.so.0", RTLD_LAZY | RTLD_NOLOAD);
+    using NodeNewFn = MockNodeInfo *(*)(const char *, void **);
+    using RegObjFn = unsigned int (*)(void *, const char *, void *, const MockPortalVTable *,
+                                      void *, void *, void **);
+    using MainLoopNewFn = void *(*)(void *, int);
+    using MainLoopRunFn = void (*)(void *);
+    auto nodeNew = reinterpret_cast<NodeNewFn>(dlsym(gio, "g_dbus_node_info_new_for_xml"));
+    auto regObj = reinterpret_cast<RegObjFn>(dlsym(gio, "g_dbus_connection_register_object"));
+    auto loopNew = reinterpret_cast<MainLoopNewFn>(dlsym(gio, "g_main_loop_new"));
+    auto loopRun = reinterpret_cast<MainLoopRunFn>(dlsym(gio, "g_main_loop_run"));
+    if (!nodeNew || !regObj || !loopNew || !loopRun) return 3;
+
+    void *conn = api.openSessionBus();
+    if (!conn) return 4;
+
+    const char *xml = (version >= 0)
+        ? "<node><interface name='org.freedesktop.portal.ScreenCast'>"
+          "<property name='version' type='u' access='read'/>"
+          "</interface></node>"
+        : "<node><interface name='org.freedesktop.portal.Settings'>"
+          "<property name='version' type='u' access='read'/>"
+          "</interface></node>";
+
+    void *err = nullptr;
+    MockNodeInfo *node = nodeNew(xml, &err);
+    if (!node || !node->interfaces || !node->interfaces[0]) return 5;
+
+    MockPortalVTable vtable{};
+    vtable.getProperty = &mockGetProperty;
+    if (regObj(conn, "/org/freedesktop/portal/desktop", node->interfaces[0],
+               &vtable, nullptr, nullptr, &err) == 0) {
+        return 6;
+    }
+
+    void *reqRes = api.callSync(conn,
+                                "org.freedesktop.DBus",
+                                "/org/freedesktop/DBus",
+                                "org.freedesktop.DBus",
+                                "RequestName",
+                                api.variantNew("(su)", "org.freedesktop.portal.Desktop", 0u),
+                                nullptr, 0, 1000, nullptr, &err);
+    if (!reqRes) return 7;
+    api.variantUnref(reqRes);
+
+    char ok = '1';
+    ssize_t wr = write(readyFd, &ok, 1);
+    (void)wr;
+    close(readyFd);
+
+    void *loop = loopNew(nullptr, 0);
+    loopRun(loop);
+    return 0;
+}
+
+ChildGuard spawnMockPortal(const char *busAddr, int version)
+{
+    int readyPipe[2];
+    CHECK(pipe(readyPipe) == 0);
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (pid == 0) {
+        close(readyPipe[0]);
+        setenv("DBUS_SESSION_BUS_ADDRESS", busAddr, 1);
+        char verBuf[32];
+        char fdBuf[32];
+        std::snprintf(verBuf, sizeof(verBuf), "%d", version);
+        std::snprintf(fdBuf, sizeof(fdBuf), "%d", readyPipe[1]);
+        execl("/proc/self/exe", "ecef-desktop-portal-test",
+              "--mock-portal", verBuf, fdBuf, nullptr);
+        _exit(127);
+    }
+    close(readyPipe[1]);
+    char ch = 0;
+    ssize_t rd = read(readyPipe[0], &ch, 1);
+    close(readyPipe[0]);
+    CHECK(rd == 1 && ch == '1');
+    return ChildGuard{pid};
+}
+
 } // namespace
 
-int main()
+int main(int argc, char **argv)
 {
+    if (argc >= 4 && std::strcmp(argv[1], "--mock-portal") == 0) {
+        return runMockPortal(std::atoi(argv[2]), std::atoi(argv[3]));
+    }
     // 1. Wayland capture session detection (X11 must never require portal).
     CHECK(ecef::waylandCaptureSession(true, nullptr, nullptr));
     CHECK(ecef::waylandCaptureSession(true, "wayland-0", "wayland"));
@@ -129,6 +254,26 @@ int main()
         setenv("DBUS_SESSION_BUS_ADDRESS", addr.c_str(), 1);
         CHECK(ecef::isDbusServiceAvailable("org.freedesktop.DBus"));
         CHECK(!ecef::isDbusServiceAvailable("org.freedesktop.portal.Desktop"));
+        CHECK(!ecef::isScreenCastPortalAvailable());
+
+        // Portal bus name owned WITHOUT ScreenCast interface -> must return false.
+        {
+            ChildGuard noScPortal = spawnMockPortal(addr.c_str(), -1);
+            CHECK(ecef::isDbusServiceAvailable("org.freedesktop.portal.Desktop"));
+            CHECK(!ecef::isScreenCastPortalAvailable());
+        }
+
+        // ScreenCast interface exported with version 0 -> must return false.
+        {
+            ChildGuard zeroVerPortal = spawnMockPortal(addr.c_str(), 0);
+            CHECK(!ecef::isScreenCastPortalAvailable());
+        }
+
+        // ScreenCast interface exported with version >= 1 -> must return true.
+        {
+            ChildGuard validPortal = spawnMockPortal(addr.c_str(), 4);
+            CHECK(ecef::isScreenCastPortalAvailable());
+        }
     }
 
     std::printf("ecef-desktop-portal-test: PASS\n");

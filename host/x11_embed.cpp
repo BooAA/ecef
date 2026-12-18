@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <dlfcn.h>
 
 namespace ecef {
 
@@ -100,7 +101,7 @@ bool X11Embed::init(X11Callbacks cbs)
                                 CopyFromParent, InputOutput, CopyFromParent,
                                 CWOverrideRedirect, &attrs);
 
-    static const char *const kAtomNames[14] = {
+    static const char *const kAtomNames[19] = {
         "WM_PROTOCOLS",
         "WM_DELETE_WINDOW",
         "_NET_WM_NAME",
@@ -115,27 +116,37 @@ bool X11Embed::init(X11Callbacks cbs)
         "_NET_CLIENT_LIST",
         "_XSETTINGS_S0",
         "_XSETTINGS_SETTINGS",
+        "_NET_WM_WINDOW_TYPE",
+        "_NET_WM_WINDOW_TYPE_DOCK",
+        "_NET_WM_WINDOW_TYPE_DESKTOP",
+        "_NET_WM_WINDOW_TYPE_SPLASH",
+        "_NET_WM_WINDOW_TYPE_NORMAL",
     };
-    char *atomNamePtrs[14];
-    for (int i = 0; i < 14; ++i) {
+    char *atomNamePtrs[19];
+    for (int i = 0; i < 19; ++i) {
         atomNamePtrs[i] = const_cast<char *>(kAtomNames[i]);
     }
-    Atom atoms[14] = {};
-    XInternAtoms(dpy_, atomNamePtrs, 14, False, atoms);
-    wmProtocols_      = atoms[0];
-    wmDeleteWindow_   = atoms[1];
-    netWmName_        = atoms[2];
-    utf8String_       = atoms[3];
-    clipboardAtom_    = atoms[4];
-    targetsAtom_      = atoms[5];
-    textAtom_         = atoms[6];
-    incrAtom_         = atoms[7];
-    wmState_          = atoms[8];
-    netWmState_       = atoms[9];
-    netWmStateHidden_ = atoms[10];
-    netClientList_    = atoms[11];
-    xsettingsSel_     = atoms[12];
-    xsettingsProp_    = atoms[13];
+    Atom atoms[19] = {};
+    XInternAtoms(dpy_, atomNamePtrs, 19, False, atoms);
+    wmProtocols_            = atoms[0];
+    wmDeleteWindow_         = atoms[1];
+    netWmName_              = atoms[2];
+    utf8String_             = atoms[3];
+    clipboardAtom_          = atoms[4];
+    targetsAtom_            = atoms[5];
+    textAtom_               = atoms[6];
+    incrAtom_               = atoms[7];
+    wmState_                = atoms[8];
+    netWmState_             = atoms[9];
+    netWmStateHidden_       = atoms[10];
+    netClientList_          = atoms[11];
+    xsettingsSel_           = atoms[12];
+    xsettingsProp_          = atoms[13];
+    netWmWindowType_        = atoms[14];
+    netWmWindowTypeDock_    = atoms[15];
+    netWmWindowTypeDesktop_ = atoms[16];
+    netWmWindowTypeSplash_  = atoms[17];
+    netWmWindowTypeNormal_  = atoms[18];
 
     int xiEv = 0, xiErr = 0;
     if (!XQueryExtension(dpy_, "XInputExtension", &xiOpcode_, &xiEv, &xiErr)) {
@@ -782,27 +793,98 @@ bool X11Embed::hasChildren(Window win) const
     return nchildren > 0;
 }
 
-std::vector<std::string> X11Embed::desktopScreens() const
+std::vector<DesktopSource> X11Embed::desktopScreens() const
 {
-    std::vector<std::string> out;
+    std::vector<DesktopSource> out;
     if (!dpy_) return out;
+    PostSyncDrain postDrain{this};
+
+    Screen *defScr = DefaultScreenOfDisplay(dpy_);
+    const int fullW = defScr ? XWidthOfScreen(defScr) : 0;
+    const int fullH = defScr ? XHeightOfScreen(defScr) : 0;
+
+    // WHY: WebRTC ScreenCapturerX11 identifies monitors by XRRMonitorInfo::name
+    // (an X11 Atom, not a 0..N index) and uses -1 for the entire virtual desktop.
+    // Load libXrandr via dlopen to avoid adding a link-time dependency.
+    struct XrrMonitorInfo {
+        Atom name;
+        Bool primary;
+        Bool automatic;
+        int noutput;
+        int x;
+        int y;
+        int width;
+        int height;
+        int mwidth;
+        int mheight;
+        unsigned long *outputs;
+    };
+    void *xrandr = dlopen("libXrandr.so.2", RTLD_LAZY | RTLD_NOLOAD);
+    if (!xrandr) xrandr = dlopen("libXrandr.so.2", RTLD_LAZY);
+    if (xrandr) {
+        using QueryExtFn = Bool (*)(Display *, int *, int *);
+        using QueryVerFn = Status (*)(Display *, int *, int *);
+        using GetMonFn = XrrMonitorInfo *(*)(Display *, Window, Bool, int *);
+        using FreeMonFn = void (*)(XrrMonitorInfo *);
+        auto queryExt = reinterpret_cast<QueryExtFn>(dlsym(xrandr, "XRRQueryExtension"));
+        auto queryVer = reinterpret_cast<QueryVerFn>(dlsym(xrandr, "XRRQueryVersion"));
+        auto getMonitors = reinterpret_cast<GetMonFn>(dlsym(xrandr, "XRRGetMonitors"));
+        auto freeMonitors = reinterpret_cast<FreeMonFn>(dlsym(xrandr, "XRRFreeMonitors"));
+        int evBase = 0, errBase = 0, maj = 0, min = 0;
+        if (queryExt && queryVer && getMonitors && freeMonitors &&
+            queryExt(dpy_, &evBase, &errBase) &&
+            queryVer(dpy_, &maj, &min) &&
+            (maj > 1 || (maj == 1 && min >= 5))) {
+            int nmon = 0;
+            XrrMonitorInfo *monitors = getMonitors(dpy_, DefaultRootWindow(dpy_), True, &nmon);
+            if (monitors && nmon > 0) {
+                out.push_back({"screen:-1:0",
+                               "Entire desktop (" + std::to_string(fullW) + "x" +
+                               std::to_string(fullH) + ")"});
+                for (int i = 0; i < nmon; ++i) {
+                    std::string mname;
+                    if (monitors[i].name != None) {
+                        char *aname = XGetAtomName(dpy_, monitors[i].name);
+                        if (aname) {
+                            mname = aname;
+                            XFree(aname);
+                        }
+                    }
+                    if (mname.empty()) {
+                        mname = "Monitor " + std::to_string(i + 1);
+                    }
+                    std::string label = mname + " (" + std::to_string(monitors[i].width) + "x" +
+                                        std::to_string(monitors[i].height) + ")";
+                    if (monitors[i].primary) label += ", primary";
+                    out.push_back({"screen:" + std::to_string(static_cast<int64_t>(monitors[i].name)) + ":0",
+                                   std::move(label)});
+                }
+                freeMonitors(monitors);
+                return out;
+            }
+            if (monitors) freeMonitors(monitors);
+        }
+    }
+
     const int n = ScreenCount(dpy_);
     for (int i = 0; i < n; ++i) {
         Screen *scr = ScreenOfDisplay(dpy_, i);
         if (!scr) continue;
-        out.push_back("Screen " + std::to_string(i + 1) + " (" +
-                      std::to_string(XWidthOfScreen(scr)) + "x" +
-                      std::to_string(XHeightOfScreen(scr)) + ")");
+        out.push_back({"screen:-1:0",
+                       "Screen " + std::to_string(i + 1) + " (" +
+                       std::to_string(XWidthOfScreen(scr)) + "x" +
+                       std::to_string(XHeightOfScreen(scr)) + ")"});
     }
     return out;
 }
 
-std::vector<std::string> X11Embed::desktopWindows() const
+std::vector<DesktopSource> X11Embed::desktopWindows() const
 {
-    std::vector<std::string> out;
+    std::vector<DesktopSource> out;
     if (!dpy_) return out;
     PostSyncDrain postDrain{this};
     Window root = DefaultRootWindow(dpy_);
+
     auto readTitle = [&](Window w) -> std::string {
         if (w == None || w == parkingWin_) return "";
         Atom actualType = None;
@@ -827,6 +909,54 @@ std::vector<std::string> X11Embed::desktopWindows() const
         if (wmName) XFree(wmName);
         return "";
     };
+
+    auto isDesktopElement = [&](Window w) -> bool {
+        if (netWmWindowType_ == None) return false;
+        Atom actualType = None;
+        int actualFormat = 0;
+        unsigned long nitems = 0, bytesAfter = 0;
+        unsigned char *data = nullptr;
+        bool skip = false;
+        if (XGetWindowProperty(dpy_, w, netWmWindowType_, 0, 16, False, XA_ATOM,
+                               &actualType, &actualFormat, &nitems, &bytesAfter, &data) == Success &&
+            data && actualFormat == 32 && nitems > 0) {
+            const auto *types = reinterpret_cast<const Atom *>(data);
+            bool hasSpecial = false;
+            bool hasNormal = false;
+            for (unsigned long i = 0; i < nitems; ++i) {
+                if (types[i] == netWmWindowTypeNormal_) hasNormal = true;
+                if (types[i] == netWmWindowTypeDock_ ||
+                    types[i] == netWmWindowTypeDesktop_ ||
+                    types[i] == netWmWindowTypeSplash_) {
+                    hasSpecial = true;
+                }
+            }
+            skip = hasSpecial && !hasNormal;
+        }
+        if (data) XFree(data);
+        return skip;
+    };
+
+    auto isViewableIo = [&](Window w) -> bool {
+        XWindowAttributes wa{};
+        if (!XGetWindowAttributes(dpy_, w, &wa)) return false;
+        return wa.c_class == InputOutput && wa.map_state == IsViewable &&
+               wa.width > 0 && wa.height > 0;
+    };
+
+    std::unordered_set<Window> seen;
+    auto tryPush = [&](Window w) {
+        if (w == None || w == parkingWin_ || out.size() >= 64) return;
+        if (!seen.insert(w).second) return;
+        if (!isViewableIo(w) || isDesktopElement(w)) return;
+        std::string t = readTitle(w);
+        if (!t.empty()) {
+            out.push_back({"window:" + std::to_string(static_cast<int64_t>(w)) + ":0",
+                           std::move(t)});
+        }
+    };
+
+    bool hadClientList = false;
     if (netClientList_ != None) {
         Atom actualType = None;
         int actualFormat = 0;
@@ -834,14 +964,26 @@ std::vector<std::string> X11Embed::desktopWindows() const
         unsigned char *data = nullptr;
         if (XGetWindowProperty(dpy_, root, netClientList_, 0, 1024, False, XA_WINDOW,
                                &actualType, &actualFormat, &nitems, &bytesAfter, &data) == Success &&
-            data && actualFormat == 32) {
+            data && actualFormat == 32 && nitems > 0) {
+            hadClientList = true;
             const auto *wins = reinterpret_cast<const Window *>(data);
             for (unsigned long i = 0; i < nitems && out.size() < 64; ++i) {
-                std::string t = readTitle(wins[i]);
-                if (!t.empty()) out.push_back(std::move(t));
+                tryPush(wins[i]);
             }
         }
         if (data) XFree(data);
+    }
+
+    if (!hadClientList) {
+        Window qroot = None, qparent = None;
+        Window *children = nullptr;
+        unsigned int nchildren = 0;
+        if (XQueryTree(dpy_, root, &qroot, &qparent, &children, &nchildren) && children) {
+            for (unsigned int i = nchildren; i > 0 && out.size() < 64; --i) {
+                tryPush(children[i - 1]);
+            }
+            XFree(children);
+        }
     }
     return out;
 }

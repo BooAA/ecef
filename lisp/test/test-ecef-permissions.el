@@ -230,6 +230,45 @@
                          '(5 50 t (:type "screen" :index 0)))))
       (kill-buffer buf))))
 
+(ert-deftest ecef-test-desktop-media-wayland-portal ()
+  "`ecef--handle-desktop-media' offers 2-choice portal picker when `:wayland_portal' is non-nil."
+  (let ((ecef--ui-queue nil)
+        (ecef--ui-asking nil)
+        (replies nil)
+        (captured nil)
+        (buf (get-buffer-create "*ecef-test-dm-wl*")))
+    (unwind-protect
+        (cl-letf (((symbol-function 'ecef--ui-reply)
+                   (lambda (vid serial accepted &optional val)
+                     (push (list vid serial accepted val) replies)))
+                  ((symbol-function 'run-at-time)
+                   (lambda (_time _rep _fn &rest _args) nil))
+                  ((symbol-function 'completing-read)
+                   (lambda (prompt coll pred require-match init hist def &rest _rest)
+                     (setq captured (list prompt coll pred require-match init hist def))
+                     def)))
+          (ecef--handle-desktop-media
+           7 70 buf
+           '(:wayland_portal t :screens nil :windows nil))
+          (ecef-permissions-test--drain-ui)
+          (should captured)
+          (should (equal (mapcar #'car (nth 1 captured))
+                         '("Screen (system portal)" "Window (system portal)")))
+          (should (eq (nth 3 captured) t))
+          (should (equal (nth 6 captured) "Screen (system portal)"))
+          (should (equal (car replies)
+                         '(7 70 t (:type "screen" :index 0 :media_id "screen:-1:0"))))
+          (cl-letf (((symbol-function 'completing-read)
+                     (lambda (_prompt _coll &rest _rest)
+                       "Window (system portal)")))
+            (ecef--handle-desktop-media
+             7 71 buf
+             '(:wayland_portal t :screens nil :windows nil))
+            (ecef-permissions-test--drain-ui)
+            (should (equal (car replies)
+                           '(7 71 t (:type "window" :index 0 :media_id "window:0:0"))))))
+      (kill-buffer buf))))
+
 (ert-deftest ecef-test-geolocation-gated-by-defcustom ()
   "`ecef--handle-permission' denies geolocation when `ecef-enable-geolocation' is nil."
   (let ((ecef-permission-memory nil)
