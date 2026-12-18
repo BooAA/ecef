@@ -378,25 +378,25 @@ Each step is (DELAY . FN) or (wait PRED TIMEOUT FN)."
              (and (stringp p-sw) (eql blurs-during 0) (numberp blurs-after) (>= blurs-after 1))
              (format "ws=%s prompt=%S during=%S after=%S" ws p-sw blurs-during blurs-after)))
 
-          ;; 4. getDisplayMedia prompt & cancel on C-g
+          ;; 4. getDisplayMedia on headless Wayland (no ScreenCast portal):
+          ;; must reject cleanly with NotAllowedError without opening a prompt.
           (let ((p-dm nil) (val-dm nil))
             (ecef-ewm-pe--run-in-cmdloop
              (list
               (cons 0.05 (lambda () (ecef-ewm-pe--click-coords vid dm-xy)))
-              (list 'wait #'ecef-ewm-pe--prompt 6.0
-                    (lambda ()
-                      (setq p-dm (ecef-ewm-pe--prompt))
-                      (when p-dm (ecef-ewm-pe--tap-chord 29 34)))) ; C-g
               (list 'wait (lambda ()
                             (let ((v (ecef-ewm-pe--eval-js buf "window.__dm")))
                               (and (stringp v) (not (equal v "pending")))))
                     6.0
-                    (lambda () (setq val-dm (ecef-ewm-pe--eval-js buf "window.__dm"))))
+                    (lambda ()
+                      (setq p-dm (ecef-ewm-pe--prompt)
+                            val-dm (ecef-ewm-pe--eval-js buf "window.__dm"))
+                      (when p-dm (ecef-ewm-pe--tap-chord 29 34)))) ; C-g if unexpected prompt
               (list 'wait (lambda () (not (active-minibuffer-window))) 3.0 #'ignore)))
             (ecef-ewm-pe--report
              "ewm-perm-getdisplaymedia-cancel"
-             (and (stringp p-dm) (not (active-minibuffer-window))
-                  (stringp val-dm) (string-match-p "^err:" val-dm))
+             (and (null p-dm) (not (active-minibuffer-window))
+                  (equal val-dm "err:NotAllowedError"))
              (format "ws=%s prompt=%S val=%S" ws p-dm val-dm)))
 
           ;; 5. Pointer Lock in EWM on localhost: allow, Escape unlock, M-x unlock, C-g unlock
@@ -408,8 +408,10 @@ Each step is (DELAY . FN) or (wait PRED TIMEOUT FN)."
               (cons 0.05 (lambda ()
                            (ecef-clear-permissions)
                            (with-current-buffer buf (ecef-insert-mode))
-                           (ecef-ewm-pe--fire-js buf "window.__pl = 'pending'; 1")
-                           (ecef-ewm-pe--click-coords vid pl-xy)))
+                           (ecef-ewm-pe--fire-js buf "window.__pl = 'pending'; 1")))
+              (list 'wait (lambda () (equal (ecef-ewm-pe--eval-js buf "document.hasFocus()") t))
+                    3.0
+                    (lambda () (ecef-ewm-pe--click-coords vid pl-xy)))
               (list 'wait #'ecef-ewm-pe--prompt 6.0
                     (lambda ()
                       (setq p-pl (ecef-ewm-pe--prompt))
@@ -430,7 +432,13 @@ Each step is (DELAY . FN) or (wait PRED TIMEOUT FN)."
                       (setq esc-unlk (equal (ecef-ewm-pe--eval-js buf "window.__pl") "unlocked"))
                       (when (equal val-allow "locked")
                         (with-current-buffer buf (ecef-insert-mode))
-                        (ecef-ewm-pe--fire-js buf "window.__pl = 'pending'; 1")
+                        (ecef-ewm-pe--fire-js buf "window.__pl = 'pending'; 1"))))
+              (list 'wait (lambda ()
+                            (or (not (equal val-allow "locked"))
+                                (equal (ecef-ewm-pe--eval-js buf "document.hasFocus()") t)))
+                    3.0
+                    (lambda ()
+                      (when (equal val-allow "locked")
                         (ecef-ewm-pe--click-coords vid pl-xy))))
               (list 'wait (lambda ()
                             (or (not (equal val-allow "locked"))
@@ -451,7 +459,13 @@ Each step is (DELAY . FN) or (wait PRED TIMEOUT FN)."
                       (setq mx-unlk (equal (ecef-ewm-pe--eval-js buf "window.__pl") "unlocked"))
                       (when (equal val-allow "locked")
                         (with-current-buffer buf (ecef-insert-mode))
-                        (ecef-ewm-pe--fire-js buf "window.__pl = 'pending'; 1")
+                        (ecef-ewm-pe--fire-js buf "window.__pl = 'pending'; 1"))))
+              (list 'wait (lambda ()
+                            (or (not (equal val-allow "locked"))
+                                (equal (ecef-ewm-pe--eval-js buf "document.hasFocus()") t)))
+                    3.0
+                    (lambda ()
+                      (when (equal val-allow "locked")
                         (ecef-ewm-pe--click-coords vid pl-xy))))
               (list 'wait (lambda ()
                             (or (not (equal val-allow "locked"))
