@@ -197,6 +197,26 @@ srv.serve_forever()
               (kill-buffer pdf-buf))))
         (setq ecef-download-action-alist '((".*" . ecef-download-save)))
 
+        ;; 2c. Opening an attachment URL in a new buffer (e.g. `F' / `ecef-hints-new-buffer')
+        ;;     downloads cleanly and auto-closes the blank buffer once settled.
+        (let* ((t2c (float-time))
+               (dl-buf (ecef-new (concat base "/pdf-attach")))
+               (dl-vid (buffer-local-value 'ecef--id dl-buf)))
+          (with-current-buffer dl-buf
+            (setq ecef--opener buf))
+          (let* ((ev (ecef-test-await
+                      (ecef-test-find-event ecef--evt-download t2c dl-vid
+                                           (lambda (d) (equal (plist-get d :state) "completed")))
+                      15))
+                 (path (and ev (plist-get (nth 4 ev) :path)))
+                 (closed (ecef-test-await (not (buffer-live-p dl-buf)) 6)))
+            (ecef-test-report "dlx-new-buffer-attachment-autoclose"
+                              (and ev (stringp path) (file-exists-p path) closed
+                                   (buffer-live-p buf))
+                              (format "ev=%S path=%S closed=%S opener-live=%S"
+                                      (and ev t) path (and closed t) (buffer-live-p buf)))
+            (ignore-errors (when path (delete-file path)))))
+
         ;; Return to /page for concurrent download tests
         (let ((t-ret (float-time)))
           (with-current-buffer buf (ecef-open (concat base "/page")))

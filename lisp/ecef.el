@@ -2519,13 +2519,24 @@ Returns the chosen destination path."
                          :state 'prompt :received 0 :total total))
               (action (ecef--download-select-action url name))
               (vbuf (gethash view-id ecef--views)))
-         (when (and (buffer-live-p vbuf)
-                    (stringp page-url)
-                    (not (string-empty-p page-url)))
+         (when (buffer-live-p vbuf)
            (with-current-buffer vbuf
-             (when (equal ecef--url url)
-               (setq ecef--url page-url)
-               (force-mode-line-update))))
+             (cond
+              ((and (stringp page-url)
+                    (not (string-empty-p page-url))
+                    (not (equal page-url "about:blank")))
+               (when (equal ecef--url url)
+                 (setq ecef--url page-url)
+                 (force-mode-line-update)))
+              ((and (not (equal ecef--url "about:blank"))
+                    (string-empty-p ecef--title)
+                    (not ecef--history-back)
+                    (not ecef--history-forward))
+               ;; WHY: Initial navigation of a fresh buffer became a download
+               ;; without committing any document (e.g. `F' on an attachment
+               ;; link); auto-close the blank buffer once the download settles,
+               ;; matching Chrome's behavior for download-only tabs.
+               (setq ecef--pending-close t)))))
          (push (cons dl-id rec) ecef--downloads)
          (ecef--downloads-touch)
          (condition-case err
@@ -2534,7 +2545,8 @@ Returns the chosen destination path."
             (when (eq (plist-get rec :state) 'prompt)
               (plist-put rec :state 'cancelled)
               (ecef--prune-downloads)
-              (ecef--download-action view-id dl-id "cancel"))
+              (ecef--download-action view-id dl-id "cancel")
+              (ecef--maybe-finish-pending-close view-id))
             (message "ecef: download action error: %s"
                      (error-message-string err))))))
       ("progress"

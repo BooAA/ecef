@@ -191,9 +191,16 @@ current option index."
        (when (eq (window-buffer (selected-window)) (current-buffer))
          (ecef-insert-mode)))
       ("new"
-       (let ((href (plist-get answer :href)))
+       (let ((href (plist-get answer :href))
+             (opener (current-buffer)))
          (when (and (stringp href) (not (string-empty-p href)))
-           (run-at-time 0 nil #'ecef-new href))))
+           (run-at-time 0 nil
+                        (lambda ()
+                          (let ((new-buf (ecef-new href)))
+                            (when (and (buffer-live-p new-buf)
+                                       (buffer-live-p opener))
+                              (with-current-buffer new-buf
+                                (setq ecef--opener opener)))))))))
       ("copy"
        (let ((href (plist-get answer :href)))
          (if (or (null href) (string-empty-p href))
