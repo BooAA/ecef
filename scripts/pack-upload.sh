@@ -17,7 +17,7 @@
 #   --cef-manifest FILE  optional CEF BUILD-MANIFEST to embed
 #   --out DIR            output bundle directory [required]
 #   --deb13-run FILE     path to Debian 13 bwrap run.sh (default: auto-detect)
-#   --version VER        bundle version label (default: ${ECEF_VERSION:-v1.0.0})
+#   --version VER        bundle version label (default: ${ECEF_VERSION:-v1.1.0})
 #   --channel CH         bundle channel label (default: ${DIST_CHANNEL:-release})
 #   --build-id ID        unique build id (default: UTC date + short hash)
 #   --keep-debug-cef     do not strip debug info from bundled libcef.so
@@ -30,7 +30,7 @@ CEF_ROOT=""
 CEF_MANIFEST=""
 OUT_DIR=""
 DEB13_RUN=""
-VERSION="${ECEF_VERSION:-v1.0.0}"
+VERSION="${ECEF_VERSION:-v1.1.0}"
 CHANNEL="${DIST_CHANNEL:-release}"
 BUILD_ID=""
 STRIP_CEF=1
@@ -254,7 +254,7 @@ See [docs/compatibility.md](docs/compatibility.md) for the full platform/Web API
    - \`make fetch-widevine\` — download Google's proprietary Widevine CDM (L3) for local use
 
 3. **Add \`ecef\` to your Emacs configuration** (GNU Emacs \`master\` / 32.0.50 with \`--with-modules\`;
-   no-toolkit X11 recommended, Lucid/GTK X11 and EXWM also supported):
+   no-toolkit, Lucid, or GTK X11, and EXWM):
    \`\`\`elisp
    (add-to-list 'load-path "/path/to/ecef/lisp")
    (require 'ecef)

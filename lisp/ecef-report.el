@@ -4,8 +4,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;; Author: ecef contributors
-;; Version: 1.0.0
-;; Package-Requires: ((emacs "32.0.50") (ecef "1.0.0"))
+;; Version: 1.1.0
+;; Package-Requires: ((emacs "32.0.50") (ecef "1.1.0"))
 ;; Keywords: hypermedia, web
 
 ;; This file is free software; you can redistribute it and/or modify
