@@ -664,9 +664,9 @@ selection to the kill ring.
 the currently focused field on the page.
 @end itemize
 
-@code{ecef} also synchronizes the Emacs kill ring with the browser
-clipboard automatically when entering and leaving insert mode so native
-@kbd{C-v} / @kbd{C-c} inside web apps interoperates smoothly with Emacs.
+Native @kbd{C-c} and @kbd{C-v} in insert mode use the system clipboard
+directly, while @code{ecef-yank} (@kbd{C-y}) pastes the latest
+@code{kill-ring} or system clipboard text into the focused page field.
 
 @node Downloads and PDFs
 @chapter Downloads and PDFs

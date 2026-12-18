@@ -1,4 +1,4 @@
-;;; ecef-scroll.el --- Smart scrolling and two-way clipboard for ecef -*- lexical-binding: t; -*-
+;;; ecef-scroll.el --- Smart scrolling and yank for ecef -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2020 Akira Kyle
 ;; SPDX-License-Identifier: GPL-3.0-or-later
@@ -23,7 +23,7 @@
 ;; see <https://www.gnu.org/licenses/>.
 
 ;;; Commentary:
-;; Complete scrolling and two-way clipboard support for `ecef':
+;; Complete scrolling and yank support for `ecef':
 ;; - Inner scrollable container detection (focused/clicked element,
 ;;   center element, root document, or largest visible scrollable div,
 ;;   including Shadow DOM) so SPAs such as Gmail, YouTube, and GitHub
@@ -32,9 +32,8 @@
 ;; - `ecef-scroll-page-fraction' for full-page scrolling.
 ;; - `ecef-scroll-cycle-target' (`g s') to cycle and highlight the active
 ;;   scrollable container.
-;; - Two-way clipboard: `ecef-yank' (`C-y', `[remap yank]'), automatic
-;;   kill-ring -> browser sync on entering insert mode, and browser ->
-;;   kill-ring sync on leaving insert mode or receiving clipboard text.
+;; - Clipboard yank: `ecef-yank' (`C-y', `[remap yank]') pastes the latest
+;;   `kill-ring' or system clipboard text into the focused page field.
 
 ;;; Code:
 
@@ -53,7 +52,6 @@
 (declare-function ecef--eval-js "ecef" (view-id code &optional callback world))
 (declare-function ecef--add-user-script "ecef" (view-id source &optional world point subframes))
 (declare-function ecef--send "ecef" (view-id type payload &optional serial flags))
-(declare-function ecef--set-insert "ecef" (val))
 (declare-function ecef--sync-user-scripts "ecef" (view-id))
 
 ;;;; Customization
@@ -379,60 +377,7 @@ else the largest visible scrollable element."
        (message "Scroll target: %s" name))
       (t (message "No scrollable container"))))))
 
-;;;; Two-Way Clipboard & Yank
-
-(defvar ecef-scroll--last-clip-pid nil
-  "Host PID for which `ecef-scroll--last-clip-text' was sent.")
-
-(defvar ecef-scroll--last-clip-text nil
-  "Last `kill-ring' string synced to the host via `ecef--sync-clipboard'.")
-
-(defvar ecef-scroll--last-kill-head nil
-  "Exact `car' of `kill-ring' last synced or pulled via `ecef-scroll'.")
-
-(defun ecef--callback-clipboard (text)
-  "Push TEXT copied from the browser onto `kill-ring' silently."
-  (when (and (stringp text) (not (string-empty-p text)))
-    (unless (equal text (and kill-ring
-                             (substring-no-properties (car kill-ring))))
-      (let ((interprogram-cut-function nil))
-        (kill-new text)))
-    ;; Record the pulled text and kill-ring head so re-entering insert mode
-    ;; does not overwrite Chromium-owned rich HTML/PNG clipboard flavors.
-    (setq ecef-scroll--last-clip-pid (and (boundp 'ecef--hello-info)
-                                          (plist-get ecef--hello-info :pid))
-          ecef-scroll--last-clip-text text
-          ecef-scroll--last-kill-head (car kill-ring))))
-
-(defun ecef--sync-clipboard (&optional view-id)
-  "Sync the latest `kill-ring' or system clipboard text into VIEW-ID."
-  (let ((id (or view-id ecef--id))
-        (text (ignore-errors (current-kill 0 t)))
-        (pid (and (boundp 'ecef--hello-info)
-                  (plist-get ecef--hello-info :pid))))
-    (when (and id (stringp text) kill-ring)
-      (let ((plain (substring-no-properties text))
-            (head (car kill-ring)))
-        (unless (or (and (eq pid ecef-scroll--last-clip-pid)
-                         (eq head ecef-scroll--last-kill-head))
-                    (and (eq pid ecef-scroll--last-clip-pid)
-                         (stringp ecef-scroll--last-clip-text)
-                         (string= plain ecef-scroll--last-clip-text)))
-          (setq ecef-scroll--last-clip-pid pid
-                ecef-scroll--last-clip-text plain
-                ecef-scroll--last-kill-head head)
-          (unless (and (eq (framep (selected-frame)) 'x)
-                       (equal (ignore-errors (gui-get-selection 'CLIPBOARD))
-                              plain))
-            (ecef--send id ecef--cmd-clipboard
-                        (list :text plain :paste :false))))))))
-
-(defun ecef--pull-clipboard ()
-  "Pull system clipboard text into `kill-ring' if it changed."
-  (when (functionp interprogram-paste-function)
-    (let ((text (ignore-errors (funcall interprogram-paste-function))))
-      (when (stringp text)
-        (ecef--callback-clipboard text)))))
+;;;; Clipboard Yank
 
 (defun ecef-yank (&optional view-id)
   "Paste the latest `kill-ring' text into the focused field of VIEW-ID."
@@ -446,22 +391,10 @@ else the largest visible scrollable element."
                  (list :text (substring-no-properties text)
                        :paste t)))))
 
-(defun ecef-scroll--after-set-insert (val)
-  "Keep clipboard synchronized when entering or leaving insert mode.
-When VAL is non-nil, push the latest Emacs `kill-ring' entry to the
-browser clipboard so native paste works in insert mode; when VAL is
-nil, pull any browser clipboard text into `kill-ring'."
-  (if val
-      (ignore-errors (ecef--sync-clipboard))
-    (ecef--pull-clipboard)))
-
 ;;;; Hooks and Advice
 
 (when (fboundp 'ecef--sync-user-scripts)
   (advice-add 'ecef--sync-user-scripts :after #'ecef-scroll--after-sync-scripts))
-
-(when (fboundp 'ecef--set-insert)
-  (advice-add 'ecef--set-insert :after #'ecef-scroll--after-set-insert))
 
 (provide 'ecef-scroll)
 ;;; ecef-scroll.el ends here

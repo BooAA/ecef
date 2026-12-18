@@ -44,7 +44,7 @@ Key optimizations already shipped in `ecef`:
 - **Upstream `MemoryPurgeInBackground` (1–4 min)** + 5-min CDP freeze + 500 ms debounced `malloc_trim(0)` on view close.
 - **`--disable-component-extensions-with-background-pages`:** avoids idle extension renderer at startup while keeping PDFium lazy.
 - **IPC fast paths:** dedicated `epoll` thread (`kMaxBatchFrames = 256`), priority `PING`/`PONG` lane, essential reserve (256 KiB), lazy `CefWriteJSON` in `Ipc::sendCoalescedDict`, `memcpy`+`memchr` NUL sanitization in `ecef-module.c`, `ecef_buf_maybe_shrink` (256 KiB idle cap).
-- **Host/Lisp fast paths:** lock-free atomic UA bypass in `OnBeforeResourceLoad`, 50 ms throttled + hidden-deferred top-level title updates, cached `X11Embed` outer-window event masks, cached `ecef--mode-line` (11-slot vector), cached insert-mode clipboard sync, amortized O(1) `ecef--log-event`, lazy world-1 script injection.
+- **Host/Lisp fast paths:** lock-free atomic UA bypass in `OnBeforeResourceLoad`, 50 ms throttled + hidden-deferred top-level title updates, cached `X11Embed` outer-window event masks, cached `ecef--mode-line` (11-slot vector), amortized O(1) `ecef--log-event`, lazy world-1 script injection.
 
 ## 4. Known Rejected Approaches (Summary — Full Evidence in `docs/DECISIONS.md`)
 
