@@ -212,11 +212,11 @@ BUNDLE_CHANNEL="${CHANNEL}"
 case "$VERSION" in
     *dev*|*rc*)
         PREBUILT_TITLE="# ecef Prebuilt Dev Snapshot (${BUNDLE_TAG})"
-        PREBUILT_STATUS="- **Pre-release snapshot (${BUNDLE_TAG})**: built against self-built CEF \`${CEF_PATCH_ID}\` with 7 minimal CEF/Chromium patches (see \`scripts/patches/\` and [docs/patches.md](docs/patches.md))."
+        PREBUILT_STATUS="- **Pre-release snapshot (${BUNDLE_TAG})**: built against self-built CEF \`${CEF_PATCH_ID}\` with 8 minimal CEF/Chromium patches (see \`scripts/patches/\` and [docs/patches.md](docs/patches.md))."
         ;;
     *)
         PREBUILT_TITLE="# ecef ${VERSION} Prebuilt Bundle (${BUNDLE_TAG})"
-        PREBUILT_STATUS="- **Release \`${VERSION}\`**: built against self-built CEF \`${CEF_PATCH_ID}\` with 7 minimal CEF/Chromium patches (see \`scripts/patches/\` and [docs/patches.md](docs/patches.md))."
+        PREBUILT_STATUS="- **Release \`${VERSION}\`**: built against self-built CEF \`${CEF_PATCH_ID}\` with 8 minimal CEF/Chromium patches (see \`scripts/patches/\` and [docs/patches.md](docs/patches.md))."
         ;;
 esac
 
