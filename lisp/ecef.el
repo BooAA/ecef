@@ -432,6 +432,12 @@ BASE-ENV defaults to `process-environment' and is never mutated in place."
                  (list "--no-pdf-viewer"))
             (and ecef-enable-geolocation
                  (list "--enable-geolocation"))
+            (and ecef-persist-session-cookies
+                 (list "--persist-session-cookies"))
+            (and (integerp ecef-remote-debugging-port)
+                 (> ecef-remote-debugging-port 0)
+                 (<= ecef-remote-debugging-port 65535)
+                 (list (format "--remote-debugging-port=%d" ecef-remote-debugging-port)))
             (and ecef-allow-no-sandbox
                  (list "--allow-no-sandbox"))
             (and wv

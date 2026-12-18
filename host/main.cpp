@@ -333,6 +333,9 @@ int main(int argc, char **argv)
         ecef::pdfViewerRequested(argc, argv, std::getenv(ecef::kPdfViewerEnv));
     const bool enableGeolocation =
         ecef::geolocationRequested(argc, argv, std::getenv(ecef::kEnableGeolocationEnv));
+    const bool persistSessionCookies =
+        ecef::persistSessionCookiesRequested(argc, argv, std::getenv(ecef::kPersistSessionCookiesEnv));
+    const int remoteDebuggingPort = ecef::parseRemoteDebuggingPort(argc, argv);
 
     if (!wayland) {
         // WHY: Keep GTK/GDK strictly on X11 (for GtkIMContext and file dialogs)
@@ -430,10 +433,12 @@ int main(int argc, char **argv)
                 std::strcmp(argv[i], ecef::kPdfViewerArg) == 0 ||
                 std::strcmp(argv[i], ecef::kNoPdfViewerArg) == 0 ||
                 std::strcmp(argv[i], ecef::kEnableGeolocationArg) == 0 ||
+                std::strcmp(argv[i], ecef::kPersistSessionCookiesArg) == 0 ||
                 std::strcmp(argv[i], "--allow-no-sandbox") == 0 ||
                 std::strncmp(argv[i], "--env=", 6) == 0 ||
                 std::strncmp(argv[i], "--log-file=", 11) == 0 ||
                 std::strncmp(argv[i], "--profile-dir=", 14) == 0 ||
+                std::strncmp(argv[i], "--remote-debugging-port=", 24) == 0 ||
                 std::strncmp(argv[i], "--widevine-cdm-path=", 20) == 0) {
                 continue;
             }
@@ -460,6 +465,12 @@ int main(int argc, char **argv)
     settings.no_sandbox = useNoSandbox;
     settings.windowless_rendering_enabled = false;
     settings.log_severity = debug ? LOGSEVERITY_INFO : LOGSEVERITY_WARNING;
+    if (remoteDebuggingPort > 0) {
+        settings.remote_debugging_port = remoteDebuggingPort;
+    }
+    if (persistSessionCookies) {
+        settings.persist_session_cookies = 1;
+    }
     CefString(&settings.browser_subprocess_path) = dir + "/ecef-helper";
     CefString(&settings.resources_dir_path) = dir;
     CefString(&settings.locales_dir_path) = dir + "/locales";
@@ -533,7 +544,8 @@ int main(int argc, char **argv)
 
     {
         ecef::Host host(ipcFd, debug, wayland, hwVideoDecode, hwAccel, pdfViewer,
-                        enableGeolocation, widevineCdmDir, widevineVersion);
+                        enableGeolocation, widevineCdmDir, widevineVersion,
+                        remoteDebuggingPort, persistSessionCookies);
         if (!host.start()) {
             CefShutdown();
             return 1;
