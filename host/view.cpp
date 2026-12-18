@@ -2,6 +2,7 @@
 #include "view.h"
 
 #include "cef_task_util.h"
+#include "desktop_portal.h"
 #include "ecef_proto.h"
 #include "host.h"
 #include "ipc.h"
@@ -3616,14 +3617,29 @@ bool View::OnRequestMediaAccessPermission(CefRefPtr<CefBrowser> /*browser*/,
                                           CefRefPtr<CefMediaAccessCallback> callback)
 {
     if (destroying_ || !host_) return false;
-    uint32_t serial = host_->allocSerial();
-    pendingMediaPerms_[serial] = {callback, requested_permissions};
     std::string perm = "media";
     bool audio = (requested_permissions & CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE) != 0;
     bool video = (requested_permissions & CEF_MEDIA_PERMISSION_DEVICE_VIDEO_CAPTURE) != 0;
     bool desktopAudio = (requested_permissions & CEF_MEDIA_PERMISSION_DESKTOP_AUDIO_CAPTURE) != 0;
     bool desktopVideo = (requested_permissions & CEF_MEDIA_PERMISSION_DESKTOP_VIDEO_CAPTURE) != 0;
     if (desktopAudio || desktopVideo) {
+        // WHY: On Wayland, Chromium's PipeWire ScreenCast capturer contacts
+        // org.freedesktop.portal.Desktop asynchronously after permission is
+        // granted; when the portal is absent, getDisplayMedia() resolves with
+        // an immediately-ended track instead of rejecting.  Reject early on
+        // Wayland so pages get NotAllowedError, while keeping X11 capture intact.
+        if (ecef::waylandCaptureSession(host_->isWayland(),
+                                        std::getenv("WAYLAND_DISPLAY"),
+                                        std::getenv("XDG_SESSION_TYPE")) &&
+            !ecef::isDbusServiceAvailable("org.freedesktop.portal.Desktop")) {
+            std::fprintf(stderr,
+                         "ecef-host: rejecting desktop capture on Wayland: "
+                         "org.freedesktop.portal.Desktop unavailable on session D-Bus\n");
+            if (callback) callback->Cancel();
+            return true;
+        }
+        uint32_t serial = host_->allocSerial();
+        pendingMediaPerms_[serial] = {callback, requested_permissions};
         auto d = CefDictionaryValue::Create();
         d->SetString("kind", "desktop_media");
         CefRefPtr<CefListValue> screens = CefListValue::Create();
@@ -3669,6 +3685,8 @@ bool View::OnRequestMediaAccessPermission(CefRefPtr<CefBrowser> /*browser*/,
         perm = "mic";
     }
 
+    uint32_t serial = host_->allocSerial();
+    pendingMediaPerms_[serial] = {callback, requested_permissions};
     auto d = CefDictionaryValue::Create();
     d->SetString("kind", "permission");
     d->SetString("permission", perm);
