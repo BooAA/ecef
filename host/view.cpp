@@ -3788,9 +3788,14 @@ bool View::OnJSDialog(CefRefPtr<CefBrowser> /*browser*/,
                       const CefString &message_text,
                       const CefString &default_prompt_text,
                       CefRefPtr<CefJSDialogCallback> callback,
-                      bool & /*suppress_message*/)
+                      bool &suppress_message)
 {
-    if (destroying_ || !host_) return false;
+    if (destroying_ || !host_) {
+        // WHY: Suppress Chromium's default native dialog during teardown so
+        // killing a buffer never orphans an unclickable X11 modal window.
+        suppress_message = true;
+        return false;
+    }
     uint32_t serial = host_->allocSerial();
     pendingJsDialogs_[serial] = callback;
     const char *dtype = "alert";
@@ -3811,7 +3816,13 @@ bool View::OnBeforeUnloadDialog(CefRefPtr<CefBrowser> /*browser*/,
                                 bool /*is_reload*/,
                                 CefRefPtr<CefJSDialogCallback> callback)
 {
-    if (destroying_ || !host_) return false;
+    if (destroying_ || !host_) {
+        // WHY: Returning false lets CEF spawn Chromium's native X11 "Leave site?"
+        // modal dialog after Emacs already killed the buffer, stranding the
+        // dialog and leaking the renderer process.  Allow the forced close.
+        if (callback) callback->Continue(true, "");
+        return true;
+    }
     uint32_t serial = host_->allocSerial();
     pendingJsDialogs_[serial] = callback;
     auto d = CefDictionaryValue::Create();
@@ -3839,7 +3850,10 @@ bool View::OnFileDialog(CefRefPtr<CefBrowser> /*browser*/,
                         const std::vector<CefString> & /*accept_descriptions*/,
                         CefRefPtr<CefFileDialogCallback> callback)
 {
-    if (destroying_ || !host_) return false;
+    if (destroying_ || !host_) {
+        if (callback) callback->Cancel();
+        return true;
+    }
     uint32_t serial = host_->allocSerial();
     pendingFileDialogs_[serial] = callback;
     const char *mstr = "open";
@@ -3860,7 +3874,10 @@ bool View::RunContextMenu(CefRefPtr<CefBrowser> /*browser*/,
                           CefRefPtr<CefMenuModel> /*model*/,
                           CefRefPtr<CefRunContextMenuCallback> callback)
 {
-    if (destroying_ || !host_) return false;
+    if (destroying_ || !host_) {
+        if (callback) callback->Cancel();
+        return true;
+    }
     uint32_t serial = host_->allocSerial();
     std::string linkUrl = params ? params->GetLinkUrl().ToString() : "";
     std::string selectedText = params ? params->GetSelectionText().ToString() : "";

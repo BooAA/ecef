@@ -170,4 +170,32 @@ window.armBeforeUnload = function() {
                        (and left ecef-test--dlg-yesno-called)
                        (format "left=%S yesno-called=%S title=%S"
                                left ecef-test--dlg-yesno-called
-                               (buffer-local-value 'ecef--title buf))))))
+                               (buffer-local-value 'ecef--title buf))))
+
+    ;; 7. Closing a buffer with an active beforeunload handler (`ecef-close')
+    ;;    must NOT spawn an orphaned native Chromium X11 "Leave site?" dialog.
+    (let* ((buf2 (ecef-test-open url 25))
+           (vid2 (buffer-local-value 'ecef--id buf2))
+           (xid2 (buffer-local-value 'ecef--xid buf2)))
+      (switch-to-buffer buf2)
+      (ecef-test-await-geom xid2 (selected-window) 6)
+      (ecef-test-js vid2 "window.armBeforeUnload(); 1" 0)
+      (let ((ctr (ecef-test-view-center xid2)))
+        (ecef-test-xdotool "mousemove" "--sync"
+                          (number-to-string (car ctr)) (number-to-string (cdr ctr))
+                          "click" "1")
+        (ecef-test-sleep 0.25))
+      (with-current-buffer buf2 (ecef-close))
+      (ecef-test-sleep 0.6)
+      (let* ((tree (with-output-to-string
+                     (call-process "xwininfo" nil standard-output nil "-root" "-tree")))
+             (orphan (or (string-match-p "Leave site\\?" tree)
+                         (string-match-p "chromium-browser" tree))))
+        (ecef-test-report "dialog-beforeunload-close-no-orphan"
+                         (and (not (buffer-live-p buf2))
+                              (null (gethash vid2 ecef--views))
+                              (null orphan))
+                         (format "live=%S in-views=%S orphan=%S"
+                                 (buffer-live-p buf2)
+                                 (not (null (gethash vid2 ecef--views)))
+                                 (not (null orphan))))))))
