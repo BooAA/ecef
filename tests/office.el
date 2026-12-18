@@ -104,7 +104,11 @@
         ecef--xid)))
 
 (defun ecef-test-office--tree-pss-kb ()
-  "Return total PSS in KiB for `ecef-host' and its renderer descendants, or nil."
+  "Return total Private_Dirty KiB for `ecef-host' and its descendants, or nil.
+WHY: `Pss:' divides shared read-only `libcef.so' (~270 MB) by the number of
+concurrent `ecef-host' instances on the host, causing +/-100 MB swings when
+parallel test suites start or exit on other displays.  `Private_Dirty:'
+isolates this host tree's actual heap/V8/Blink reclamation."
   (let ((host-pid (plist-get (ignore-errors (ecef-module-stats)) :host-pid)))
     (when (and (integerp host-pid) (> host-pid 0))
       (let ((out (string-trim
@@ -129,7 +133,7 @@ for p in seen:
     try:
         sr = open(f'/proc/{p}/smaps_rollup').read()
         for line in sr.splitlines():
-            if line.startswith('Pss:'):
+            if line.startswith('Private_Dirty:'):
                 tot += int(line.split()[1])
                 break
     except OSError: pass

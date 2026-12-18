@@ -180,11 +180,13 @@ select,a{display:block;margin:12px 0;font-size:16px;width:240px;height:40px;}</s
                      (let ((c (ignore-errors (gui-get-selection 'CLIPBOARD))))
                        (and (equal c "NEW_COPIED_TEXT") c))
                      5))
-              (kr (car kill-ring)))
+              (yanked (with-temp-buffer
+                        (ignore-errors (yank))
+                        (buffer-string))))
           (ecef-test-report "popup-ctx-copy-selection-normal"
-                           (and (equal kr "NEW_COPIED_TEXT")
-                                (equal clip "NEW_COPIED_TEXT"))
-                           (format "kr=%S clip=%S t0=%.1f" kr clip t0))))
+                           (and (equal clip "NEW_COPIED_TEXT")
+                                (equal yanked "NEW_COPIED_TEXT"))
+                           (format "yanked=%S clip=%S t0=%.1f" yanked clip t0))))
 
       ;; Insert mode: Copy link (no stale OLD_CLIP push on refocus)
       (kill-new "OLD_CLIP")

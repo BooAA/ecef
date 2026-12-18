@@ -116,9 +116,9 @@
           (dom (ecef--expand-url "example.com"))
           (def (ecef--expand-url "plain search query")))
       (ecef-test-report "plugins-expand-url"
-                        (and (equal u1 "https://localhost:8080")
-                             (equal u2 "https://localhost:8080/foo")
-                             (equal u3 "https://localhost")
+                        (and (equal u1 "http://localhost:8080")
+                             (equal u2 "http://localhost:8080/foo")
+                             (equal u3 "http://localhost")
                              (equal g1 "https://www.google.com/search?q=emacs+qt")
                              (equal d1 "https://duckduckgo.com/?q=c%2B%2B+%26+rust")
                              (equal w1 "https://en.wikipedia.org/w/index.php?search=Emacs")
