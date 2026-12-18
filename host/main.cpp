@@ -27,7 +27,7 @@
 #include <vector>
 
 #ifndef ECEF_VERSION_STR
-#define ECEF_VERSION_STR "1.0.0"
+#define ECEF_VERSION_STR "1.1.0"
 #endif
 #ifndef ECEF_CEF_BUILD_ID
 #define ECEF_CEF_BUILD_ID "unknown"

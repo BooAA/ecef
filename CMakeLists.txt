@@ -43,7 +43,7 @@ option(ECEF_ALLOW_STOCK_CEF "Allow unpatched / stock CEF without matching BUILD-
 
 # Version string embedded in ecef-host --version and HELLO_REPLY.
 if(NOT DEFINED ECEF_VERSION OR "${ECEF_VERSION}" STREQUAL "")
-    set(_ecef_el_ver "1.0.0")
+    set(_ecef_el_ver "1.1.0")
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/lisp/ecef.el")
         file(READ "${CMAKE_CURRENT_SOURCE_DIR}/lisp/ecef.el" _ecef_el_head LIMIT 512)
         if(_ecef_el_head MATCHES ";;[ \t]+Version:[ \t]*([^\r\n]+)")

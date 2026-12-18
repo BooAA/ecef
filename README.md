@@ -31,8 +31,8 @@ See [docs/compatibility.md](docs/compatibility.md) for the full platform and Web
 Download the Linux `x86_64` release archive from the project's Releases page. The prebuilt tarball is built against Debian 13 (`glibc` 2.38), which runs on Debian 13+, Ubuntu 24.04+, and current Fedora/Arch releases; older distributions such as Debian 12 or Ubuntu 22.04 have an older `glibc` and must build from source.
 
 ```sh
-tar -xf ecef-v1.0.0-linux-x86_64.tar.gz
-cd ecef-v1.0.0-linux-x86_64
+tar -xf ecef-v1.1.0-linux-x86_64.tar.gz
+cd ecef-v1.1.0-linux-x86_64
 make check
 ```
 
@@ -41,7 +41,7 @@ make check
 Add `lisp/` to your Emacs init file:
 
 ```elisp
-(add-to-list 'load-path "/path/to/ecef-v1.0.0-linux-x86_64/lisp")
+(add-to-list 'load-path "/path/to/ecef-v1.1.0-linux-x86_64/lisp")
 (require 'ecef)
 (setq browse-url-browser-function #'ecef-browse-url)
 ```
@@ -50,7 +50,7 @@ Or with `use-package`:
 
 ```elisp
 (use-package ecef
-  :load-path "/path/to/ecef-v1.0.0-linux-x86_64/lisp"
+  :load-path "/path/to/ecef-v1.1.0-linux-x86_64/lisp"
   :commands (ecef ecef-browse-url)
   :custom
   (browse-url-browser-function #'ecef-browse-url))
