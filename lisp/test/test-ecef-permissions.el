@@ -27,6 +27,8 @@
 (ert-deftest ecef-test-permission-camera-mic-satisfies-camera-and-mic ()
   "Granting camera+mic satisfies subsequent camera and mic requests for same origin."
   (let ((ecef-permission-memory nil)
+        (ecef-permission-file nil)
+        (ecef--permissions-loaded nil)
         (ecef--ui-queue nil)
         (ecef--ui-asking nil)
         (replies nil)
@@ -64,6 +66,8 @@
 (ert-deftest ecef-test-permission-camera-and-mic-satisfy-camera-mic ()
   "Granting camera and mic separately satisfies camera+mic for the same origin."
   (let ((ecef-permission-memory nil)
+        (ecef-permission-file nil)
+        (ecef--permissions-loaded nil)
         (ecef--ui-queue nil)
         (ecef--ui-asking nil)
         (replies nil)
@@ -95,7 +99,9 @@
 
 (ert-deftest ecef-test-permission-camera-mic-overrides-prior-deny ()
   "Granting camera+mic clears an earlier single-device deny for that origin."
-  (let ((ecef-permission-memory nil))
+  (let ((ecef-permission-memory nil)
+        (ecef-permission-file nil)
+        (ecef--permissions-loaded nil))
     (ecef--permission-remember "https://jitsi.example/" "camera" 'deny)
     (should (eq (ecef--permission-lookup "https://jitsi.example/" "camera") 'deny))
     (ecef--permission-remember "https://jitsi.example/" "camera+mic" 'allow)
@@ -104,7 +110,9 @@
 
 (ert-deftest ecef-test-permission-deny-camera-mic-does-not-block-mic ()
   "Denying camera+mic does not implicitly deny a standalone mic request."
-  (let ((ecef-permission-memory nil))
+  (let ((ecef-permission-memory nil)
+        (ecef-permission-file nil)
+        (ecef--permissions-loaded nil))
     (ecef--permission-remember "https://call.example/" "camera+mic" 'deny)
     (should (eq (ecef--permission-lookup "https://call.example/" "camera+mic") 'deny))
     (should-not (ecef--permission-lookup "https://call.example/" "mic"))
@@ -113,6 +121,8 @@
 (ert-deftest ecef-test-permission-background-tab-prompt ()
   "Prompt from a background buffer includes both buffer name and origin."
   (let ((ecef-permission-memory nil)
+        (ecef-permission-file nil)
+        (ecef--permissions-loaded nil)
         (ecef--ui-queue nil)
         (ecef--ui-asking nil)
         (seen-prompts nil)
@@ -147,7 +157,9 @@
 
 (ert-deftest ecef-test-clear-permissions-origin-prefix-and-all ()
   "Revoking permissions by origin, prefix, or all updates `ecef-permission-memory'."
-  (let ((ecef-permission-memory
+  (let ((ecef-permission-file nil)
+        (ecef--permissions-loaded t)
+        (ecef-permission-memory
          '((("https://meet.example/" . "camera+mic") . allow)
            (("https://meet.example/" . "notifications") . allow)
            (("https://teams.example/" . "mic") . deny)
@@ -168,7 +180,9 @@
 
 (ert-deftest ecef-test-clear-permissions-interactive ()
   "Interactive `ecef-clear-permissions' supports completing-read, empty=all, and prefix arg."
-  (let ((ecef-permission-memory
+  (let ((ecef-permission-file nil)
+        (ecef--permissions-loaded t)
+        (ecef-permission-memory
          '((("https://a.example/" . "camera") . allow)
            (("https://b.example/" . "mic") . allow)))
         (prompted 0))
@@ -272,6 +286,8 @@
 (ert-deftest ecef-test-geolocation-gated-by-defcustom ()
   "`ecef--handle-permission' denies geolocation when `ecef-enable-geolocation' is nil."
   (let ((ecef-permission-memory nil)
+        (ecef-permission-file nil)
+        (ecef--permissions-loaded nil)
         (ecef--ui-queue nil)
         (ecef--ui-asking nil)
         (replies nil)
@@ -296,6 +312,107 @@
           (ecef-permissions-test--drain-ui)
           (should (= prompts 1))
           (should (equal (car replies) '(6 61 t))))))))
+
+(ert-deftest ecef-test-permission-persistence-roundtrip ()
+  "Remembered permissions persist atomically with 0600 modes across simulated restarts."
+  (let* ((tmp-dir (make-temp-file "ecef-perm-persist-" t))
+         (perm-file (expand-file-name "nested/ecef-permissions.eld" tmp-dir)))
+    (unwind-protect
+        (progn
+          ;; Session 1: grant and deny permissions, verify file written with 0600
+          (let ((ecef-permission-file perm-file)
+                (ecef-permission-memory nil)
+                (ecef--permissions-loaded nil))
+            (ecef--permission-remember "https://meet.example/" "camera+mic" 'allow)
+            (ecef--permission-remember "https://chat.example/" "notifications" 'deny)
+            (should (file-exists-p perm-file))
+            (should (eql (file-modes perm-file) #o600)))
+          ;; Session 2 (simulated restart): wipe memory and loaded flag, lazy-reload
+          (let ((ecef-permission-file perm-file)
+                (ecef-permission-memory nil)
+                (ecef--permissions-loaded nil))
+            (should (eq (ecef--permission-lookup "https://meet.example/" "camera") 'allow))
+            (should (eq (ecef--permission-lookup "https://meet.example/" "mic") 'allow))
+            (should (eq (ecef--permission-lookup "https://chat.example/" "notifications") 'deny))
+            ;; Revoking one origin updates disk too
+            (should (= (ecef-clear-permissions "https://chat.example/") 1)))
+          ;; Session 3: verify revocation persisted
+          (let ((ecef-permission-file perm-file)
+                (ecef-permission-memory nil)
+                (ecef--permissions-loaded nil))
+            (should (eq (ecef--permission-lookup "https://meet.example/" "camera") 'allow))
+            (should-not (ecef--permission-lookup "https://chat.example/" "notifications")))
+          ;; Nil `ecef-permission-file' disables disk persistence
+          (let ((ecef-permission-file nil)
+                (ecef-permission-memory nil)
+                (ecef--permissions-loaded nil))
+            (ecef--permission-remember "https://ephemeral.example/" "mic" 'allow)
+            (should (eq (ecef--permission-lookup "https://ephemeral.example/" "mic") 'allow))))
+      (delete-directory tmp-dir t))))
+
+(ert-deftest ecef-test-site-settings-buffer-and-actions ()
+  "`ecef-site-settings' renders entries and supports revoke, clear, and refresh."
+  (let* ((tmp-dir (make-temp-file "ecef-site-settings-" t))
+         (perm-file (expand-file-name "ecef-permissions.eld" tmp-dir))
+         (ecef-permission-file perm-file)
+         (ecef--permissions-loaded t)
+         (ecef-permission-memory
+          '((("https://alpha.example/" . "camera") . allow)
+            (("https://beta.example/" . "notifications") . deny)))
+         (sent-clears nil))
+    (unwind-protect
+        (cl-letf (((symbol-function 'pop-to-buffer)
+                   (lambda (b &rest _) (set-buffer b) b))
+                  ((symbol-function 'ecef-module-send) #'ignore)
+                  ((symbol-function 'ecef--send)
+                   (lambda (vid type &optional plist _ser _flags)
+                     (push (list vid type plist) sent-clears))))
+          (let ((ecef--pipe-process (make-pipe-process :name "ecef-test-sites-pipe" :noquery t)))
+            (unwind-protect
+                (let ((buf (ecef-site-settings)))
+                  (should (buffer-live-p buf))
+                  (should (equal (buffer-name buf) "*ecef-site-settings*"))
+                  (with-current-buffer buf
+                    (should (derived-mode-p 'ecef-site-settings-mode))
+                    (let ((txt (buffer-string)))
+                      (should (string-match-p (regexp-quote "https://alpha.example/") txt))
+                      (should (string-match-p "camera" txt))
+                      (should (string-match-p "allow" txt))
+                      (should (string-match-p (regexp-quote "https://beta.example/") txt))
+                      (should (string-match-p "notifications" txt))
+                      (should (string-match-p "deny" txt)))
+                    ;; Keybindings exist in mode map
+                    (should (eq (lookup-key ecef-site-settings-mode-map (kbd "d"))
+                                #'ecef-site-settings-revoke))
+                    (should (eq (lookup-key ecef-site-settings-mode-map (kbd "D"))
+                                #'ecef-site-settings-clear))
+                    (should (eq (lookup-key ecef-site-settings-mode-map (kbd "g"))
+                                #'ecef-site-settings-refresh))
+                    ;; Revoke entry at point (sorted by Origin -> alpha is first row)
+                    (goto-char (point-min))
+                    (ecef-site-settings-revoke)
+                    (should-not (ecef--permission-lookup "https://alpha.example/" "camera"))
+                    (should (eq (ecef--permission-lookup "https://beta.example/" "notifications") 'deny))
+                    (should-not (string-match-p (regexp-quote "https://alpha.example/") (buffer-string)))
+                    (should (string-match-p (regexp-quote "https://beta.example/") (buffer-string)))
+                    (should (cl-some (lambda (ev)
+                                       (and (= (nth 1 ev) ecef--cmd-clear-permissions)
+                                            (equal (plist-get (nth 2 ev) :origin)
+                                                   "https://alpha.example/")))
+                                     sent-clears))
+                    ;; Refresh picks up out-of-band permission changes
+                    (ecef--permission-remember "https://gamma.example/" "mic" 'allow)
+                    (ecef-site-settings-refresh)
+                    (should (string-match-p (regexp-quote "https://gamma.example/") (buffer-string)))
+                    ;; Clear all removes remaining entries
+                    (ecef-site-settings-clear)
+                    (should-not ecef-permission-memory)
+                    (should (string-empty-p (string-trim (buffer-string))))))
+              (when (process-live-p ecef--pipe-process)
+                (delete-process ecef--pipe-process))
+              (when-let* ((b (get-buffer "*ecef-site-settings*")))
+                (kill-buffer b)))))
+      (delete-directory tmp-dir t))))
 
 (provide 'test-ecef-permissions)
 ;;; test-ecef-permissions.el ends here

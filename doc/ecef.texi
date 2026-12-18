@@ -798,10 +798,12 @@ forwarded to Emacs:
 
 @table @asis
 @item Camera, microphone, and notifications
-Prompt in the minibuffer via @code{y-or-n-p}.  Session decisions are
-cached in @code{ecef-permission-memory}; run @kbd{M-x
-ecef-clear-permissions} to revoke cached decisions for one origin or all
-origins.
+Prompt in the minibuffer via @code{y-or-n-p}.  Decisions are cached in
+@code{ecef-permission-memory} and, when @code{ecef-permission-file} is
+non-@code{nil}, persisted across restarts; run @kbd{M-x
+ecef-site-settings} to inspect or revoke individual permissions, or
+@kbd{M-x ecef-clear-permissions} to revoke cached decisions for one
+origin or all origins.
 
 @item Screen sharing (@code{getDisplayMedia})
 Presents available screens and windows in the minibuffer (via PipeWire
@@ -1239,6 +1241,13 @@ requests are denied automatically without prompting.  Changes take
 effect on the next host start (for example after @kbd{M-x ecef-stop}).
 @end defopt
 
+@defopt ecef-permission-file
+File path where remembered site permissions are persisted (written
+atomically with mode @code{0600}), or @code{nil} to disable disk
+persistence.  Defaults to @file{ecef-permissions.eld} inside
+@code{user-emacs-directory}.
+@end defopt
+
 @defopt ecef-bug-report-directory
 Directory where @code{ecef-bug-report} writes diagnostic archives.  The
 default is @code{"~/ecef-bug-reports/"}.
@@ -1292,9 +1301,10 @@ Duplicate titles already present in the menu are not repeated.
 @end defvar
 
 @defvar ecef-permission-memory
-Session alist mapping @code{(@var{origin} . @var{permission})} pairs to
-@code{allow} or @code{deny}.  Cleared interactively with @code{M-x
-ecef-clear-permissions}.
+Alist mapping @code{(@var{origin} . @var{permission})} pairs to
+@code{allow} or @code{deny}.  Persisted to @code{ecef-permission-file}
+when non-@code{nil}, and managed interactively via @code{M-x
+ecef-site-settings} or @code{M-x ecef-clear-permissions}.
 @end defvar
 
 @defvar ecef-url-history
@@ -1878,6 +1888,32 @@ default User-Agent.
 Revoke cached site permissions in @code{ecef-permission-memory}.
 Interactively, prompts for an origin (empty clears all, prefix argument
 clears all without prompting).
+@end deffn
+
+@deffn Command ecef-site-settings
+Display remembered site permissions in @file{*ecef-site-settings*}
+using @code{ecef-site-settings-mode}.  Press @kbd{d}
+(@code{ecef-site-settings-revoke}) to revoke the entry at point, @kbd{D}
+(@code{ecef-site-settings-clear}) to clear all entries, or @kbd{g}
+(@code{ecef-site-settings-refresh}) to refresh.
+@end deffn
+
+@deffn Command ecef-site-settings-mode
+Major mode (derived from @code{tabulated-list-mode}) for the
+@file{*ecef-site-settings*} permissions buffer.
+@end deffn
+
+@deffn Command ecef-site-settings-revoke
+Revoke the remembered site permission entry at point in
+@file{*ecef-site-settings*}.
+@end deffn
+
+@deffn Command ecef-site-settings-clear
+Clear all remembered site permissions from @file{*ecef-site-settings*}.
+@end deffn
+
+@deffn Command ecef-site-settings-refresh
+Refresh the entries shown in @file{*ecef-site-settings*}.
 @end deffn
 
 @deffn Command ecef-stop &optional wait

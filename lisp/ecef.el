@@ -36,6 +36,7 @@
 
 (require 'seq)
 (require 'subr-x)
+(require 'tabulated-list)
 (require 'url-parse)
 (require 'url-util)
 
@@ -553,6 +554,16 @@ gesture before media playback."
                  (const :tag "Require user gesture" deny))
   :group 'ecef)
 
+(defcustom ecef-permission-file
+  (locate-user-emacs-file "ecef-permissions.eld")
+  "File where remembered site permissions are persisted, or nil.
+When non-nil, `ecef' lazily loads saved permissions on startup and
+atomically writes updates with mode 0600.  Set to nil to keep site
+permissions in memory for the current session only."
+  :type '(choice (file :tag "Permissions file")
+                 (const :tag "Disable disk persistence" nil))
+  :group 'ecef)
+
 (defcustom ecef-scale-factor nil
   "HiDPI scale factor sent to `ecef-host', or nil to detect from the frame."
   :type '(choice (const :tag "Detect from frame" nil) number)
@@ -665,7 +676,10 @@ Each function is called with the progress integer (0 to 100).")
   "Buffer whose insert-mode focus should be restored once `ecef--ui-queue' drains.")
 
 (defvar ecef-permission-memory nil
-  "Session alist mapping (ORIGIN . PERMISSION) to `allow' or `deny'.")
+  "Alist mapping (ORIGIN . PERMISSION) to `allow' or `deny'.")
+
+(defvar ecef--permissions-loaded nil
+  "Non-nil once `ecef-permission-memory' has been loaded from disk.")
 
 (defvar ecef-url-history nil
   "Minibuffer history for `ecef' URL prompts.")
@@ -1127,6 +1141,7 @@ turned into a search using `ecef-search-url', falling back to
   "Ensure `ecef-module' is loaded, the IPC pipe is open, and host is started."
   (when ecef--gpu-unavailable-reason
     (user-error "ecef: %s" ecef--gpu-unavailable-reason))
+  (ecef--ensure-permissions-loaded)
   (unless (featurep 'ecef-module)
     (module-load ecef-module-file))
   (unless (and (processp ecef--pipe-process) (process-live-p ecef--pipe-process))
@@ -2588,10 +2603,68 @@ Guarantees `ecef--ui-reply' is always sent even on quit or error."
      (lambda () (with-current-buffer buf (funcall fn)))
      (lambda (res) (ecef--ui-reply view-id serial (car res) (cdr res))))))
 
+(defun ecef--ensure-permissions-loaded ()
+  "Lazily load `ecef-permission-memory' from `ecef-permission-file' once."
+  (when (and (not ecef--permissions-loaded)
+             (stringp ecef-permission-file)
+             (not (string-empty-p ecef-permission-file)))
+    (setq ecef--permissions-loaded t)
+    (when (file-readable-p ecef-permission-file)
+      (condition-case err
+          (let ((data (with-temp-buffer
+                        (insert-file-contents ecef-permission-file)
+                        (goto-char (point-min))
+                        (read (current-buffer)))))
+            (when (listp data)
+              (let ((valid (seq-filter
+                            (lambda (entry)
+                              (and (consp entry)
+                                   (consp (car entry))
+                                   (stringp (caar entry))
+                                   (stringp (cdar entry))
+                                   (memq (cdr entry) '(allow deny))))
+                            data)))
+                (if (null ecef-permission-memory)
+                    (setq ecef-permission-memory valid)
+                  (dolist (entry valid)
+                    (unless (assoc (car entry) ecef-permission-memory)
+                      (push entry ecef-permission-memory)))))))
+        (error
+         (display-warning
+          'ecef
+          (format "Failed to read permissions from %s: %s"
+                  ecef-permission-file (error-message-string err))
+          :warning))))))
+
+(defun ecef--permissions-save ()
+  "Atomically persist `ecef-permission-memory' to `ecef-permission-file'."
+  (when (and (stringp ecef-permission-file)
+             (not (string-empty-p ecef-permission-file)))
+    (let* ((target (expand-file-name ecef-permission-file))
+           (dir (file-name-directory target)))
+      (unless (file-directory-p dir)
+        (make-directory dir t))
+      (let ((tmp (make-temp-file (expand-file-name ".ecef-permissions-" dir))))
+        (unwind-protect
+            (let ((coding-system-for-write 'utf-8-unix)
+                  (print-length nil)
+                  (print-level nil))
+              (set-file-modes tmp #o600)
+              (with-temp-buffer
+                (insert ";; ecef saved site permissions -*- lisp-data -*-\n")
+                (prin1 ecef-permission-memory (current-buffer))
+                (insert "\n")
+                (write-region (point-min) (point-max) tmp nil 'silent))
+              (set-file-modes tmp #o600)
+              (rename-file tmp target t))
+          (when (file-exists-p tmp)
+            (ignore-errors (delete-file tmp))))))))
+
 (defun ecef--permission-lookup (origin perm)
   "Return cached decision (`allow' or `deny') for ORIGIN and PERM, or nil.
 Granting \"camera+mic\" also satisfies \"camera\" and \"mic\" for ORIGIN,
 and granting both \"camera\" and \"mic\" satisfies \"camera+mic\"."
+  (ecef--ensure-permissions-loaded)
   (let ((exact (assoc (cons origin perm) ecef-permission-memory)))
     (cond
      (exact (cdr exact))
@@ -2608,8 +2681,9 @@ and granting both \"camera\" and \"mic\" satisfies \"camera+mic\"."
 
 (defun ecef--permission-remember (origin perm decision)
   "Store DECISION (`allow' or `deny') for ORIGIN and PERM.
-Updates `ecef-permission-memory' and clears redundant single-device
-entries when \"camera+mic\" is granted."
+Updates `ecef-permission-memory', clears redundant single-device
+entries when \"camera+mic\" is granted, and persists to disk."
+  (ecef--ensure-permissions-loaded)
   (when (and (eq decision 'allow) (equal perm "camera+mic"))
     (setq ecef-permission-memory
           (seq-remove (lambda (entry)
@@ -2621,7 +2695,8 @@ entries when \"camera+mic\" is granted."
          (cell (assoc key ecef-permission-memory)))
     (if cell
         (setcdr cell decision)
-      (push (cons key decision) ecef-permission-memory))))
+      (push (cons key decision) ecef-permission-memory)))
+  (ecef--permissions-save))
 
 (defun ecef--permission-prompt (buf origin perm)
   "Format the permission prompt string for BUF, ORIGIN, and PERM.
@@ -2642,17 +2717,20 @@ prompt for an origin with completion (empty input clears all), or
 with prefix argument clear all cached permissions without prompting.
 Return the number of revoked entries."
   (interactive
-   (list
-    (when (and ecef-permission-memory (not current-prefix-arg))
-      (let* ((origins (delete-dups
-                       (delq nil
-                             (mapcar (lambda (entry)
-                                       (and (consp (car entry)) (caar entry)))
-                                     ecef-permission-memory))))
-             (choice (completing-read
-                      "Revoke permissions for origin (empty for all): "
-                      origins nil nil)))
-        (unless (string-empty-p choice) choice)))))
+   (progn
+     (ecef--ensure-permissions-loaded)
+     (list
+      (when (and ecef-permission-memory (not current-prefix-arg))
+        (let* ((origins (delete-dups
+                         (delq nil
+                               (mapcar (lambda (entry)
+                                         (and (consp (car entry)) (caar entry)))
+                                       ecef-permission-memory))))
+               (choice (completing-read
+                        "Revoke permissions for origin (empty for all): "
+                        origins nil nil)))
+          (unless (string-empty-p choice) choice))))))
+  (ecef--ensure-permissions-loaded)
   (let ((before (length ecef-permission-memory)))
     (cond
      ((or (null origin) (string-empty-p origin))
@@ -2679,6 +2757,11 @@ Return the number of revoked entries."
                    (make-hash-table))
                  0 ecef--flag-essential))
     (let ((removed (- before (length ecef-permission-memory))))
+      (when (or (> removed 0)
+                (and (or (null origin) (string-empty-p origin))
+                     (stringp ecef-permission-file)
+                     (file-exists-p ecef-permission-file)))
+        (ecef--permissions-save))
       (cond
        ((zerop removed)
         (message "No cached ecef permissions%s"
@@ -2692,6 +2775,92 @@ Return the number of revoked entries."
         (message "Cleared %d cached ecef permission%s"
                  removed (if (= removed 1) "" "s"))))
       removed)))
+
+(defun ecef--site-settings-entries ()
+  "Return `tabulated-list-entries' for `ecef-permission-memory'."
+  (ecef--ensure-permissions-loaded)
+  (let (rows)
+    (dolist (entry ecef-permission-memory)
+      (when (and (consp entry) (consp (car entry))
+                 (stringp (caar entry)) (stringp (cdar entry)))
+        (let ((origin (caar entry))
+              (perm (cdar entry))
+              (dec (format "%s" (cdr entry))))
+          (push (list (cons origin perm) (vector origin perm dec)) rows))))
+    (nreverse rows)))
+
+(defvar ecef-site-settings-mode-map
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-parent map tabulated-list-mode-map)
+    (define-key map (kbd "d") #'ecef-site-settings-revoke)
+    (define-key map (kbd "D") #'ecef-site-settings-clear)
+    (define-key map (kbd "g") #'ecef-site-settings-refresh)
+    map)
+  "Keymap for `ecef-site-settings-mode'.")
+
+(define-derived-mode ecef-site-settings-mode tabulated-list-mode "ecef-sites"
+  "Major mode for inspecting and revoking remembered `ecef' site permissions."
+  (setq tabulated-list-format [("Origin" 40 t)
+                               ("Permission" 16 t)
+                               ("Decision" 10 t)]
+        tabulated-list-padding 2
+        tabulated-list-sort-key (cons "Origin" nil)
+        tabulated-list-entries #'ecef--site-settings-entries)
+  (tabulated-list-init-header))
+
+(defun ecef-site-settings-refresh ()
+  "Refresh the `*ecef-site-settings*' permission list."
+  (interactive)
+  (let ((buf (get-buffer "*ecef-site-settings*")))
+    (when (buffer-live-p buf)
+      (with-current-buffer buf
+        (when (derived-mode-p 'ecef-site-settings-mode)
+          (ecef--ensure-permissions-loaded)
+          (tabulated-list-print t))))))
+
+(defun ecef-site-settings-revoke ()
+  "Revoke the remembered site permission at point."
+  (interactive)
+  (unless (derived-mode-p 'ecef-site-settings-mode)
+    (user-error "Not in an `ecef-site-settings' buffer"))
+  (let ((id (tabulated-list-get-id)))
+    (unless (and (consp id) (stringp (car id)) (stringp (cdr id)))
+      (user-error "No permission entry at point"))
+    (let ((origin (car id))
+          (perm (cdr id)))
+      (setq ecef-permission-memory
+            (seq-remove (lambda (entry)
+                          (and (consp (car entry))
+                               (equal (car entry) id)))
+                        ecef-permission-memory))
+      (ecef--permissions-save)
+      (when (and (process-live-p ecef--pipe-process) (fboundp 'ecef-module-send))
+        (ecef--send 0 ecef--cmd-clear-permissions
+                   (list :origin origin)
+                   0 ecef--flag-essential))
+      (ecef-site-settings-refresh)
+      (message "Revoked %s permission for %s" perm origin))))
+
+(defun ecef-site-settings-clear ()
+  "Clear all remembered `ecef' site permissions from the inspector."
+  (interactive)
+  (unless (derived-mode-p 'ecef-site-settings-mode)
+    (user-error "Not in an `ecef-site-settings' buffer"))
+  (ecef-clear-permissions)
+  (ecef-site-settings-refresh))
+
+;;;###autoload
+(defun ecef-site-settings ()
+  "Display remembered `ecef' site permissions in `*ecef-site-settings*'."
+  (interactive)
+  (ecef--ensure-permissions-loaded)
+  (let ((buf (get-buffer-create "*ecef-site-settings*")))
+    (with-current-buffer buf
+      (unless (derived-mode-p 'ecef-site-settings-mode)
+        (ecef-site-settings-mode))
+      (tabulated-list-print t))
+    (pop-to-buffer buf)
+    buf))
 
 (defun ecef--handle-permission (view-id serial buf data)
   "Handle a permission `UI_REQUEST' DATA for VIEW-ID and SERIAL in BUF."
