@@ -74,7 +74,7 @@
     theme: 'snow',
     modules: {
       toolbar: [['bold', 'italic', 'underline'], ['clean']],
-      history: { delay: 50, maxStack: 200, userOnly: false }
+      history: { delay: 400, maxStack: 200, userOnly: false }
     }
   });
   window.__quill = quill;
@@ -248,10 +248,10 @@
   window.__startScrollMeasure = function () {
     window.__rafDeltas = [];
     window.__rafRunning = true;
-    var last = performance.now();
+    var last = null;
     function tick(now) {
       if (!window.__rafRunning) return;
-      window.__rafDeltas.push(now - last);
+      if (last !== null) window.__rafDeltas.push(now - last);
       last = now;
       requestAnimationFrame(tick);
     }

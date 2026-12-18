@@ -127,10 +127,9 @@
     e.preventDefault();
     var rect = canvas.getBoundingClientRect();
     var relY = e.clientY - rect.top;
-    if (relY > 90 && state.lines.length < 2) {
-      state.lines.push('');
+    if (relY > 90 && state.lines.length >= 2) {
       state.row = 1;
-    } else if (relY <= 90) {
+    } else if (relY <= 90 || state.lines.length < 2) {
       state.row = 0;
     }
     focusSink();

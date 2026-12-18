@@ -203,9 +203,13 @@
 
   function renderVisible() {
     var scrollTop = viewport.scrollTop;
+    var scrollLeft = viewport.scrollLeft;
     var viewH = viewport.clientHeight || 420;
+    var viewW = viewport.clientWidth || 760;
     var startRow = Math.max(0, Math.floor(scrollTop / ROW_H) - 2);
     var endRow = Math.min(ROWS - 1, Math.ceil((scrollTop + viewH) / ROW_H) + 3);
+    var startCol = Math.max(0, Math.floor(Math.max(0, scrollLeft - HDR_W) / COL_W) - 2);
+    var endCol = Math.min(COLS - 1, Math.ceil((scrollLeft + viewW) / COL_W) + 3);
 
     rowsEl.style.transform = 'translateY(' + (startRow * ROW_H) + 'px)';
     var frag = document.createDocumentFragment();
@@ -216,9 +220,10 @@
       rh.className = 'row-hdr';
       rh.textContent = String(r + 1);
       rowDiv.appendChild(rh);
-      for (var c = 0; c < COLS; c++) {
+      for (var c = startCol; c <= endCol; c++) {
         var cell = document.createElement('div');
         cell.className = 'cell';
+        if (c === startCol && startCol > 0) cell.style.marginLeft = (startCol * COL_W) + 'px';
         if (r === active.r && c === active.c) cell.className += ' active';
         else if (inSelection(r, c)) cell.className += ' in-range';
         cell.dataset.r = String(r);
@@ -283,6 +288,7 @@
   rowsEl.addEventListener('mousedown', function (e) {
     var cell = e.target.closest('.cell');
     if (!cell) return;
+    e.preventDefault();
     var r = parseInt(cell.dataset.r, 10);
     var c = parseInt(cell.dataset.c, 10);
     if (editing) commitEdit(0, 0);
@@ -300,14 +306,17 @@
     if (edComposing) return;
     if (e.key === 'Enter') {
       e.preventDefault();
+      e.stopPropagation();
       commitEdit(1, 0);
       viewport.focus();
     } else if (e.key === 'Tab') {
       e.preventDefault();
+      e.stopPropagation();
       commitEdit(0, e.shiftKey ? -1 : 1);
       viewport.focus();
     } else if (e.key === 'Escape') {
       e.preventDefault();
+      e.stopPropagation();
       editing = false;
       editor.style.display = 'none';
       renderVisible();
@@ -470,10 +479,10 @@
   window.__startScrollMeasure = function () {
     window.__rafDeltas = [];
     window.__rafRunning = true;
-    var last = performance.now();
+    var last = null;
     function tick(now) {
       if (!window.__rafRunning) return;
-      window.__rafDeltas.push(now - last);
+      if (last !== null) window.__rafDeltas.push(now - last);
       last = now;
       requestAnimationFrame(tick);
     }

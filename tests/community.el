@@ -91,13 +91,14 @@
      15)
     (iter-yield-from (ecef-test-wait-idle buf 10 80))))
 
-(defun ecef-test-community--hint-count (vid)
-  "Return count of currently displayed hint badges in VIEW-ID."
-  (let ((n (ecef-test-js
-            vid
-            "document.querySelectorAll('div[data-ecef-hint-box] > div[ewehint=\"hint\"]').length"
-            1)))
-    (if (numberp n) n 0)))
+(defmacro ecef-test-community--hint-count (vid)
+  "Return count of currently displayed hint badges in VID."
+  (let ((n (make-symbol "n")))
+    `(let ((,n (ecef-test-js
+                ,vid
+                "document.querySelectorAll('div[data-ecef-hint-box] > div[ewehint=\"hint\"]').length"
+                1)))
+       (if (numberp ,n) ,n 0))))
 
 (defun ecef-test-community--find-hint-js (expr)
   "Return world-1 JS locating the nearest hint to DOM element EXPR.
@@ -167,7 +168,12 @@ Returns (YANKED-TEXT . EXPECTED-TEXT)."
     (if (not (stringp prep))
         (cons nil nil)
       (iter-yield-from (ecef-test-wait-idle buf 5 40))
-      (ecef-test-focus-emacs-frame)
+      (when (buffer-local-value 'ecef--insert buf)
+        (ecef-test-xdotool "key" "ctrl+g")
+        (ecef-test-await (not (buffer-local-value 'ecef--insert buf)) 4))
+      (ignore-errors (x-focus-frame (selected-frame)))
+      (ecef-test-xdotool "windowfocus" "--sync"
+                         (number-to-string (ecef-test-frame-outer-xid)))
       (setq kill-ring nil)
       (ecef-test-xdotool "key" "--delay" "15" "v")
       (ecef-test-await
@@ -183,7 +189,7 @@ Returns (YANKED-TEXT . EXPECTED-TEXT)."
        4)
       (dotimes (_ (max 0 (1- lines)))
         (ecef-test-xdotool "key" "--delay" "15" "j"))
-      (ecef-test-xdotool "key" "--delay" "15" "$")
+      (ecef-test-xdotool "key" "--delay" "15" "dollar")
       (ecef-test-sleep 0.1)
       (ecef-test-xdotool "key" "--delay" "15" "y")
       (ecef-test-await (and (stringp (car kill-ring)) (null ecef-caret--state)) 4)
@@ -469,8 +475,16 @@ Returns (YANKED-TEXT . EXPECTED-TEXT)."
                              (format "dom=%S->%S maxIdx=%S" dom0 dom1 max-idx))))
 
         ;; 15. virtual-forum.html: CW "Show more" / "Show less" toggle
-        (ecef-test-js vid "document.getElementById('virtual-scroller').scrollTop = 0; 1" 0)
-        (iter-yield-from (ecef-test-wait-idle buf 5 50))
+        ;; Let any in-flight smooth scroll from test #14 finish, then reset to top.
+        (ecef-test-sleep 0.5)
+        (with-current-buffer buf (ecef-scroll-top))
+        (ecef-test-sleep 0.3)
+        (ecef-test-js vid "document.getElementById('virtual-scroller').scrollTo({top:0,behavior:'instant'}); 1" 0)
+        (iter-yield-from (ecef-test-wait-idle buf 5 80))
+        (ecef-test-await
+         (and (eql (ecef-test-js vid "document.getElementById('virtual-scroller').scrollTop" 0) 0)
+              (ecef-test-js vid "Boolean(document.querySelector('.vpost[data-post-index=\"0\"] .cw-hidden'))" 0))
+         5)
         (let ((cw-h0 (ecef-test-js vid "document.querySelector('.vpost[data-post-index=\"0\"] .cw-hidden').offsetHeight" 0)))
           (iter-yield-from (ecef-test-click-selector buf ".vpost[data-post-index='0'] .cw-toggle" 6))
           (let ((cw-shown (ecef-test-await
@@ -497,9 +511,7 @@ Returns (YANKED-TEXT . EXPECTED-TEXT)."
           (cl-loop for i from 1 to 12
                    while all-matched
                    do (progn
-                        (switch-to-buffer buf)
-                        (delete-other-windows)
-                        (redisplay t)
+                        (iter-yield-from (ecef-test-community--focus-view buf))
                         (with-current-buffer buf (ecef-hints-new-buffer))
                         (let* ((hint-info
                                 (ecef-test-await
