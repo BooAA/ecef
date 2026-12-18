@@ -2,9 +2,9 @@
 # Blank lines and `#` comments are ignored.
 #
 # Rules:
-# - ONLY live-network suites (cuj, gpu, youtube-ui, youtube-human, yt-nav, qa)
-#   may be quarantined here; hermetic tier-1 checks must be fixed, never
-#   quarantined.
+# - ONLY live-network suites (cuj, gpu, youtube-ui, youtube-human, yt-nav, qa,
+#   drm-widevine, office-live, community-live) may be quarantined here; hermetic
+#   tier-1 checks must be fixed, never quarantined.
 # - Every quarantined entry MUST carry a written `# reason` explaining the
 #   upstream/network cause and tracking expectation.
 # - Quarantined failures are always reported distinctly in run-suite.py output
@@ -12,3 +12,6 @@
 #
 # Example:
 # youtube-ui:yt-r1-auto-translate-fr  # upstream captions menu experiment
+
+office-live:*  # informational non-gating live-network canaries; third-party Google Docs/Sheets/Slides/Calendar/Drive/Meet pages vary with upstream DOM A/B experiments, CDN latency, bot checks, and network availability (hermetic gating is in office and office-ime)
+community-live:*  # informational non-gating live-network canaries; third-party Wikipedia/HN/GitHub/LWN/StackOverflow/Mastodon/Discourse pages vary with upstream DOM A/B experiments, rate-limiting, Cloudflare/bot interstitials, and network availability (hermetic gating is in community)

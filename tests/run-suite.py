@@ -24,6 +24,7 @@ Environment:
 import argparse
 import concurrent.futures
 import datetime
+import fnmatch
 import json
 import os
 import queue
@@ -95,6 +96,9 @@ TIER1 = [
     "ime-spot",
     "ime-hang",
     "daily-driver",
+    "daily-driver-lisp",
+    "community",
+    "office",
     "wpt-smoke",
 ]
 
@@ -164,6 +168,7 @@ TIER2 = [
     "hidden-resources-ewm-pwayl",
     "ime",
     "ime-restart",
+    "office-ime",
     "ime@exwm",
     "ime-spot@exwm",
     "ime-hang@exwm",
@@ -208,6 +213,8 @@ WM_SENSITIVE_SUITES: tuple[str, ...] = (
     "search-submit",
     "ui-prompts",
     "daily-driver",
+    "community",
+    "office",
     "plugins",
     "caret",
     "focus",
@@ -281,6 +288,7 @@ SUITE_ESTIMATED_SECS = {
     "ime-spot": 15,
     "ime-hang": 12,
     "ime-restart": 35,
+    "office-ime": 50,
     "ime@exwm": 55,
     "ime-spot@exwm": 25,
     "ime-hang@exwm": 20,
@@ -301,6 +309,11 @@ SUITE_ESTIMATED_SECS = {
     "xsettings-scale": 10,
     "ui-prompts": 20,
     "daily-driver": 35,
+    "daily-driver-lisp": 25,
+    "community": 45,
+    "office": 120,
+    "office-live": 120,
+    "community-live": 120,
     "downloads-ext": 18,
     "downloads-web": 20,
     "plugins": 15,
@@ -327,7 +340,10 @@ SUITE_ESTIMATED_SECS = {
 
 # Only live-network suites are eligible for --retries and quarantine.txt.
 # Hermetic suites always get 0 retries.
-LIVE_NET_SUITES: set[str] = {"cuj", "gpu", "youtube-ui", "youtube-human", "yt-nav", "qa", "drm-widevine"}
+LIVE_NET_SUITES: set[str] = {
+    "cuj", "gpu", "youtube-ui", "youtube-human", "yt-nav", "qa", "drm-widevine",
+    "office-live", "community-live",
+}
 
 # Suites that must run serially (exclusive /dev/video10, WM/EXWM/EWM, live-net, or stress/perf).
 SERIAL_SUITES: set[str] = {
@@ -415,6 +431,8 @@ SERIAL_SUITES: set[str] = {
     "cuj@exwm",
     "cuj@ewm-pgtk",
     "cuj@ewm-pwayl",
+    "office-live",
+    "community-live",
 }
 # Suites that run headless (no X11 display needed).
 HEADLESS_SUITES: set[str] = {
@@ -501,7 +519,7 @@ def split_quarantined(
     for line in fail_lines:
         parts = line.split(None, 2)
         check = parts[1] if len(parts) >= 2 else ""
-        if check in allowed and not check.startswith(HARNESS_FAIL_PREFIXES):
+        if any(fnmatch.fnmatchcase(check, pat) for pat in allowed) and not check.startswith(HARNESS_FAIL_PREFIXES):
             quar.append(line)
         else:
             unquar.append(line)
@@ -646,7 +664,7 @@ def run_one(
         if ewm_base == "ewm-soak":
             env.setdefault("ECEF_EWM_SOAK_SECS", "120")
         env["ECEF_EWM_EMACS"] = resolved
-    elif suite in ("ime", "ime-spot", "ime-restart"):
+    elif suite in ("ime", "ime-spot", "ime-restart", "office-ime"):
         cmd = [str(test_dir / "ime-run.sh"), suite]
         if suite == "ime-restart":
             env["ECEF_TEST_IME_RESTART"] = "1"
@@ -742,6 +760,8 @@ def run_one(
         env["QA_RESULTS"] = str(out_dir / "results")
     elif suite == "camera":
         env.setdefault("ECEF_TEST_TIMEOUT", "160")
+    elif suite == "office":
+        env.setdefault("ECEF_TEST_TIMEOUT", "240")
     elif suite == "stress":
         env.setdefault("ECEF_TEST_TIMEOUT", "180")
 
