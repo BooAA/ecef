@@ -268,7 +268,7 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
     echo "DISPLAY=$SELECTED_DISP"
     echo "OUT_DIR=$OUT_DIR"
     echo "FILTER=$FILTER"
-    echo "CMD=$CEFTESTS_BIN --use-alloy-style --gtest_filter=\"$FILTER\" --gtest_output=\"xml:$OUT_DIR/ceftests.xml\""
+    echo "CMD=$CEFTESTS_BIN --use-alloy-style --password-store=basic --gtest_filter=\"$FILTER\" --gtest_output=\"xml:$OUT_DIR/ceftests.xml\""
     exit 0
 fi
 
@@ -390,10 +390,15 @@ rm -f "$XML_OUT" "$LOG_OUT"
 echo "[ceftests] Running on DISPLAY=$SELECTED_DISP -> $OUT_DIR"
 t_run0=$(date +%s)
 
+# WHY: Pass --password-store=basic (matching host/chromium_flags.h) so
+# Chromium 160's OSCrypt / SecretPortalKeyProvider does not probe
+# org.freedesktop.portal.Secret over the session D-Bus during browser/profile
+# startup, which otherwise stalls past ceftests' 10 s TestHandler timeout.
 set +e
 env -u WAYLAND_DISPLAY DISPLAY="$SELECTED_DISP" \
     "$CEFTESTS_BIN" \
     --use-alloy-style \
+    --password-store=basic \
     --gtest_filter="$FILTER" \
     --gtest_output="xml:$XML_OUT" \
     2>&1 | tee "$LOG_OUT"

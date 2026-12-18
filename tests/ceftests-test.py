@@ -74,6 +74,7 @@ class RunCeftestsSelfTest(unittest.TestCase):
         self.assertEqual(kv.get("CEF_ROOT"), os.path.realpath(self.fake_cef))
         self.assertEqual(kv.get("DISPLAY"), ":197")
         self.assertIn("--use-alloy-style", kv.get("CMD", ""))
+        self.assertIn("--password-store=basic", kv.get("CMD", ""))
         self.assertIn("--gtest_filter=", kv.get("CMD", ""))
         self.assertIn("--gtest_output=", kv.get("CMD", ""))
 
