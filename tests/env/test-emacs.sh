@@ -243,6 +243,18 @@ notk_bin() {
   echo "$EMACS_DIR/notk/bin/emacs"
 }
 status_notk()  { status_emacs notk "$(notk_bin)"; }
+# Path actually used by tests when pinned notk is absent/stale (for check banner).
+effective_notk_bin() {
+  local b
+  b="$(notk_bin)"
+  if [ -x "$b" ]; then
+    echo "$b"
+  elif [ -n "${ECEF_TEST_EMACS:-}" ]; then
+    echo "$ECEF_TEST_EMACS"
+  else
+    command -v emacs 2>/dev/null || echo "emacs on PATH (not found)"
+  fi
+}
 status_pgtk()  { status_emacs pgtk; }
 status_pwayl() { status_emacs pwayl; }
 
@@ -303,6 +315,38 @@ need_cmds() {
   [ "${#miss[@]}" -eq 0 ] || die "missing tools: ${miss[*]} (run 'make deps')"
 }
 
+need_deb_extractor() {
+  command -v dpkg-deb >/dev/null 2>&1 || need_cmds ar tar
+}
+
+extract_deb() {  # DEB DEST_DIR
+  local deb="$1" dest="$2"
+  if command -v dpkg-deb >/dev/null 2>&1; then
+    dpkg-deb -x "$deb" "$dest"
+    return
+  fi
+  need_cmds ar tar
+  local data comp=()
+  data="$(ar t "$deb" | grep -E '^data\.tar(\.[^.]+)?$' | head -n1 || true)"
+  [ -n "$data" ] || die "no data.tar.* member found in $deb"
+  case "$data" in
+    data.tar)     comp=() ;;
+    data.tar.gz)  comp=(-z) ;;
+    data.tar.xz)  comp=(-J) ;;
+    data.tar.bz2) comp=(-j) ;;
+    data.tar.zst) comp=(--zstd) ;;
+    *)
+      local tmp
+      tmp="$(mktemp -d)"
+      ar p "$deb" "$data" > "$tmp/$data" || { rm -rf "$tmp"; return 1; }
+      tar -xf "$tmp/$data" -C "$dest" || { rm -rf "$tmp"; return 1; }
+      rm -rf "$tmp"
+      return
+      ;;
+  esac
+  ar p "$deb" "$data" | tar -x "${comp[@]}" -C "$dest"
+}
+
 build_upstream_emacs() {  # notk|pgtk
   local v="$1" src="$EMACS_DIR/src/emacs" bld="$EMACS_DIR/build/$1" prefix="$EMACS_DIR/$1"
   local log="$EMACS_DIR/logs/$v.log" flags
@@ -327,12 +371,13 @@ install_skia() {
   if grep -q "^Version: $SKIA_PC_VERSION\$" "$pc" 2>/dev/null && grep -q "^prefix=$sk/usr\$" "$pc"; then
     return 0
   fi
-  need_cmds curl dpkg-deb
+  need_cmds curl
+  need_deb_extractor
   fetch_file "$dl/$SKIA_LIB_DEB" "$SKIA_LIB_DEB_SHA256" "$SKIA_SNAPSHOT_URL/$(urlenc "$SKIA_LIB_DEB")"
   fetch_file "$dl/$SKIA_DEV_DEB" "$SKIA_DEV_DEB_SHA256" "$SKIA_SNAPSHOT_URL/$(urlenc "$SKIA_DEV_DEB")"
   rm -rf "$sk"; mkdir -p "$sk"
-  dpkg-deb -x "$dl/$SKIA_LIB_DEB" "$sk"
-  dpkg-deb -x "$dl/$SKIA_DEV_DEB" "$sk"
+  extract_deb "$dl/$SKIA_LIB_DEB" "$sk"
+  extract_deb "$dl/$SKIA_DEV_DEB" "$sk"
   # WHY: Debian's skia.pc points at /usr; relocate it to the private prefix.
   # Debian's headers include each other as "skia/core/...", which only
   # resolves through /usr/include in a system install, hence the extra -I.
@@ -406,10 +451,11 @@ build_ewm() {
     if [ ! -f "$sysroot/usr/lib/x86_64-linux-gnu/pkgconfig/libseat.pc" ]; then
       command -v apt-get >/dev/null 2>&1 || die "ewm: missing C libraries:$need (install their -dev packages)"
       say "ewm: missing$need; unpacking -dev packages into $sysroot (or run 'make deps')"
+      need_deb_extractor
       mkdir -p "$deps/debs" "$sysroot"
       (cd "$deps/debs" && apt-get download libseat-dev libseat1 libinput-dev libdisplay-info-dev) >>"$log" 2>&1 \
         || die "ewm: apt-get download failed; run 'make deps'"
-      for p in "$deps/debs"/*.deb; do dpkg-deb -x "$p" "$sysroot"; done
+      for p in "$deps/debs"/*.deb; do extract_deb "$p" "$sysroot"; done
       for pc in "$sysroot"/usr/lib/x86_64-linux-gnu/pkgconfig/*.pc; do
         sed -i "s|^prefix=/usr\$|prefix=$sysroot/usr|" "$pc"
       done
@@ -419,12 +465,14 @@ build_ewm() {
         ln -sf /usr/lib/x86_64-linux-gnu/libdisplay-info.so.3 "$sysroot/usr/lib/x86_64-linux-gnu/libdisplay-info.so"
       [ -e /usr/lib/x86_64-linux-gnu/libinput.so.10 ] && \
         ln -sf /usr/lib/x86_64-linux-gnu/libinput.so.10 "$sysroot/usr/lib/x86_64-linux-gnu/libinput.so"
+      [ ! -e /usr/lib/x86_64-linux-gnu/libgbm.so ] && [ -e /usr/lib/x86_64-linux-gnu/libgbm.so.1 ] && \
+        ln -sf /usr/lib/x86_64-linux-gnu/libgbm.so.1 "$sysroot/usr/lib/x86_64-linux-gnu/libgbm.so"
     fi
     extra_pc="$sysroot/usr/lib/x86_64-linux-gnu/pkgconfig"
     extra_lib="$sysroot/usr/lib/x86_64-linux-gnu"
   fi
 
-  # Private Rust toolchain at the pinned version (never touches ~/.rustup or ~/.cargo).
+  # Private rustup toolchain at the pinned version (never touches ~/.rustup or ~/.cargo).
   local rust_bin="" tc
   for tc in "$deps"/rustup/toolchains/*/bin; do
     [ -x "$tc/rustc" ] && "$tc/rustc" --version 2>/dev/null | grep -q "^rustc $RUST_TOOLCHAIN " && { rust_bin="$tc"; break; }
@@ -522,6 +570,7 @@ build_exwm() {
     (package-install-file (expand-file-name (concat p ".tar") (getenv "ECEF_DL")))))' >>"$log" 2>&1 \
     || die "exwm: package install failed (see $log)"
   for p in "xelb-$XELB_VERSION" "exwm-$EXWM_VERSION"; do cp "$dl/$p.signed" "$ELPA_DIR/$p.signed"; done
+  gpgconf --homedir "$gh" --kill gpg-agent >/dev/null 2>&1 || true
 }
 
 manifest_exwm() {  # ACTION SECONDS
@@ -596,7 +645,7 @@ cmd_check() {
     echo "#  TEST ENVIRONMENT INCOMPLETE: ${bad[*]}"
     for v in "${bad[@]}"; do
       if [ "$v" = notk ]; then
-        echo "#    notk -> $(tier_of notk) suites run against an UNPINNED Emacs ($(notk_bin))"
+        echo "#    notk -> $(tier_of notk) suites run against an UNPINNED Emacs ($(effective_notk_bin))"
       else
         echo "#    $v -> $(tier_of "$v") suites will be SKIPPED"
       fi
