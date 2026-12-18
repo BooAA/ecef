@@ -1046,15 +1046,47 @@ An empty string restores the default User-Agent."
         (replace-regexp-in-string "%s" q tmpl t t)
       (concat tmpl q))))
 
+(defun ecef--ipv4-octets (host)
+  "Return a list of four octets if HOST is a dotted IPv4 address, else nil."
+  (when (and (stringp host)
+             (string-match
+              "\\`\\([0-9]+\\)\\.\\([0-9]+\\)\\.\\([0-9]+\\)\\.\\([0-9]+\\)\\'"
+              host))
+    (let ((octs (list (string-to-number (match-string 1 host))
+                      (string-to-number (match-string 2 host))
+                      (string-to-number (match-string 3 host))
+                      (string-to-number (match-string 4 host)))))
+      (when (cl-every (lambda (n) (and (>= n 0) (<= n 255))) octs)
+        octs))))
+
+(defun ecef--local-host-p (host)
+  "Return non-nil if HOST is a loopback, `.local', or RFC1918 LAN host."
+  (when (and (stringp host) (not (string-empty-p host)))
+    (let ((h (downcase host)))
+      (or (string= h "localhost")
+          (string-suffix-p ".localhost" h)
+          (string-suffix-p ".local" h)
+          (string= h "::1")
+          (string= h "[::1]")
+          (when-let* ((octs (ecef--ipv4-octets h)))
+            (let ((a (nth 0 octs))
+                  (b (nth 1 octs)))
+              (or (= a 127)
+                  (= a 10)
+                  (and (= a 192) (= b 168))
+                  (and (= a 172) (>= b 16) (<= b 31)))))))))
+
 (defun ecef--expand-url (input)
   "Expand user INPUT into a URL.
 Strings with an explicit scheme are returned unchanged.  Strings
 starting with \"KEYWORD QUERY\" matching `ecef-search-engines' expand
 to that search engine.  Strings without whitespace that look like a
-host or host:port get \"https://\" prepended.  Everything else is
+host or host:port get \"http://\" prepended for local/LAN hosts
+\(`ecef--local-host-p') and \"https://\" otherwise.  Everything else is
 turned into a search using `ecef-search-url', falling back to
 `eww-search-prefix' when `ecef-search-url' is nil."
-  (let ((s (string-trim input)))
+  (let ((s (string-trim input))
+        (case-fold-search t))
     (cond
      ((string-empty-p s) "about:blank")
      ((string-match-p "\\`[A-Za-z][A-Za-z0-9+.-]*:\\(//\\|[^0-9]\\)" s) s)
@@ -1068,7 +1100,9 @@ turned into a search using `ecef-search-url', falling back to
                (string-match-p "\\`[0-9]+\\(\\.[0-9]+\\)\\{3\\}\\(:[0-9]+\\)?\\(/.*\\)?\\'" s)
                (string-match-p "\\`\\[[^]]+\\]\\(:[0-9]+\\)?\\(/.*\\)?\\'" s)
                (string-match-p "\\`[^./][^/]*\\.[^./][^/]*\\(/.*\\)?\\'" s)))
-      (concat "https://" s))
+      (let ((host (and (string-match "\\`\\(\\[[^]]+\\]\\|[^:/]+\\)" s)
+                       (match-string 1 s))))
+        (concat (if (ecef--local-host-p host) "http://" "https://") s)))
      (t
       (ecef--format-search-url s)))))
 

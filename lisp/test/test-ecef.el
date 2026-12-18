@@ -71,17 +71,48 @@
                    '((501 3 0 "{\"url\":\"https://x\"}"))))
     (should (equal ecef--pipe-buf ""))))
 
+(ert-deftest ecef-test-local-host-p ()
+  "Test `ecef--local-host-p' classification for loopback, `.local', and RFC1918 hosts."
+  (dolist (h '("localhost" "LOCALHOST" "app.localhost" "dev.sub.localhost"
+               "127.0.0.1" "127.0.1.1" "127.255.255.254"
+               "::1" "[::1]"
+               "printer.local" "nas.local"
+               "10.0.0.1" "10.255.255.254"
+               "192.168.0.1" "192.168.1.42"
+               "172.16.0.1" "172.24.10.5" "172.31.255.254"))
+    (should (ecef--local-host-p h)))
+  (dolist (h '("example.com" "localhost.example.com" "local"
+               "172.15.0.1" "172.32.0.1" "192.169.1.1" "11.0.0.1"
+               "8.8.8.8" "127.999.0.1" "" nil))
+    (should-not (ecef--local-host-p h))))
+
 (ert-deftest ecef-test-expand-url ()
   "Test URL expansion vs search query fallback."
   (let ((ecef-search-url "https://duckduckgo.com/?q=%s"))
     (should (equal (ecef--expand-url "") "about:blank"))
     (should (equal (ecef--expand-url "https://example.com/a?b=1") "https://example.com/a?b=1"))
+    (should (equal (ecef--expand-url "https://localhost:3000/api") "https://localhost:3000/api"))
     (should (equal (ecef--expand-url "file:///tmp/test.html") "file:///tmp/test.html"))
     (should (equal (ecef--expand-url "about:blank") "about:blank"))
     (should (equal (ecef--expand-url "example.com") "https://example.com"))
     (should (equal (ecef--expand-url "sub.example.org/foo") "https://sub.example.org/foo"))
-    (should (equal (ecef--expand-url "localhost:8080/test") "https://localhost:8080/test"))
-    (should (equal (ecef--expand-url "127.0.0.1:9000") "https://127.0.0.1:9000"))
+    (should (equal (ecef--expand-url "8.8.8.8:8443") "https://8.8.8.8:8443"))
+    (should (equal (ecef--expand-url "172.15.0.1") "https://172.15.0.1"))
+    (should (equal (ecef--expand-url "172.32.0.1:8080") "https://172.32.0.1:8080"))
+    ;; Localhost and LAN hosts expand to http://
+    (should (equal (ecef--expand-url "localhost") "http://localhost"))
+    (should (equal (ecef--expand-url "localhost:3000") "http://localhost:3000"))
+    (should (equal (ecef--expand-url "localhost:8080/test") "http://localhost:8080/test"))
+    (should (equal (ecef--expand-url "app.localhost:5173/dev") "http://app.localhost:5173/dev"))
+    (should (equal (ecef--expand-url "127.0.0.1:8080") "http://127.0.0.1:8080"))
+    (should (equal (ecef--expand-url "127.0.0.1:9000") "http://127.0.0.1:9000"))
+    (should (equal (ecef--expand-url "127.1.2.3:8000") "http://127.1.2.3:8000"))
+    (should (equal (ecef--expand-url "[::1]:8080") "http://[::1]:8080"))
+    (should (equal (ecef--expand-url "printer.local") "http://printer.local"))
+    (should (equal (ecef--expand-url "192.168.1.1") "http://192.168.1.1"))
+    (should (equal (ecef--expand-url "10.0.0.5:3000/status") "http://10.0.0.5:3000/status"))
+    (should (equal (ecef--expand-url "172.16.0.1:9090") "http://172.16.0.1:9090"))
+    (should (equal (ecef--expand-url "172.31.255.1") "http://172.31.255.1"))
     (should (equal (ecef--expand-url "emacs browser")
                    "https://duckduckgo.com/?q=emacs+browser"))
     (should (equal (ecef--expand-url "emacs")
@@ -469,6 +500,8 @@
         (ecef-host-args nil)
         (ecef-embed-mode 'reparent)
         (ecef-permission-memory nil)
+        (ecef-permission-file nil)
+        (ecef--permissions-loaded t)
         (ecef--downloads nil)
         (seen-echoes nil)
         (orig-dispatch (symbol-function 'ecef--dispatch)))

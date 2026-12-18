@@ -385,7 +385,10 @@ searches GitHub.
 @item
 Strings without whitespace that look like a hostname, @samp{localhost},
 an IPv4/IPv6 address, or @samp{@var{host}:@var{port}} automatically get
-@samp{https://} prepended.
+@samp{http://} prepended for local and LAN hosts (@samp{localhost},
+@samp{*.localhost}, @samp{127.0.0.0/8}, @samp{[::1]}, @samp{*.local}, and
+RFC1918 private addresses @samp{10.x}, @samp{172.16--31.x},
+@samp{192.168.x}) and @samp{https://} otherwise.
 @item
 All other input is formatted as a search query using
 @code{ecef-search-url} (falling back to @code{eww-search-prefix} if
