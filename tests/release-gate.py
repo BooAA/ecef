@@ -724,7 +724,7 @@ def run_p1_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
     if ceftests_sh.is_file():
         log_cef = logs_dir / "ceftests.log"
         cef_out = scratch_dir / "p1-ceftests"
-        cef_disp = args.displays[0] if args.displays else ":190"
+        cef_disp = args.displays.split()[0] if args.displays and args.displays.split() else ":190"
         if args.profile == "full":
             cef_cmd = ["bash", str(ceftests_sh), "--display", cef_disp, "--out", str(cef_out)]
             print(f"  [P1] ceftests (Alloy non-OSR on {cef_disp})...", flush=True)
@@ -742,7 +742,7 @@ def run_p1_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
     dist_smoke_py = SCRIPT_DIR / "test_dist_smoke.py"
     if dist_smoke_py.is_file():
         log_ds = logs_dir / "dist-smoke.log"
-        ds_disp = args.displays[0] if args.displays else ":190"
+        ds_disp = args.displays.split()[0] if args.displays and args.displays.split() else ":190"
         if args.profile == "full":
             ds_cmd = [
                 "python3", str(dist_smoke_py),
