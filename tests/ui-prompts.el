@@ -111,6 +111,7 @@ https_srv.serve_forever()
 (defvar ecef-test--uip-pw-ans "s3cr3t")
 (defvar ecef-test--uip-yn-ans nil)
 (defvar ecef-test--uip-yn-count 0)
+(defvar ecef-test--uip-yn-last-prompt "")
 (defvar ecef-test--uip-rf-ans nil)
 (defvar ecef-test--uip-rf-quit nil)
 
@@ -120,8 +121,9 @@ https_srv.serve_forever()
 (advice-add 'read-passwd :override
             (lambda (_p &rest _) ecef-test--uip-pw-ans))
 (advice-add 'yes-or-no-p :override
-            (lambda (_p)
-              (setq ecef-test--uip-yn-count (1+ ecef-test--uip-yn-count))
+            (lambda (p)
+              (setq ecef-test--uip-yn-count (1+ ecef-test--uip-yn-count)
+                    ecef-test--uip-yn-last-prompt p)
               ecef-test--uip-yn-ans))
 (advice-add 'read-file-name :override
             (lambda (_p &rest _)
@@ -216,10 +218,16 @@ https_srv.serve_forever()
                 (ecef-test-report "uip-tls-cert-reject"
                                   (and req failed
                                        (> ecef-test--uip-yn-count 0)
+                                       (string-match-p "ERR_CERT_AUTHORITY_INVALID" ecef-test--uip-yn-last-prompt)
+                                       (string-match-p "CN=127\\.0\\.0\\.1" ecef-test--uip-yn-last-prompt)
+                                       (string-match-p "Issuer=" ecef-test--uip-yn-last-prompt)
+                                       (string-match-p "Expires=" ecef-test--uip-yn-last-prompt)
+                                       (string-match-p "this session only" ecef-test--uip-yn-last-prompt)
                                        (not (buffer-local-value 'ecef--cert-overridden buf)))
-                                  (format "req=%S failed=%S yn=%d overridden=%S"
+                                  (format "req=%S failed=%S yn=%d overridden=%S prompt=%S"
                                           (and req t) (and failed t) ecef-test--uip-yn-count
-                                          (buffer-local-value 'ecef--cert-overridden buf)))))
+                                          (buffer-local-value 'ecef--cert-overridden buf)
+                                          ecef-test--uip-yn-last-prompt))))
 
             ;; 4. TLS cert error: accept loads page and displays [insecure] in mode-line
             (setq ecef-test--uip-yn-ans t
@@ -267,7 +275,7 @@ https_srv.serve_forever()
             (setq ecef-test--uip-yn-count 0)
             (ecef-test-js
              vid
-             (format "(function(){window.__subRes='pending';var i=new Image();i.onload=function(){window.__subRes='ok';};i.onerror=function(){window.__subRes='err';};i.src='https://localhost:%d/pixel.png';})()" https-port)
+             (format "(function(){window.__subRes='pending';var i=new Image();i.onload=function(){window.__subRes='ok';};i.onerror=function(){window.__subRes='err';};i.src='https://localhost:%d/pixel.png';var f=document.createElement('iframe');f.src='https://localhost:%d/tls.html';document.body.appendChild(f);})()" https-port https-port)
              0)
             (let ((sub (ecef-test-await
                         (let ((r (ecef-test-js vid "window.__subRes" 0)))
@@ -302,24 +310,24 @@ https_srv.serve_forever()
               ;; 7b. Accept
               (setq ecef-test--uip-rf-quit nil
                     ecef-test--uip-rf-ans ecef-test-uip-upload)
-              (let ((t7 (float-time)))
+              (let ((t7 (float-time))
+                    (req nil)
+                    (fc nil))
                 (ecef-test-xdotool "mousemove" "--sync" (number-to-string cx) (number-to-string cy) "click" "1")
-                (let ((req (ecef-test-await
-                            (ecef-test-find-event ecef--evt-ui-request t7 vid
-                                                 (lambda (d) (equal (plist-get d :kind) "file_dialog")))
-                            8))
-                      (fc (ecef-test-await
-                           (let ((v (ecef-test-js vid "window.__fileContent" 0)))
-                             (and (equal v "ECEF_UPLOAD_DATA_42") v))
-                           8)))
+                (setq req (ecef-test-await
+                           (ecef-test-find-event ecef--evt-ui-request t7 vid
+                                                (lambda (d) (equal (plist-get d :kind) "file_dialog")))
+                           8))
+                (setq fc (ecef-test-await
+                          (let ((v (ecef-test-js vid "window.__fileContent" 0)))
+                            (and (equal v "ECEF_UPLOAD_DATA_42") v))
+                          8))
+                (let ((fname (ecef-test-js vid "document.getElementById('fileinp').files[0] && document.getElementById('fileinp').files[0].name" 0)))
                   (ecef-test-report "uip-file-chooser-accept"
                                     (and req
-                                         (equal (ecef-test-js vid "document.getElementById('fileinp').files[0].name" 0)
-                                                "upload-sample.txt")
+                                         (equal fname "upload-sample.txt")
                                          (equal fc "ECEF_UPLOAD_DATA_42"))
                                     (format "req=%S name=%S content=%S"
-                                            (and req t)
-                                            (ecef-test-js vid "document.getElementById('fileinp').files[0] && document.getElementById('fileinp').files[0].name" 0)
-                                            fc)))))))))))
+                                            (and req t) fname fc)))))))))))
 
 ;;; ui-prompts.el ends here

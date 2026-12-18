@@ -2950,14 +2950,35 @@ Return the number of revoked entries."
               (pass (read-passwd (format "Password for %s@%s: " user host))))
          (cons t (list :user user :password pass)))))))
 
-(defun ecef--cert-prompt (buf url desc)
+(defun ecef--cert-prompt (buf url desc &optional data)
   "Format the TLS certificate prompt string for BUF, URL, and DESC.
-When BUF is not the buffer in the selected window, include BUF's name."
-  (if (and (buffer-live-p buf)
-           (not (eq buf (window-buffer (selected-window)))))
-      (format "[Background tab %s] TLS certificate error on %s (%s).  Proceed anyway? "
-              (buffer-name buf) url desc)
-    (format "TLS certificate error on %s (%s).  Proceed anyway? " url desc)))
+When DATA is non-nil, include error name, subject CN, issuer, expiry
+date, and self-signed status.  When BUF is not the buffer in the
+selected window, include BUF's name."
+  (let* ((err-name (or (plist-get data :error_name) desc "certificate error"))
+         (cn (plist-get data :subject_cn))
+         (issuer (plist-get data :issuer))
+         (valid-to (plist-get data :valid_to))
+         (self-signed (plist-get data :self_signed))
+         (details nil))
+    (when (and (stringp cn) (not (string-empty-p cn)))
+      (push (format "CN=%s" cn) details))
+    (when (and (stringp issuer) (not (string-empty-p issuer)))
+      (push (format "Issuer=%s" issuer) details))
+    (when (and (stringp valid-to) (not (string-empty-p valid-to)))
+      (push (format "Expires=%s" valid-to) details))
+    (when self-signed
+      (push "self-signed" details))
+    (let* ((detail-str (if details
+                           (format "%s; %s" err-name
+                                   (mapconcat #'identity (nreverse details) ", "))
+                         err-name))
+           (prefix (if (and (buffer-live-p buf)
+                            (not (eq buf (window-buffer (selected-window)))))
+                       (format "[Background tab %s] " (buffer-name buf))
+                     "")))
+      (format "%sTLS certificate error on %s (%s).  Proceed anyway (this session only)? "
+              prefix url detail-str))))
 
 (defun ecef--handle-cert (view-id serial buf data)
   "Handle a certificate error `cert' `UI_REQUEST' DATA for VIEW-ID and SERIAL.
@@ -2976,7 +2997,7 @@ prompting; main-frame errors prompt in BUF."
         (ecef--ui-ask
          view-id serial buf
          (lambda ()
-           (let ((ok (yes-or-no-p (ecef--cert-prompt buf url desc))))
+           (let ((ok (yes-or-no-p (ecef--cert-prompt buf url desc data))))
              (when ok
                (setq ecef--cert-overridden (or (and (stringp raw-url) raw-url) t))
                (force-mode-line-update))

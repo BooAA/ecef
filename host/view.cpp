@@ -10,11 +10,13 @@
 
 #include "include/cef_devtools_message_observer.h"
 #include "include/cef_parser.h"
+#include "include/cef_x509_certificate.h"
 #include "include/views/cef_browser_view_delegate.h"
 #include "include/views/cef_display.h"
 #include "include/views/cef_window_delegate.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <csignal>
 #include <cstdio>
@@ -45,6 +47,65 @@ std::string extractLowerHost(const std::string &url)
     CefURLParts parts;
     if (!CefParseURL(url, parts)) return {};
     return asciiToLower(CefString(&parts.host).ToString());
+}
+
+std::string extractUrlScheme(const std::string &url)
+{
+    const size_t colon = url.find(':');
+    if (colon == std::string::npos || colon == 0) return {};
+    for (size_t i = 0; i < colon; ++i) {
+        const unsigned char c = static_cast<unsigned char>(url[i]);
+        if (i == 0) {
+            if (!std::isalpha(c)) return {};
+        } else if (!std::isalnum(c) && c != '+' && c != '-' && c != '.') {
+            return {};
+        }
+    }
+    return asciiToLower(url.substr(0, colon));
+}
+
+bool isInternalBrowserScheme(const std::string &scheme)
+{
+    if (scheme.empty()) return true;
+    static const char *const kAllowed[] = {
+        "http", "https", "file", "about", "data", "blob", "javascript",
+        "chrome", "chrome-extension", "chrome-untrusted", "chrome-error",
+        "devtools", "view-source", "ws", "wss"
+    };
+    for (const char *s : kAllowed) {
+        if (scheme == s) return true;
+    }
+    return false;
+}
+
+std::string certErrorName(cef_errorcode_t code)
+{
+    switch (code) {
+    case ERR_CERT_COMMON_NAME_INVALID: return "ERR_CERT_COMMON_NAME_INVALID";
+    case ERR_CERT_DATE_INVALID: return "ERR_CERT_DATE_INVALID";
+    case ERR_CERT_AUTHORITY_INVALID: return "ERR_CERT_AUTHORITY_INVALID";
+    case ERR_CERT_CONTAINS_ERRORS: return "ERR_CERT_CONTAINS_ERRORS";
+    case ERR_CERT_NO_REVOCATION_MECHANISM: return "ERR_CERT_NO_REVOCATION_MECHANISM";
+    case ERR_CERT_UNABLE_TO_CHECK_REVOCATION: return "ERR_CERT_UNABLE_TO_CHECK_REVOCATION";
+    case ERR_CERT_REVOKED: return "ERR_CERT_REVOKED";
+    case ERR_CERT_INVALID: return "ERR_CERT_INVALID";
+    case ERR_CERT_WEAK_SIGNATURE_ALGORITHM: return "ERR_CERT_WEAK_SIGNATURE_ALGORITHM";
+    case ERR_CERT_NON_UNIQUE_NAME: return "ERR_CERT_NON_UNIQUE_NAME";
+    case ERR_CERT_WEAK_KEY: return "ERR_CERT_WEAK_KEY";
+    case ERR_CERT_NAME_CONSTRAINT_VIOLATION: return "ERR_CERT_NAME_CONSTRAINT_VIOLATION";
+    case ERR_CERT_VALIDITY_TOO_LONG: return "ERR_CERT_VALIDITY_TOO_LONG";
+    default: return "SSL_ERROR_" + std::to_string(static_cast<int>(code));
+    }
+}
+
+std::string formatIsoDate(const CefBaseTime &bt)
+{
+    if (bt.val == 0) return {};
+    cef_time_t t{};
+    if (!cef_time_from_basetime(bt, &t) || t.year <= 0) return {};
+    char buf[32]{};
+    std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d", t.year, t.month, t.day_of_month);
+    return std::string(buf);
 }
 
 std::string generateBridgeToken()
@@ -346,6 +407,7 @@ bool View::init(const std::string &initialUrl, const InitialPlacement &placement
     // to initialUrl after Emulation.setScriptExecutionDisabled(true) applies.
     browserSettings.javascript = STATE_ENABLED;
     std::string url = initialUrl.empty() ? "about:blank" : initialUrl;
+    lastMainFrameNavUrl_ = initialUrl;
     if (!jsEnabled_ && !initialUrl.empty()) {
         pendingUrl_ = initialUrl;
         url = "about:blank";
@@ -1137,6 +1199,7 @@ void View::setFocus(bool focused, bool returnFocus, uint32_t serial)
 void View::loadUrl(const std::string &url)
 {
     if (destroying_) return;
+    lastMainFrameNavUrl_ = url;
     if (!browser_ || !browser_->GetMainFrame()) {
         pendingUrl_ = url;
         return;
@@ -3484,20 +3547,57 @@ bool View::GetAuthCredentials(CefRefPtr<CefBrowser> /*browser*/,
     return true;
 }
 
-bool View::OnCertificateError(CefRefPtr<CefBrowser> /*browser*/,
+bool View::OnCertificateError(CefRefPtr<CefBrowser> browser,
                               cef_errorcode_t cert_error,
                               const CefString &request_url,
-                              CefRefPtr<CefSSLInfo> /*ssl_info*/,
+                              CefRefPtr<CefSSLInfo> ssl_info,
                               CefRefPtr<CefCallback> callback)
 {
     if (destroying_ || !host_) return false;
+    const std::string reqUrl = request_url.ToString();
+    const bool isMain = (!lastMainFrameNavUrl_.empty() && reqUrl == lastMainFrameNavUrl_) ||
+                        (browser && browser->GetMainFrame() &&
+                         browser->GetMainFrame()->GetURL().ToString().empty());
+    const std::string errName = certErrorName(cert_error);
+
+    std::string subjectCn;
+    std::string issuer;
+    std::string validFrom;
+    std::string validTo;
+    bool selfSigned = false;
+    if (CefRefPtr<CefX509Certificate> cert = ssl_info ? ssl_info->GetX509Certificate() : nullptr) {
+        if (CefRefPtr<CefX509CertPrincipal> subj = cert->GetSubject()) {
+            subjectCn = subj->GetCommonName().ToString();
+            if (subjectCn.empty()) subjectCn = subj->GetDisplayName().ToString();
+        }
+        if (CefRefPtr<CefX509CertPrincipal> iss = cert->GetIssuer()) {
+            issuer = iss->GetDisplayName().ToString();
+            if (issuer.empty()) issuer = iss->GetCommonName().ToString();
+        }
+        validFrom = formatIsoDate(cert->GetValidStart());
+        validTo = formatIsoDate(cert->GetValidExpiry());
+        selfSigned = (cert->GetIssuerChainSize() == 0);
+    }
+
+    std::string desc = errName;
+    if (!subjectCn.empty()) {
+        desc += " (CN=" + subjectCn + ")";
+    }
+
     uint32_t serial = host_->allocSerial();
     pendingCerts_[serial] = callback;
     auto d = CefDictionaryValue::Create();
     d->SetString("kind", "cert");
-    d->SetString("url", request_url.ToString());
-    d->SetString("description", "SSL error " + std::to_string(static_cast<int>(cert_error)));
-    d->SetBool("is_main_frame", true);
+    d->SetString("url", reqUrl);
+    d->SetString("error_name", errName);
+    d->SetInt("error_code", static_cast<int>(cert_error));
+    d->SetString("subject_cn", subjectCn);
+    d->SetString("issuer", issuer);
+    d->SetString("valid_from", validFrom);
+    d->SetString("valid_to", validTo);
+    d->SetBool("self_signed", selfSigned);
+    d->SetString("description", desc);
+    d->SetBool("is_main_frame", isMain);
     host_->ipc()->sendDict(ECEF_EVT_UI_REQUEST, id_, serial, d, ECEF_FLAG_ESSENTIAL);
     return true;
 }
