@@ -118,6 +118,44 @@ class DocDevTest(unittest.TestCase):
             self.assertEqual(res.stderr.strip(), "", f"makeinfo warnings on ecef-dev:\n{res.stderr}")
             self.assertTrue(out_info.is_file())
 
+    def test_dev_texi_up_to_date(self) -> None:
+        dev_texi = DOC_DIR / "ecef-dev.texi"
+        if not dev_texi.is_file():
+            return
+        on_disk = dev_texi.read_text(encoding="utf-8")
+
+        # Always verify key version/CEF/node markers even without pandoc.
+        entries = build_dev_texi.parse_nodes_file(DOC_DIR / "ecef-dev-nodes.txt")
+        for entry in entries:
+            if entry["kind"] != "top":
+                self.assertTrue(
+                    f"@node {entry['node']}" in on_disk,
+                    f"doc/ecef-dev.texi is missing @node {entry['node']}; run 'make info'",
+                )
+        perf_md = (DOCS_DIR / "performance.md").read_text(encoding="utf-8")
+        m_cef = re.search(r"\b(\d+\.\d+\.\d+\+g[0-9a-f]+\+chromium-\d+\.\d+\.\d+\.\d+)\b", perf_md)
+        if m_cef:
+            self.assertTrue(
+                m_cef.group(1) in on_disk,
+                f"doc/ecef-dev.texi is missing CEF version {m_cef.group(1)} from docs/performance.md; run 'make info'",
+            )
+        m_ps = re.search(r"patch_set\s+([0-9a-f]{16})", perf_md)
+        if m_ps:
+            self.assertTrue(
+                m_ps.group(1) in on_disk,
+                f"doc/ecef-dev.texi is missing patch_set {m_ps.group(1)} from docs/performance.md; run 'make info'",
+            )
+
+        # When pandoc is available, require exact byte-for-byte freshness.
+        if shutil.which("pandoc"):
+            with tempfile.TemporaryDirectory() as tmp:
+                fresh = Path(tmp) / "ecef-dev.texi"
+                build_dev_texi.build_dev_texi(REPO_ROOT, DOC_DIR / "ecef-dev-nodes.txt", fresh)
+                self.assertTrue(
+                    on_disk == fresh.read_text(encoding="utf-8"),
+                    "doc/ecef-dev.texi is stale vs docs/*.md; run 'make info' to regenerate",
+                )
+
     def test_diagrams_up_to_date(self) -> None:
         diagrams_dir = DOCS_DIR / "diagrams"
         self.assertTrue(diagrams_dir.is_dir(), f"Missing {diagrams_dir}")

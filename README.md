@@ -87,7 +87,7 @@ Plain `make` never invokes `sudo`. To reuse an existing matching CEF build, pass
    ![Link hints active over the GNU Emacs website with minibuffer prompt](docs/screenshots/ecef-hints.png)
 4. **Type into a web form:** Type `i` (`ecef-insert-mode`) or click an input box on the page. The mode line displays `[INS]`, meaning keystrokes now go to the web page. Type your text, then press `C-g` or `<escape>` to return to normal mode. `M-x` and `C-x` always reach Emacs even while in insert mode.
 5. **Copy text without the mouse:** Type `v` (`ecef-caret-mode`) to place a keyboard caret in the page. Move with `h`/`j`/`k`/`l` or `w`/`b`, press `v` to begin selecting, and press `y` (`ecef-caret-yank`) to copy the selection into the Emacs kill ring.
-6. **Switch buffers and split windows:** Use `C-x 3` to view code beside the web page, `C-x b` to switch away, and `x` (`ecef-close`) when you are done with the buffer.
+6. **Switch buffers and split windows:** Use `C-x 3` to view code beside the web page, `C-x b` to switch away, and `x` (`ecef-close`) when you are done with the buffer (closing an `ecef` buffer discards unsaved page state without a prompt).
 
 ---
 
@@ -115,7 +115,7 @@ In Emacs notation, `C-` means Control, `M-` means Alt/Meta, and `S-` means Shift
 | `r` | `ecef-reload` | Reload the current page |
 | `y y` / `M-w` / `C-y` | `ecef-copy-url` / `ecef-copy-selection` / `ecef-yank` | Copy URL / copy selection / paste |
 | `+` / `-` / `=` | `ecef-zoom-in` / `ecef-zoom-out` / `ecef-zoom-reset` | Zoom in, out, or reset |
-| `J` / `K` / `x` | `ecef-previous-buffer` / `ecef-next-buffer` / `ecef-close` | Cycle `ecef` buffers / close current buffer |
+| `J` / `K` / `x` | `ecef-previous-buffer` / `ecef-next-buffer` / `ecef-close` | Cycle `ecef` buffers / close current buffer (discards unsaved state without a prompt) |
 
 All normal-mode bindings live in `ecef-page-mode-map` (and caret-mode bindings in `ecef-caret-mode-map`), so you can rebind them with `define-key` or `keymap-set` like any other Emacs mode. Standard Emacs navigation keys (`C-n`/`C-p`, `C-v`/`M-v`, `M-<`/`M->`, `C-s`, `M-w`, `C-y`) and mouse Back/Forward buttons (`[mouse-8]`/`[mouse-9]`) work alongside the single-letter defaults (`j`/`k`, `f`, `v`, `y`).
 

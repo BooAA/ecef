@@ -52,7 +52,7 @@ CMakeLists.txt            Top-level CMake + BUILD-MANIFEST parity check
 protocol/ecef_proto.h     Shared C11/C++20 16-byte LE wire framing + constants
 protocol/PROTOCOL.md      Wire protocol specification
 module/ecef-module.c      Pure C11 Emacs dynamic module (epoll/pidfd/timerfd)
-host/                     C++20 ecef-host + ecef-helper (CEF 158 Alloy/Views)
+host/                     C++20 ecef-host + ecef-helper (CEF 160 Alloy/Views)
   chromium_flags.h        Default Chromium switches (unit-tested)
   xcb_filter.cpp          XCB + GtkIMContext interposition (X11)
   x11_embed.{h,cpp}       X11 container/parking/reparent/XSETTINGS
@@ -82,7 +82,7 @@ Configurable env vars: `CEF_ROOT`, `CEF_WORK` (`~/cef-build`), `BUILD_DIR` (`bui
 |---|---|---|
 | `make` | Incremental build of `ecef-module.so`, `ecef-host`, `ecef-helper` (or no-op in matching tarball) | 2–15 s (incremental) |
 | `make cef-args` | Checkout + patches + `gn gen` dry run | 1–5 min |
-| `make cef` | Full from-source CEF 158 release build | ~3 h (96-core) |
+| `make cef` | Full from-source CEF 160 release build | ~3 h (96-core) |
 | `make lint` | Byte-compile `lisp/` & `tests/` (`error-on-warn`) + `checkdoc` | ~3 s |
 | `make info` | Build `doc/ecef.info` + `doc/ecef-dev.info` + `doc/dir` | ~3 s |
 | `make docs` | Render `docs/diagrams/*.dot` (SVG + PNG) + build Info manuals | ~4 s |

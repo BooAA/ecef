@@ -553,7 +553,9 @@ Press @kbd{+} or @kbd{z i} (@code{ecef-zoom-in}), @kbd{-} or @kbd{z o}
 To cycle among open @code{ecef} buffers (ordered oldest first), press
 @kbd{J} or @kbd{g T} (@code{ecef-previous-buffer}) and @kbd{K} or
 @kbd{g t} (@code{ecef-next-buffer}).  Press @kbd{x} (@code{ecef-close})
-to kill the current buffer immediately without a confirmation prompt.
+to kill the current buffer immediately without a confirmation prompt
+(closing an @code{ecef} buffer discards unsaved page state without a
+prompt).
 
 @node Link Hints and Caret Mode
 @chapter Link Hints, Caret Mode, and Copying
@@ -1830,7 +1832,8 @@ Switch to the @var{n}th next live @code{ecef} buffer (oldest-first order).
 @deffn Command ecef-close
 @kindex x
 Kill the current @code{ecef} buffer immediately without asking for
-confirmation.
+confirmation; closing an @code{ecef} buffer discards unsaved page state
+without a prompt.
 @end deffn
 
 @node Mode and Focus Commands
