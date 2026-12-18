@@ -1530,6 +1530,10 @@ void View::click(double x, double y, int button)
     CefBrowserHost::MouseButtonType btn = MBT_LEFT;
     if (button == 2) btn = MBT_MIDDLE;
     else if (button == 3) btn = MBT_RIGHT;
+    // Position the pointer first so Chromium updates hover/hit-test state at
+    // (ev.x, ev.y) before synthesizing the press/release pair (prevents missed
+    // clicks right after navigation before any real pointer motion).
+    browser_->GetHost()->SendMouseMoveEvent(ev, false);
     browser_->GetHost()->SendMouseClickEvent(ev, btn, false, 1);
     browser_->GetHost()->SendMouseClickEvent(ev, btn, true, 1);
 }

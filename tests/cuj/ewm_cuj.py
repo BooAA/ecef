@@ -297,6 +297,20 @@ class EwmSession:
             else:
                 matched = bool(st.get("url", "") and (url.split("?")[0] in st.get("url", "") or st.get("title", "")))
             if matched and self.js(commit_js, timeout=2.0) is True:
+                # Wait for 2 requestAnimationFrame ticks so Blink/Viz commits a
+                # compositor frame + HitTestData before synthetic clicks run
+                # (prevents cuj12 mic=idle missed click right after readyState).
+                self.js(
+                    "(function(){ window.__cujRafDone = false; "
+                    "requestAnimationFrame(function(){ requestAnimationFrame(function(){ window.__cujRafDone = true; }); }); "
+                    "return true; })()",
+                    timeout=2.0,
+                )
+                raf_deadline = min(deadline, time.monotonic() + 2.0)
+                while time.monotonic() < raf_deadline:
+                    if self.js("Boolean(window.__cujRafDone)", timeout=1.0) is True:
+                        break
+                    time.sleep(0.05)
                 return True
             time.sleep(0.12)
         return False
