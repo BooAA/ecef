@@ -249,5 +249,40 @@
       (let ((ecef-enable-geolocation t))
         (should (member "--enable-geolocation" (ecef--host-start-args)))))))
 
+(ert-deftest ecef-test-customize-keys-syncs-immediately ()
+  "Customizing `ecef-unfocus-keys' or `ecef-forward-keys' pushes keys via `ecef--send-keys'."
+  (let ((orig-unfocus (default-value 'ecef-unfocus-keys))
+        (orig-forward (default-value 'ecef-forward-keys))
+        (sent nil))
+    (unwind-protect
+        (progn
+          ;; Safe when module is unbound (host not started yet)
+          (should-not (fboundp 'ecef-module-send))
+          (customize-set-variable 'ecef-unfocus-keys '("C-g"))
+          (should (equal ecef-unfocus-keys '("C-g")))
+          ;; Pushes updated keys immediately when module is available
+          (cl-letf (((symbol-function 'ecef-module-send)
+                     (lambda (vid type json &optional _ser _flags)
+                       (push (list vid type (json-parse-string json :object-type 'plist
+                                                              :array-type 'list))
+                             sent)
+                       t)))
+            (setq sent nil)
+            (customize-set-variable 'ecef-unfocus-keys '("C-g" "C-]"))
+            (should (= (length sent) 1))
+            (should (= (nth 1 (car sent)) ecef--cmd-set-keys))
+            (should (equal (plist-get (nth 2 (car sent)) :unfocus)
+                           '((:key "C-g") (:key "C-]"))))
+            (setq sent nil)
+            (customize-set-variable 'ecef-forward-keys '("M-x" "C-x" "M-g"))
+            (should (= (length sent) 1))
+            (should (= (nth 1 (car sent)) ecef--cmd-set-keys))
+            (should (equal (plist-get (nth 2 (car sent)) :forward)
+                           '((:key "M-x") (:key "C-x") (:key "M-g"))))))
+      (set-default 'ecef-unfocus-keys orig-unfocus)
+      (set-default 'ecef-forward-keys orig-forward)
+      (when (fboundp 'ecef--ewm-rebuild-insert-map)
+        (ecef--ewm-rebuild-insert-map)))))
+
 (provide 'test-ecef-settings)
 ;;; test-ecef-settings.el ends here

@@ -525,11 +525,19 @@ Plain `<escape>' is forwarded to the page when fullscreen or when the
 page has an open modal dialog, menu, combobox, or popover; `C-g'
 always returns focus immediately."
   :type '(repeat string)
+  :set (lambda (sym val)
+         (set-default sym val)
+         (when (fboundp 'ecef--send-keys)
+           (ecef--send-keys)))
   :group 'ecef)
 
 (defcustom ecef-forward-keys '("M-x" "C-x")
   "Keys in `kbd' syntax that leave insert mode and are replayed in Emacs."
   :type '(repeat string)
+  :set (lambda (sym val)
+         (set-default sym val)
+         (when (fboundp 'ecef--send-keys)
+           (ecef--send-keys)))
   :group 'ecef)
 
 (defcustom ecef-insert-mode-lighter "[INS]"
@@ -1923,6 +1931,7 @@ KEEP-WINDOWS is passed to `ecef--restore-fullscreen'."
                                    '(fullscreen width height left top
                                      menu-bar-lines tool-bar-lines
                                      left-fringe right-fringe
+                                     internal-border-width
                                      vertical-scroll-bars horizontal-scroll-bars))))
               (setq ecef--fullscreen-state
                     (list frame (current-window-configuration frame) params
@@ -1931,10 +1940,14 @@ KEEP-WINDOWS is passed to `ecef--restore-fullscreen'."
               (ecef--cancel-frame-restore frame)
               (ignore-errors (delete-other-windows win))
               (setq-local mode-line-format nil)
+              ;; Zero `internal-border-width' as well as bars/fringes so
+              ;; `frame-inner-width'/`frame-inner-height' cover the entire
+              ;; display with no 1px Emacs frame border strip around the view.
               (ignore-errors
                 (modify-frame-parameters
                  frame '((fullscreen . fullboth) (menu-bar-lines . 0)
                          (tool-bar-lines . 0) (left-fringe . 0) (right-fringe . 0)
+                         (internal-border-width . 0)
                          (vertical-scroll-bars . nil) (horizontal-scroll-bars . nil))))
               (force-mode-line-update)
               (ecef--schedule-place)))))
