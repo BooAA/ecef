@@ -98,6 +98,7 @@ Official Linux CEF builds set `use_partition_alloc_as_malloc=false` (so `libcef.
   2. Adding a restricted 293-symbol version script plus `-Wl,-Bsymbolic-functions` (verified 0 self-referential allocator `R_X86_64_JUMP_SLOT`s by disassembly) eliminated the scroll-CPU PLT regression (`7.42%` vs `7.42%`), but a 7-pair interleaved quiet A/B still regressed every throughput and latency metric: MotionMark -5.9% (0/7 wins), JetStream -4.4% (0/7 wins), Speedometer 3.1 -3.4% (1/7 wins), cold startup +5.3% (644.8 -> 679.2 ms), warm first paint +20.2% (44.65 -> 53.67 ms), and 720p video CPU +8.8% (11.34% -> 12.34%).
   3. Disassembly of `PartitionRoot::Alloc` and `FreeInUnknownRoot` revealed the root cause: on Linux `x86_64`, `PA_CONFIG_THREAD_LOCAL_TLS() == 0`, so every `malloc`/`free` calls `pthread_getspecific@plt` plus stack canary, freelist XOR checks, and browser-main `SchedulerLoopQuarantine` zapping, whereas glibc's `__libc_malloc` uses a single `%fs:` initial-exec TLS tcache lookup.
   4. Once `fontconfig` `cache-12` persisted across launches (ADR-009), glibc's browser-only PSS dropped from 380.8 to 351.1 MB (1 view) and 416.7 to 389.7 MB (5 views), leaving PA-E with only a -2.1 MB (-0.5%) memory edge — nowhere near justifying the regressions, extra `BUILD.gn`/version-script patch, and dual CEF builds (non-PA is still required for ASan/TSan).
+  5. Re-tested PA-E + `-Wl,-Bsymbolic-functions` *after* adopting `--lto-O2` (ADR-014) in a 7-pair interleaved quiet A/B: still regressed across all three throughput suites and 1-view idle PSS — Speedometer 3.1 -2.17% (`20.31 -> 19.87`, 0/7 wins), MotionMark -7.58% (`3551 -> 3281`, 1/7 wins), JetStream -3.55% (`624.1 -> 601.9`, 1/7 wins), and 1-view idle browser PSS +4.15 MiB (0/7 wins). Disassembly confirmed `__libc_malloc` still dispatches indirectly through `allocator_shim::internal::g_chain_head` and `PA_CONFIG(THREAD_LOCAL_TLS)` remains off in `-fPIC` shared libraries.
 
 **Evidence:** 7-pair `bench/bench-std.py`, 5-pair `bench/bench.py`, and `readelf -rW` / `objdump -d` audit.
 
@@ -195,3 +196,43 @@ Official Chromium builds apply `//build/config/compiler:thinlto_optimize_max` (`
 - Warm first paint: `43.57 -> 36.44 ms` (-16.4% — beats Chrome 159 `37.4 ms`)
 - Scroll / animation / 720p video CPU: -13.9% / -16.1% / -10.1%
 - 1-view / 5-view PSS: -9.7 / -9.2 MB
+
+---
+
+## ADR-015: Do not adopt CEF-native PGO or initial-exec TLS patches
+
+Profiling `ecef` against standalone Chrome on Speedometer 3.1 revealed why a residual throughput gap remained even after `--lto-O2` (ADR-014): `ecef` experienced +95.2% `iTLB-load-misses`, +75.0% `L1-icache-load-misses`, and a 4.25x wider hot-code `p10–p90` span (`212.2 MB` vs Chrome's `49.9 MB`, with 13.5% of cycles stranded in cold `.text`). Re-compiling hot Blink translation units with `-Wprofile-instr-out-of-date` showed that LLVM discarded upstream `chrome-linux-*.profdata` profiles on hundreds of hot Blink functions (`style_resolver.cc`: 27, `paint_property_tree_builder.cc`: 29, `element.cc`: 191) due to CFG hash mismatches between Chrome's executable build flags (`use_partition_alloc_as_malloc=true`, `blink_heap_inside_shared_library=false`, `is_cfi=true`) and shared `libcef.so`.
+
+**Decision:** Do not maintain a custom CEF-native PGO training pipeline (`chrome_pgo_phase=1 -> train -> phase=2`), and deprioritize the `-ftls-model=initial-exec` + inline Blink/V8 TLS experiment ("maybe later", not pursued now).
+
+**Rationale:**
+- *CEF-native PGO:* Training on synthetic benchmarks + scripted page loads is too workload-specific, adds a multi-stage build/train dependency to every CEF upgrade, and risks overfitting code layout to benchmark workloads rather than general browsing.
+- *Initial-exec TLS + inline Blink/V8 TLS:* Requires invasive patches across Chromium's `build/config/compiler/BUILD.gn`, Blink's `ThreadStateStorage`, and V8's `thread-local-storage.h` for a small, benchmark-driven gain (~1.5% Speedometer / ~3% MotionMark), while carrying `DT_NEEDED` static-TLS constraints.
+
+**Evidence:** `perf stat` / `perf record` renderer profiles on Speedometer 3.1, Clang `-Wprofile-instr-out-of-date` diagnostics on `style_resolver.cc` / `element.cc` / `paint_property_tree_builder.cc`, and 7-pair A/B measurements.
+
+---
+
+## ADR-016: Do not blanket-enable `fieldtrial_testing_config.json` features
+
+Official CEF builds set `disable_fieldtrial_testing_config=true`. We tested whether enabling 11 performance-related Finch features from Chromium's `fieldtrial_testing_config.json` (`Canvas2dDeferredFlush`, `DecodeScriptsInBlink`, `LazyParseInlineStyleSheets`, `ColorIdCssStyleSheetOptimization`, `ProcessHtmlDataImmediately`, `IncreasedCmdBufferParseSlice`, `V8Flag_turbolev`, `V8Flag_sparkplug_plus`, `V8Flag_homomorphic_ic`, `V8SideStepTransitions`, `V8PreconfigureOldGen`) closed the gap against Chrome.
+
+**Decision:** Keep default Chromium/CEF feature flags; do not adopt the Finch feature bundle.
+
+**Evidence:** 2-stage quiet interleaved A/B on `ecef` v1.0.0:
+- Stage 1 (all 11 features, 3 pairs): Speedometer 3.1 -0.48% (1/3 wins), MotionMark +3.90% median / -4.97% paired mean.
+- Stage 2 (Canvas/GPU subset `Canvas2dDeferredFlush,IncreasedCmdBufferParseSlice`, 7 pairs): MotionMark -1.63% (2/7 wins), JetStream +0.45% (3/7 wins), Speedometer 3.1 +1.89% median (`t=+1.73`, only `Charts-chartjs` moved; DOM/Style/Paint flat).
+
+---
+
+## ADR-017: Keep stock X11 VSync / BeginFrame pacing (no `--disable-gpu-vsync` or ANGLE override)
+
+Earlier live YouTube tests under composited `xfwm4` reported 57.0–57.9 Hz rAF vs Chrome's 59.5 Hz alongside `GetVSyncParametersIfAvailable() failed` lines in `ecef-host.log`.
+
+**Decision:** Do not add `--disable-gpu-vsync`, `--use-angle=gl-egl` (which breaks X11 VA-API), or any engine VSync patch. Keep live-network YouTube drop checks informational and gate video pacing on hermetic local 1080p60 playback (`tests/video_pacing_test.py`).
+
+**Evidence:** 120 fps barcode-decoded `x11grab` video A/B and clean 1080p60 H.264 playback on composited and uncomposited `xfwm4` and bare Xorg:
+- Composited `xfwm4`: `ecef` 59.93 Hz rAF / 59.794 Hz on-screen (`adv_p99 = 16.715 ms`, 0 skipped) vs Chrome 159 60.06 Hz / 59.944 Hz (`adv_p99 = 16.688 ms`, 0 skipped).
+- Uncomposited `xfwm4`: `ecef` 60.00 Hz / 60.002 Hz (`adv_p99 = 16.805 ms`, 0 skipped) vs Chrome 159 60.00 Hz / 60.002 Hz (`adv_p99 = 24.924 ms`, 0 skipped).
+- Local 1080p60 H.264 `<video>` (VA-API, software decode, and 4 hidden background views): `ecef` 59.96–60.05 Hz rAF, 0.00%–0.21% dropped, matching Chrome 159 (60.00–60.06 Hz, 0.00% dropped).
+- `GetVSyncParametersIfAvailable() failed` is a harmless 1–3x startup transient from `glXGetSyncValuesOML` (`msc==0`) during initial unmapped surface creation; steady-state pacing is unaffected. The live YouTube 57.x Hz dips came from main-thread Polymer/software-decode CPU slips (~10% frames at 20–23 ms, 0 >34 ms), not a VSync clock bug.
