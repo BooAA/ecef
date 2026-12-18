@@ -1299,41 +1299,6 @@ void View::ensureDevToolsObserver()
     }
 }
 
-void View::execJs(uint32_t serial, const std::string &code, uint32_t world)
-{
-    if (destroying_) return;
-    if (!browser_ || !browser_->GetMainFrame()) {
-        pendingJs_.push_back(PendingJs{serial, code, world});
-        return;
-    }
-    // World 0 uses the renderer CefProcessMessage fast path (zero DevTools
-    // overhead, respects javascript=false and CSP sandbox); world 1 uses CDP
-    // Page.createIsolatedWorld + Runtime.evaluate so internal scripts stay
-    // immune to page CSP and page JS tampering (tests/js-world.el,
-    // tests/csp-sandbox.el).
-    if (world != 0) {
-        evalIsolatedJs(serial, code);
-        return;
-    }
-    CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create("ecef_exec_js");
-    CefRefPtr<CefListValue> args = msg->GetArgumentList();
-    args->SetInt(0, static_cast<int>(serial));
-    args->SetString(1, code);
-    args->SetInt(2, static_cast<int>(world));
-    args->SetBool(3, jsEnabled_);
-    browser_->GetMainFrame()->SendProcessMessage(PID_RENDERER, msg);
-}
-
-void View::ensureDevToolsObserver()
-{
-    if (devToolsReg_ || !browser_ || !browser_->GetHost()) return;
-    CefRefPtr<ViewDevToolsObserver> obs = new ViewDevToolsObserver(this);
-    devToolsReg_ = browser_->GetHost()->AddDevToolsMessageObserver(obs);
-    if (devToolsReg_ && !jsEnabled_) {
-        applyJavascriptEnabled();
-    }
-}
-
 int View::sendDevTools(const std::string &method,
                        CefRefPtr<CefDictionaryValue> params,
                        std::function<void(bool, CefRefPtr<CefDictionaryValue>)> cb,

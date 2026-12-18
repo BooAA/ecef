@@ -433,7 +433,8 @@ private:
     void applyJavascriptEnabled();
     int sendDevTools(const std::string &method,
                      CefRefPtr<CefDictionaryValue> params,
-                     std::function<void(bool, CefRefPtr<CefDictionaryValue>)> cb);
+                     std::function<void(bool, CefRefPtr<CefDictionaryValue>)> cb,
+                     bool parseResult = true);
     void ensureIsolatedWorld();
     void evalIsolatedJs(uint32_t serial, const std::string &code, bool retried = false);
     bool handleEscapeUnfocus();
@@ -561,10 +562,15 @@ private:
     std::vector<PendingJs> pendingIsoJs_;
     std::vector<UserScriptEntry> userScripts_;
 
+    struct DevToolsCb {
+        std::function<void(bool, CefRefPtr<CefDictionaryValue>)> cb;
+        bool parseResult = true;
+    };
+
     // Unified DevTools Protocol observer for isolated-world JS, screenshots, settings
     CefRefPtr<CefRegistration> devToolsReg_;
     int nextDevToolsId_ = 1;
-    std::unordered_map<int, std::function<void(bool, CefRefPtr<CefDictionaryValue>)>> devToolsCbs_;
+    std::unordered_map<int, DevToolsCb> devToolsCbs_;
     int isolatedCtxId_ = 0;
     int isoWorldSeededCtxId_ = 0;
     bool creatingIsoWorld_ = false;

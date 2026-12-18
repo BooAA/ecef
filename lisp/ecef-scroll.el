@@ -70,13 +70,16 @@
   'use strict';
   if (window.__ecefScroll) return;
   var last = null, pinned = null, pending = new WeakMap(), saved = null;
+  var cachedTarget = null, cacheY = true, cacheTime = 0;
   var flashEl = null, flashTimer = 0;
   function track(e) {
     pinned = null;
+    cachedTarget = null;
     last = (e.composedPath && e.composedPath()[0]) || e.target;
   }
   window.addEventListener('mousedown', track, true);
   window.addEventListener('focusin', track, true);
+  window.addEventListener('resize', function () { cachedTarget = null; }, true);
   function up(e) {
     return e.parentElement || (e.parentNode && e.parentNode.host) || null;
   }
@@ -146,13 +149,36 @@
     var r = root(), starts = [];
     if (pinned && pinned.isConnected && area(pinned) > 0 && can(pinned, y, 0))
       return pinned;
+    // WHY: Cache the resolved scroll target for ~500 ms across repeated j/k
+    // keypresses to skip elementFromPoint + ancestor getComputedStyle walks;
+    // invalidated on disconnect, boundary hit, input, resize, or target cycle.
+    if (cachedTarget && cacheY === y && performance.now() - cacheTime < 500 &&
+        cachedTarget.isConnected && can(cachedTarget, y, dir))
+      return cachedTarget;
     if (last && last.isConnected && area(last) > 0) starts.push(last);
     starts.push(deepAt(innerWidth / 2, innerHeight / 2));
-    for (var i = 0; i < starts.length; i++)
+    var found = null;
+    for (var i = 0; i < starts.length && !found; i++)
       for (var e = starts[i]; e && e !== r && e !== document.body; e = up(e))
-        if (can(e, y, dir)) return e;
-    if (can(r, y, dir)) return r;
-    return largest(y, dir) || (dir ? target(y, 0) : r);
+        if (can(e, y, dir)) { found = e; break; }
+    if (!found) {
+      if (can(r, y, dir)) {
+        found = r;
+      } else if (can(r, y, 0)) {
+        // WHY: If root itself is scrollable on this axis and simply at its
+        // top/bottom boundary, return root directly instead of running an O(N)
+        // full-DOM TreeWalker in largest().
+        found = r;
+      } else {
+        found = largest(y, dir) || (dir ? target(y, 0) : r);
+      }
+    }
+    if (found && found !== pinned && can(found, y, 0)) {
+      cachedTarget = found;
+      cacheY = y;
+      cacheTime = performance.now();
+    }
+    return found;
   }
   function scroll(axis, n, unit) {
     var y = axis === 'y', dir = n > 0 ? 1 : n < 0 ? -1 : 0;
@@ -205,6 +231,7 @@
     var idx = list.indexOf(curEl), n = list.length;
     var next = idx < 0 ? 0 : (idx + ((step || 1) % n) + n) % n;
     pinned = list[next];
+    cachedTarget = null;
     flash(pinned);
     return pinned === root() ? 'window' : (pinned.id || pinned.tagName.toLowerCase());
   }
