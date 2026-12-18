@@ -69,12 +69,13 @@ SKIA_DEV_DEB := libskia-dev_146.20260602~git.3476902+dfsg-4_amd64.deb
 SKIA_DEV_DEB_SHA256 := 7ac85277c5089dbb8e715298f05a2edefa84fdea502222b10682aefe0531b1f9
 
 # --- EWM (Wayland compositor for tiers 2 and 3) ----------------------------
-# WHY: 3e836e8 (2026-11-29) is the EWM revision every EWM suite in the gate
-# was validated on. Bumping it means re-checking that
+# WHY: 0b8bb74 (2026-12-16, upstream master) includes the Alt/Hyper modifier
+# fixes (b6225db, 49b3f03, cbd1403) so pwayl + EWM passes modifier bindings
+# without local EWM Lisp patches. Bumping it means re-checking that
 # tests/env/patches/ewm-*.patch still apply and build, then a green
 # ewm-real / ewm-real-pwayl run.
 EWM_GIT := https://github.com/ezemtsov/ewm.git
-EWM_COMMIT := 3e836e81c12a313d4deab5f9dfb5622242b02b4f
+EWM_COMMIT := 0b8bb747d7ce37638c4ca14df6a6a35a32faa0f4
 # WHY: the gate links the debug build of libewm_core.so (tests read
 # compositor/target/debug/); debug keeps Rust assertions on, which catches
 # protocol misuse by the browser early.

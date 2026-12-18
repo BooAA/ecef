@@ -1,6 +1,6 @@
 EWM headless runtime for the ecef test harness.
 
-Applies to: https://github.com/ezemtsov/ewm at 3e836e81c12a313d4deab5f9dfb5622242b02b4f
+Applies to: https://github.com/ezemtsov/ewm at 0b8bb747d7ce37638c4ca14df6a6a35a32faa0f4
             (EWM_COMMIT in tests/env/versions.mk)
 Applied by: tests/env/test-emacs.sh ewm   (`make test-emacs-ewm`)
 
@@ -13,8 +13,11 @@ rendered (ecef never falls back to software). It also exports two test
 hooks to Lisp: `ewm-headless-key' (inject an evdev key, so keyboard
 routing is exercised through EWM's real xkb/focus path) and
 `ewm-headless-screenshot' (dump the composited output to a PPM file for
-pixel checks). Without EWM_BACKEND=headless the module behaves exactly
-like upstream.
+pixel checks). It also keeps `Backend::Headless` accepting client dmabufs
+in `import_dmabuf` (restoring pre-46142de behavior for headless test runs,
+because `pwayl` 32f4c6e presents via dmabufs and there is no DRM primary GPU
+in `EWM_BACKEND=headless`). Without EWM_BACKEND=headless (except the
+headless-only match arm) the module behaves exactly like upstream.
 
 Not upstream: it is test-only infrastructure. Bumping EWM_COMMIT requires
 re-checking that this applies (`git apply --check`) and a green
@@ -27,7 +30,7 @@ new file mode 100644
 index 0000000..6e1efdf
 --- /dev/null
 +++ b/compositor/src/backend/headless_run.rs
-@@ -0,0 +1,354 @@
+@@ -0,0 +1,353 @@
 +//! Headless runtime runner for EWM (EWM_BACKEND=headless).
 +//! Runs the real EWM compositor, Wayland socket, offscreen GlesRenderer, and
 +//! input pipeline without requiring a TTY or DRM master.
@@ -274,8 +277,7 @@ index 0000000..6e1efdf
 +    display_handle.set_default_max_buffer_size(1024 * 1024);
 +
 +    let socket_name = Ewm::init_wayland_listener(display, &event_loop.handle())?;
-+    let socket_name_str = socket_name.to_string_lossy().to_string();
-+    info!("Headless Wayland socket: {socket_name_str}");
++    info!("Headless Wayland socket: {socket_name}");
 +
 +    let mut ewm = Ewm::new(display_handle.clone(), event_loop.handle(), true, cursor);
 +    let (mut renderer, _dmabuf_global) = init_offscreen_renderer(&mut ewm, &display_handle);
@@ -284,7 +286,7 @@ index 0000000..6e1efdf
 +    // Export WAYLAND_DISPLAY before the outputs, as the DRM backend does:
 +    // pwayl Emacs opens its display (Lisp getenv) when EWM makes the first frame.
 +    let mut env_vars = HashMap::<String, String>::from([
-+        ("WAYLAND_DISPLAY".into(), socket_name_str),
++        ("WAYLAND_DISPLAY".into(), socket_name),
 +        ("XDG_CURRENT_DESKTOP".into(), "ewm".into()),
 +        ("XDG_SESSION_TYPE".into(), "wayland".into()),
 +    ]);
@@ -383,7 +385,7 @@ index 0000000..6e1efdf
 +    Ok(())
 +}
 diff --git a/compositor/src/backend/mod.rs b/compositor/src/backend/mod.rs
-index c516877..0f94d45 100644
+index 2a04864..35e4a47 100644
 --- a/compositor/src/backend/mod.rs
 +++ b/compositor/src/backend/mod.rs
 @@ -19,6 +19,7 @@
@@ -394,6 +396,15 @@ index c516877..0f94d45 100644
  
  use std::collections::HashMap;
  use std::sync::{Arc, Mutex};
+@@ -305,7 +306,7 @@ impl Backend {
+     pub fn import_dmabuf(&mut self, dmabuf: &Dmabuf) -> bool {
+         match self {
+             Backend::Drm(drm) => drm.import_dmabuf(dmabuf),
+-            Backend::Headless(_) => false,
++            Backend::Headless(_) => true,
+         }
+     }
+ 
 diff --git a/compositor/src/module.rs b/compositor/src/module.rs
 index 3bfc2a5..e5d2bfa 100644
 --- a/compositor/src/module.rs
