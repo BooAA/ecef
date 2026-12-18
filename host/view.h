@@ -201,6 +201,7 @@ public:
     void onWaylandWindowCreated(CefRefPtr<CefWindow> window);
     void onWaylandWindowDestroyed();
     void onWaylandActivationChanged(bool active);
+    void refocusWaylandWebContentsIfNeeded();
     void onWaylandScaleMayHaveChanged();
     bool onWaylandCanClose();
 
@@ -516,6 +517,7 @@ private:
 
     bool pendingBlur_ = false;
     bool pendingHideAfterBlur_ = false;
+    bool waylandNeedsWebContentsRefocus_ = false;
     bool awaitingFirstPaint_ = false;
     bool hasLoadedOnce_ = false;
     bool deferredHide_ = false;

@@ -534,6 +534,28 @@ void View::onWaylandWindowDestroyed()
     browserView_ = nullptr;
 }
 
+void View::refocusWaylandWebContentsIfNeeded()
+{
+    // WHY: Hiding a Wayland CefBrowserView (SetVisible(false)) calls
+    // RenderWidgetHostViewAura::HideImpl() -> Blur(), setting Blink's
+    // document.hasFocus() to false, while views::FocusManager can retain
+    // focused_view_ == web_view (especially when CanDeactivate suppressed
+    // widget deactivation during a permission prompt).  Once shown again,
+    // CefBrowserViewImpl::RequestFocusSync() -> web_view()->RequestFocus()
+    // early-returns on HasFocus() == true without calling WebView::OnFocus()
+    // -> web_contents_->Focus(), leaving Blink permanently blurred (breaking
+    // Pointer Lock with WrongDocumentError and focus-gated APIs).  CDP
+    // Page.bringToFront calls web_contents->Activate() + Focus() directly,
+    // re-establishing RenderWidgetHostViewAura and Blink focus once after a
+    // Wayland hide/show cycle.
+    if (!waylandNeedsWebContentsRefocus_ || !visible_ || !focused_ ||
+        !host_ || !host_->isWayland() || !browser_ || destroying_ || closed_) {
+        return;
+    }
+    waylandNeedsWebContentsRefocus_ = false;
+    sendDevTools("Page.bringToFront", nullptr, nullptr, false);
+}
+
 void View::onWaylandActivationChanged(bool active)
 {
     if (destroying_) return;
@@ -548,6 +570,7 @@ void View::onWaylandActivationChanged(bool active)
         if (browser_) {
             browser_->GetHost()->SetFocus(true);
         }
+        refocusWaylandWebContentsIfNeeded();
     } else if (!pendingBlur_ && !isHoldingFocusForPermission()) {
         setFocus(false, false);
     }
@@ -800,7 +823,9 @@ void View::setVisible(bool visible)
                 browser_->GetHost()->WasResized();
             }
             resumeFromFreeze();
+            refocusWaylandWebContentsIfNeeded();
         } else {
+            waylandNeedsWebContentsRefocus_ = true;
             scheduleFreezeIfHidden();
         }
         return;
@@ -1049,6 +1074,7 @@ void View::finishPendingBlur(uint32_t token)
         if (host_ && host_->isWayland()) {
             if (!visible_) {
                 if (browserView_) browserView_->SetVisible(false);
+                waylandNeedsWebContentsRefocus_ = true;
                 scheduleFreezeIfHidden();
             }
         } else {
@@ -1124,6 +1150,7 @@ void View::setFocus(bool focused, bool returnFocus, uint32_t serial)
             }
             settingFocus_ = false;
         }
+        refocusWaylandWebContentsIfNeeded();
     } else {
         focused_ = false;
         if (!isHoldingFocusForPermission()) {
