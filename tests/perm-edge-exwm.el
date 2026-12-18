@@ -508,7 +508,7 @@ print(st)"))))
   (ecef-test-xdotool "key" "f")
   (let ((lbl (ecef-test-await
               (let ((s (ecef-test-js vid
-                                    "(function(){var h=document.querySelector('[ewehint=hint]');return h?h.textContent:null;})()"
+                                    "(function(){var h=document.querySelector('[ecefhint=hint]');return h?h.textContent:null;})()"
                                     1 3)))
                 (and (stringp s) (> (length s) 0) s))
               6)))

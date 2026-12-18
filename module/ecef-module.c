@@ -1441,7 +1441,7 @@ static int attach_pipe_process(emacs_env *env, emacs_value pipe_proc) {
 }
 
 /* (ecef-module-set-pipe PIPE-PROCESS) -> integer fd */
-static emacs_value Fewe_module_set_pipe(emacs_env *env, ptrdiff_t nargs,
+static emacs_value Fecef_module_set_pipe(emacs_env *env, ptrdiff_t nargs,
                                         emacs_value *args, void *data) {
     (void)nargs;
     (void)data;
@@ -1452,7 +1452,7 @@ static emacs_value Fewe_module_set_pipe(emacs_env *env, ptrdiff_t nargs,
 }
 
 /* (ecef-module-pipe-fd) -> integer fd or nil */
-static emacs_value Fewe_module_pipe_fd(emacs_env *env, ptrdiff_t nargs,
+static emacs_value Fecef_module_pipe_fd(emacs_env *env, ptrdiff_t nargs,
                                        emacs_value *args, void *data) {
     (void)nargs;
     (void)args;
@@ -1462,7 +1462,7 @@ static emacs_value Fewe_module_pipe_fd(emacs_env *env, ptrdiff_t nargs,
 }
 
 /* (ecef-module-start HOST-PATH &optional ARGS PIPE-PROCESS) -> t */
-static emacs_value Fewe_module_start(emacs_env *env, ptrdiff_t nargs,
+static emacs_value Fecef_module_start(emacs_env *env, ptrdiff_t nargs,
                                      emacs_value *args, void *data) {
     (void)data;
     char *path = extract_string(env, args[0], NULL);
@@ -1530,7 +1530,7 @@ static emacs_value Fewe_module_start(emacs_env *env, ptrdiff_t nargs,
 }
 
 /* (ecef-module-send VIEW-ID TYPE JSON-STRING &optional SERIAL FLAGS) -> t or nil */
-static emacs_value Fewe_module_send(emacs_env *env, ptrdiff_t nargs,
+static emacs_value Fecef_module_send(emacs_env *env, ptrdiff_t nargs,
                                     emacs_value *args, void *data) {
     (void)data;
     intmax_t view_id = env->extract_integer(env, args[0]);
@@ -1575,7 +1575,7 @@ static emacs_value Fewe_module_send(emacs_env *env, ptrdiff_t nargs,
 }
 
 /* (ecef-module-stop &optional WAIT) -> t */
-static emacs_value Fewe_module_stop(emacs_env *env, ptrdiff_t nargs,
+static emacs_value Fecef_module_stop(emacs_env *env, ptrdiff_t nargs,
                                     emacs_value *args, void *data) {
     (void)data;
     bool wait = nargs > 0 && env->is_not_nil(env, args[0]);
@@ -1598,7 +1598,7 @@ static emacs_value Fewe_module_stop(emacs_env *env, ptrdiff_t nargs,
 }
 
 /* (ecef-module-configure PLIST) -> t */
-static emacs_value Fewe_module_configure(emacs_env *env, ptrdiff_t nargs,
+static emacs_value Fecef_module_configure(emacs_env *env, ptrdiff_t nargs,
                                          emacs_value *args, void *data) {
     (void)nargs;
     (void)data;
@@ -1662,7 +1662,7 @@ static const char *state_name(int st) {
 }
 
 /* (ecef-module-stats &optional RESET) -> plist */
-static emacs_value Fewe_module_stats(emacs_env *env, ptrdiff_t nargs,
+static emacs_value Fecef_module_stats(emacs_env *env, ptrdiff_t nargs,
                                      emacs_value *args, void *data) {
     (void)data;
     bool reset = (nargs > 0 && env->is_not_nil(env, args[0]));
@@ -1759,7 +1759,7 @@ static xcb_connection_t *xcb_probe_conn_locked(const char *disp) {
 }
 
 /* (ecef-module-x-keymap &optional DISPLAY) -> 32-byte unibyte string or nil */
-static emacs_value Fewe_module_x_keymap(emacs_env *env, ptrdiff_t nargs,
+static emacs_value Fecef_module_x_keymap(emacs_env *env, ptrdiff_t nargs,
                                         emacs_value *args, void *data) {
     (void)data;
     char *disp = (nargs > 0 && env->is_not_nil(env, args[0]))
@@ -1829,21 +1829,21 @@ typedef struct {
 } ModFn;
 
 static const ModFn g_module_fns[] = {
-    { "ecef-module-start", 1, 3, Fewe_module_start,
+    { "ecef-module-start", 1, 3, Fecef_module_start,
       "Start the ecef host process.\n(ecef-module-start HOST-PATH &optional ARGS PIPE-PROCESS)" },
-    { "ecef-module-send", 3, 5, Fewe_module_send,
+    { "ecef-module-send", 3, 5, Fecef_module_send,
       "Send a message to the ecef host without blocking.\n(ecef-module-send VIEW-ID TYPE JSON-STRING &optional SERIAL FLAGS)" },
-    { "ecef-module-stop", 0, 1, Fewe_module_stop,
+    { "ecef-module-stop", 0, 1, Fecef_module_stop,
       "Stop the ecef host process cleanly.\n(ecef-module-stop &optional WAIT)" },
-    { "ecef-module-set-pipe", 1, 1, Fewe_module_set_pipe,
+    { "ecef-module-set-pipe", 1, 1, Fecef_module_set_pipe,
       "Attach a `make-pipe-process' for receiving events; returns the write fd.\n(ecef-module-set-pipe PIPE-PROCESS)" },
-    { "ecef-module-pipe-fd", 0, 0, Fewe_module_pipe_fd,
+    { "ecef-module-pipe-fd", 0, 0, Fecef_module_pipe_fd,
       "Return the current event pipe write fd, or nil.\n(ecef-module-pipe-fd)" },
-    { "ecef-module-configure", 1, 1, Fewe_module_configure,
+    { "ecef-module-configure", 1, 1, Fecef_module_configure,
       "Configure watchdog and queue parameters via a plist.\n(ecef-module-configure PLIST)" },
-    { "ecef-module-stats", 0, 1, Fewe_module_stats,
+    { "ecef-module-stats", 0, 1, Fecef_module_stats,
       "Return a plist of module statistics; non-nil RESET clears :max-stall-ms.\n(ecef-module-stats &optional RESET)" },
-    { "ecef-module-x-keymap", 0, 1, Fewe_module_x_keymap,
+    { "ecef-module-x-keymap", 0, 1, Fecef_module_x_keymap,
       "Return 32-byte X11 keymap if any key is pressed on DISPLAY, else nil.\n(ecef-module-x-keymap &optional DISPLAY)" },
 };
 

@@ -682,10 +682,10 @@ Each step is (DELAY . FN) or (wait PRED TIMEOUT FN)."
                    (list (cons 0.05 (lambda () (ecef-ewm-feat--tap-key 33))) ; f
                          (list 'wait (lambda () (and ecef-hints--state t)) 4.0
                                (lambda ()
-                                 (setq nhints (ecef-ewm-feat--eval-js buf "document.querySelectorAll('[ewehint=hint]').length" 1)
+                                 (setq nhints (ecef-ewm-feat--eval-js buf "document.querySelectorAll('[ecefhint=hint]').length" 1)
                                        ghost-hit (ecef-ewm-feat--eval-js buf "(function(){
                                          var g=document.getElementById('ghost').getBoundingClientRect(),hit=false;
-                                         document.querySelectorAll('[ewehint=hint]').forEach(function(l){
+                                         document.querySelectorAll('[ecefhint=hint]').forEach(function(l){
                                            var r=l.getBoundingClientRect();
                                            if(Math.abs(r.left-g.left)<6 && Math.abs(r.top-g.top)<6) hit=true;
                                          });

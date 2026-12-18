@@ -96,7 +96,7 @@
   (let ((n (make-symbol "n")))
     `(let ((,n (ecef-test-js
                 ,vid
-                "document.querySelectorAll('div[data-ecef-hint-box] > div[ewehint=\"hint\"]').length"
+                "document.querySelectorAll('div[data-ecef-hint-box] > div[ecefhint=\"hint\"]').length"
                 1)))
        (if (numberp ,n) ,n 0))))
 
@@ -109,7 +109,7 @@ Returns a plist (:label STR :dist NUM) or nil."
     var r = el.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) return null;
     var best = null, bd = 1e9;
-    var hs = document.querySelectorAll('div[data-ecef-hint-box] > div[ewehint=\"hint\"]');
+    var hs = document.querySelectorAll('div[data-ecef-hint-box] > div[ecefhint=\"hint\"]');
     for (var i = 0; i < hs.length; i++) {
       var hr = hs[i].getBoundingClientRect();
       var d = Math.hypot(hr.left - r.left, hr.top - r.top);

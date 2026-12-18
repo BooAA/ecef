@@ -191,7 +191,7 @@ document.getElementById('opt2').addEventListener('click', function () { window.p
 </script></body></html>"))
 
 (defconst ecef-test-kc-nhints-js
-  "document.querySelectorAll('[ewehint=hint]').length")
+  "document.querySelectorAll('[ecefhint=hint]').length")
 
 (iter-defun ecef-test-kc--label-for (id js-elem-expr)
   (ecef-test-js
@@ -207,7 +207,7 @@ document.getElementById('opt2').addEventListener('click', function () { window.p
      }
      var tx = r.left + ox, ty = r.top + oy;
      var best = '', bd = 1e9;
-     document.querySelectorAll('[ewehint=hint]').forEach(function (l) {
+     document.querySelectorAll('[ecefhint=hint]').forEach(function (l) {
        var lr = l.getBoundingClientRect();
        var d = Math.hypot(lr.left - tx, lr.top - ty);
        if (d < bd) { bd = d; best = l.textContent.trim().toLowerCase(); }
@@ -428,7 +428,7 @@ document.getElementById('opt2').addEventListener('click', function () { window.p
         (ghost-lbl (ecef-test-js id "(function(){
           var g=document.getElementById('ghost').getBoundingClientRect();
           var hit=false;
-          document.querySelectorAll('[ewehint=hint]').forEach(function(l){
+          document.querySelectorAll('[ecefhint=hint]').forEach(function(l){
             var r=l.getBoundingClientRect();
             if(Math.abs(r.left-g.left)<6 && Math.abs(r.top-g.top)<6) hit=true;
           });

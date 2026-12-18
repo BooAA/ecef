@@ -564,7 +564,7 @@ Optional VIDEO-URL and TLS-URL point to local hermetic video and TLS fixtures."
                         (ecef-ewm-real--tap-key 1))) ; ESC
                 (list 'wait (lambda () (not ecef-hints--state)) 2.0
                       (lambda ()
-                        (let ((dom (ecef-ewm-real--eval-js buf "document.querySelectorAll('[ewehint=hint]').length"))
+                        (let ((dom (ecef-ewm-real--eval-js buf "document.querySelectorAll('[ecefhint=hint]').length"))
                               (qv (ecef-ewm-real--eval-js buf "document.getElementById('q').value")))
                           (setq esc-ok (and (equal t-a "a") (equal t-s "s")
                                             (not ecef-hints--state) (eql dom 0) (equal qv ""))))))
@@ -574,7 +574,7 @@ Optional VIDEO-URL and TLS-URL point to local hermetic video and TLS fixtures."
                       (lambda ()
                         (let ((lbl (ecef-ewm-real--eval-js
                                     buf
-                                    "(function(){var lr=document.getElementById('hint-aswe').getBoundingClientRect();var best='',bd=1e9;document.querySelectorAll('[ewehint=hint]').forEach(function(h){var r=h.getBoundingClientRect();var d=Math.hypot(r.left-lr.left,r.top-lr.top);if(d<bd){bd=d;best=h.textContent;}});return best;})()")))
+                                    "(function(){var lr=document.getElementById('hint-aswe').getBoundingClientRect();var best='',bd=1e9;document.querySelectorAll('[ecefhint=hint]').forEach(function(h){var r=h.getBoundingClientRect();var d=Math.hypot(r.left-lr.left,r.top-lr.top);if(d<bd){bd=d;best=h.textContent;}});return best;})()")))
                           (when (stringp lbl)
                             (seq-doseq (ch (downcase lbl))
                               (when-let* ((kc (funcall kc-for ch)))

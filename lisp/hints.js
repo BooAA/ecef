@@ -406,7 +406,7 @@ var __ecefHints = Object.freeze((function () {
     l.textContent = '';
     if (typed) {
       var s = document.createElement('span');
-      s.setAttribute('ewehinttyped', '');
+      s.setAttribute('ecefhinttyped', '');
       s.style.cssText = 'color:#d4ac3a!important;opacity:0.6!important;';
       s.textContent = typed;
       l.appendChild(s);
@@ -425,7 +425,7 @@ var __ecefHints = Object.freeze((function () {
     hintBox.style.cssText = BOX_CSS;
     if (!sizeCache || sizeCache.len !== len) {
       var smp = document.createElement('div');
-      smp.setAttribute('ewehint', 'hint');
+      smp.setAttribute('ecefhint', 'hint');
       smp.style.cssText = HINT_CSS;
       smp.textContent = 'W'.repeat(len);
       hintBox.appendChild(smp);
@@ -436,7 +436,7 @@ var __ecefHints = Object.freeze((function () {
     }
     var w = sizeCache.w, ht = sizeCache.h, rowH = Math.max(ht, 1), rows = Object.create(null);
     var tpl = document.createElement('div'), frag = document.createDocumentFragment();
-    tpl.setAttribute('ewehint', 'hint');
+    tpl.setAttribute('ecefhint', 'hint');
     tpl.style.cssText = HINT_CSS;
     for (var k = 0; k < list.length; k++) {
       var c = list[k], x = Math.max(0, Math.min(c.rect.l, vw - w)), y = Math.max(0, Math.min(c.rect.t, vh - ht));
@@ -474,7 +474,7 @@ var __ecefHints = Object.freeze((function () {
     } catch (x) { }
     if (!modal) return document.documentElement;
     var c = document.createElement('div');
-    c.setAttribute('ewehint', 'container');
+    c.setAttribute('ecefhint', 'container');
     c.style.cssText = 'position:fixed!important;inset:0!important;margin:0!important;padding:0!important;border:0!important;' +
       'width:100%!important;height:100%!important;background:transparent!important;overflow:visible!important;pointer-events:none!important';
     if (typeof c.showPopover === 'function') {
@@ -489,14 +489,14 @@ var __ecefHints = Object.freeze((function () {
   function clear() {
     if (hintBox) { hintBox.remove(); hintBox = null; }
     hints = [];
-    if (host && host.getAttribute && host.getAttribute('ewehint') === 'container') {
+    if (host && host.getAttribute && host.getAttribute('ecefhint') === 'container') {
       try { if (host.hidePopover) host.hidePopover(); } catch (x) { }
       host.remove();
     }
     host = null;
     if (!cleaned) {
       cleaned = true;
-      document.querySelectorAll('[data-ecef-hint-box],[ewehint]').forEach(function (l) { l.remove(); });
+      document.querySelectorAll('[data-ecef-hint-box],[ecefhint]').forEach(function (l) { l.remove(); });
     }
     return 0;
   }

@@ -580,7 +580,7 @@ Each step is (DELAY . FN) or (wait PRED TIMEOUT FN)."
             (list 'wait (lambda ()
                           (let ((s (ecef-ewm-pe--eval-js
                                     buf
-                                    "(function(){var h=document.querySelector('[ewehint=hint]');return h?h.textContent:null;})()"
+                                    "(function(){var h=document.querySelector('[ecefhint=hint]');return h?h.textContent:null;})()"
                                     1)))
                             (and (stringp s) (> (length s) 0) (setq lbl s))))
                   5.0
