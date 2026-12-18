@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Hermetic tests of tests/release-gate.py result bookkeeping, P1/P2/P3/P4 logic (no X, no Emacs).
+"""Hermetic tests of tests/release-gate.py result bookkeeping and phase logic (no X, no Emacs).
 
   python3 tests/release-gate-test.py
 """
@@ -76,15 +76,15 @@ class RetriesKept(unittest.TestCase):
                 rel, scratch = Path(d) / "rel", Path(d) / "scratch"
                 args = argparse.Namespace(profile="full", emacs="emacs")
                 with contextlib.redirect_stdout(io.StringIO()):
-                    res = rg.run_p2_cujs(args, rel, scratch, DM(), None, rg.FlakeTracker())
+                    res = rg.run_journeys(args, rel, scratch, DM(), None, rg.FlakeTracker())
                 cuj = res["cujs"][0]
                 self.assertEqual(cuj["attempts"], 3)
-                logs = rel / "logs" / "p2"
+                logs = rel / "logs" / "journeys"
                 self.assertEqual((logs / "cuj8-qa-sites.attempt1.log").read_text(), "log of attempt 1\n")
                 self.assertEqual((logs / "cuj8-qa-sites.attempt2.log").read_text(), "log of attempt 2\n")
                 self.assertEqual((logs / "cuj8-qa-sites.log").read_text(), "log of attempt 3\n")
-                p2 = scratch / "p2" / "cuj8-qa-sites"
-                self.assertEqual((p2 / "results.attempt1" / "perf.result").read_text(), "FAIL stall-1\n")
+                jdir = scratch / "journeys" / "cuj8-qa-sites"
+                self.assertEqual((jdir / "results.attempt1" / "perf.result").read_text(), "FAIL stall-1\n")
                 self.assertEqual(
                     [a["fail_lines"] for a in cuj["retried_attempts"]],
                     [["FAIL stall-1"], ["FAIL stall-2"]],
@@ -257,7 +257,7 @@ class ArtifactsLayout(unittest.TestCase):
                 rg.find_prev_artifact("videos/missing.mp4", "v0.1.0", art_root, prev_rel)
             )
 
-    def test_p2_routes_bulky_outputs_to_art_dir_and_diff_uses_prev_lookup(self):
+    def test_journeys_routes_bulky_outputs_to_art_dir_and_diff_uses_prev_lookup(self):
         seen_prev = []
 
         def fake_once(spec, disp, out_dir, mp4_path, log_path, emacs, fps, dm):
@@ -298,14 +298,14 @@ class ArtifactsLayout(unittest.TestCase):
 
                 args = argparse.Namespace(profile="smoke", emacs="emacs")
                 with contextlib.redirect_stdout(io.StringIO()):
-                    res = rg.run_p2_cujs(
+                    res = rg.run_journeys(
                         args, rel, scratch, DM(), prev_rel, rg.FlakeTracker(),
                         art_dir=art, prev_ver="v0.1.0", artifacts_root=art_root,
                     )
                 self.assertEqual(seen_prev, [prev_art_vid])
                 self.assertTrue((art / "videos" / "cuj1-test.mp4").is_file())
                 self.assertTrue((art / "videos" / "cuj1-test-diff.mp4").is_file())
-                self.assertTrue((art / "logs" / "p2" / "cuj1-test.log").is_file())
+                self.assertTrue((art / "logs" / "journeys" / "cuj1-test.log").is_file())
                 self.assertTrue((art / "artifacts" / "cuj1-test" / "pngs" / "shot.png").is_file())
                 self.assertFalse((rel / "videos").exists())
                 self.assertFalse((rel / "logs").exists())
@@ -314,7 +314,7 @@ class ArtifactsLayout(unittest.TestCase):
                 cuj = res["cujs"][0]
                 self.assertEqual(cuj["video"], "videos/cuj1-test.mp4")
                 self.assertEqual(cuj["diff_video"], "videos/cuj1-test-diff.mp4")
-                self.assertEqual(cuj["log"], "logs/p2/cuj1-test.log")
+                self.assertEqual(cuj["log"], "logs/journeys/cuj1-test.log")
                 self.assertEqual(cuj["pngs"], ["artifacts/cuj1-test/pngs/shot.png"])
         finally:
             rg._run_cuj_once, rg._cuj_specs, rg.score_recording, rg.make_diff_clip = saved
@@ -336,39 +336,39 @@ class ArtifactsLayout(unittest.TestCase):
                 "artifacts_dir": str(art),
                 "flake_policy": {"flaky_count": 0, "max_flaky": 2, "passed": True},
                 "phases": {
-                    "p1_safety": {
+                    "functional": {
                         "verdict": "PASS", "duration_s": 0.5,
                         "items": [{"name": "lint", "status": "PASS", "duration_s": 0.5,
-                                   "log": "logs/p1/lint.log", "backtraces": ["artifacts/p1-tier1/backtraces/bt.txt"]}],
+                                   "log": "logs/functional/lint.log", "backtraces": ["artifacts/functional-hermetic/backtraces/bt.txt"]}],
                     },
-                    "p2_cujs": {
+                    "journeys": {
                         "verdict": "PASS", "duration_s": 0.5,
                         "cujs": [{"name": "CUJ 1", "mode": "reparent", "status": "PASS",
                                   "passes": 1, "fails": 0, "visual": {},
                                   "video": "videos/cuj1.mp4", "diff_video": "videos/cuj1-diff.mp4",
-                                  "log": "logs/p2/cuj1.log", "pngs": ["artifacts/cuj1/pngs/p.png"],
+                                  "log": "logs/journeys/cuj1.log", "pngs": ["artifacts/cuj1/pngs/p.png"],
                                   "backtraces": []}],
                     },
-                    "p4_soak": {
+                    "soak": {
                         "verdict": "PASS", "duration_s": 0.5,
                         "soak": {"status": "PASS", "csv": "soak-resources.csv",
-                                 "svg": "soak-resources.svg", "log": "logs/p4/soak.log",
+                                 "svg": "soak-resources.svg", "log": "logs/soak/soak.log",
                                  "growth_checks": []},
                         "focus_fuzz": [{"mode": "reparent", "steps": 10, "status": "PASS",
                                         "passes": 1, "fails": 0, "duration_s": 0.1,
-                                        "log": "logs/p4/focus-fuzz-reparent.log"}],
+                                        "log": "logs/soak/focus-fuzz-reparent.log"}],
                         "backtraces": [],
                     },
                 },
             }
             html_out = rg.render_html_report(summary, rel)
-            self.assertIn((art / "logs/p1/lint.log").resolve().as_uri(), html_out)
-            self.assertIn((art / "artifacts/p1-tier1/backtraces/bt.txt").resolve().as_uri(), html_out)
+            self.assertIn((art / "logs/functional/lint.log").resolve().as_uri(), html_out)
+            self.assertIn((art / "artifacts/functional-hermetic/backtraces/bt.txt").resolve().as_uri(), html_out)
             self.assertIn((art / "videos/cuj1.mp4").resolve().as_uri(), html_out)
             self.assertIn((art / "videos/cuj1-diff.mp4").resolve().as_uri(), html_out)
             self.assertIn((art / "artifacts/cuj1/pngs/p.png").resolve().as_uri(), html_out)
-            self.assertIn((art / "logs/p4/soak.log").resolve().as_uri(), html_out)
-            self.assertIn((art / "logs/p4/focus-fuzz-reparent.log").resolve().as_uri(), html_out)
+            self.assertIn((art / "logs/soak/soak.log").resolve().as_uri(), html_out)
+            self.assertIn((art / "logs/soak/focus-fuzz-reparent.log").resolve().as_uri(), html_out)
             self.assertIn('href="soak-resources.csv"', html_out)
             self.assertIn('href="soak-resources.svg"', html_out)
             self.assertIn('href="summary.json"', html_out)
@@ -428,7 +428,7 @@ class ArtifactsLayout(unittest.TestCase):
 
 
 class SanitizerE2E(unittest.TestCase):
-    """Verify P1 sanitizer build + CTest + E2E run-suite wiring."""
+    """Verify functional sanitizer build + CTest + E2E run-suite wiring."""
 
     def test_san_options_include_tsan_supp(self):
         opts_asan = rg._san_options_env("address,undefined", {})
@@ -495,15 +495,15 @@ def h_match(h: str) -> bool:
     return h.startswith("e2e run-suite ")
 
 
-class P3InterleavedBaseline(unittest.TestCase):
-    """Hermetic tests for P3 interleaved A/B baseline, fallback, and verdict logic."""
+class PerformanceInterleavedBaseline(unittest.TestCase):
+    """Hermetic tests for performance interleaved A/B baseline, fallback, and verdict logic."""
 
     @staticmethod
     def _fake_prev_summary(page_load_samples):
         return {
             "version": "v0.1.1",
             "phases": {
-                "p3_performance": {
+                "performance": {
                     "metrics": {
                         "bench.page_load_ms": {
                             "group": "bench",
@@ -663,7 +663,7 @@ class P3InterleavedBaseline(unittest.TestCase):
                 build_calls.append(tarball)
                 return prev_built, {
                     "tarball": str(tarball), "status": "PASS", "duration_s": 1.2,
-                    "log": "logs/p3/prev-build.log", "error": None,
+                    "log": "logs/performance/prev-build.log", "error": None,
                 }
 
             fake_run = self._make_fake_runner(prev_built, prev_pl=125.0, cur_pl=125.0, calls=calls)
@@ -671,25 +671,25 @@ class P3InterleavedBaseline(unittest.TestCase):
             with mock.patch.object(rg, "build_prev_release", side_effect=fake_build), \
                  mock.patch.object(rg, "run_cmd_logged", side_effect=fake_run), \
                  contextlib.redirect_stdout(io.StringIO()):
-                p3 = rg.run_p3_performance(
+                perf = rg.run_performance(
                     args, rel, root / "scratch", [":189"], None,
                     art_dir=rel, prev_rel_dir=prev_rel, dm=None,
                 )
             self.assertEqual(build_calls, [tb])
-            self.assertEqual(p3["comparison_mode"], "interleaved")
-            self.assertEqual(p3["verdict"], "PASS")
-            expected_abab = ["prev", "cur"] * rg.P3_INTERLEAVED_RUNS
-            self.assertEqual(p3["interleaving"]["bench"], expected_abab)
+            self.assertEqual(perf["comparison_mode"], "interleaved")
+            self.assertEqual(perf["verdict"], "PASS")
+            expected_abab = ["prev", "cur"] * rg.PERF_INTERLEAVED_RUNS
+            self.assertEqual(perf["interleaving"]["bench"], expected_abab)
             for group, script in (
                 ("bench", "bench.py"),
                 ("bench-chrome-dual", "bench-chrome.py"),
                 ("bench-std", "bench-std.py"),
                 ("bench-power", "bench-power.py"),
             ):
-                if group in p3["interleaving"]:
+                if group in perf["interleaving"]:
                     seq = [c["side"] for c in calls if c["script"] == script]
                     self.assertEqual(seq, expected_abab, f"{group} not ABAB: {seq}")
-                    self.assertEqual(p3["interleaving"][group], expected_abab)
+                    self.assertEqual(perf["interleaving"][group], expected_abab)
 
             # Now simulate real regression (cur 160ms vs prev 100ms).
             calls.clear()
@@ -697,12 +697,12 @@ class P3InterleavedBaseline(unittest.TestCase):
             with mock.patch.object(rg, "build_prev_release", side_effect=fake_build), \
                  mock.patch.object(rg, "run_cmd_logged", side_effect=fake_bad), \
                  contextlib.redirect_stdout(io.StringIO()):
-                p3_bad = rg.run_p3_performance(
+                perf_bad = rg.run_performance(
                     args, rel, root / "scratch2", [":189"], None,
                     art_dir=rel, prev_rel_dir=prev_rel, dm=None,
                 )
-            self.assertEqual(p3_bad["verdict"], "FAIL")
-            self.assertIn("bench.page_load_ms", p3_bad["regressions"])
+            self.assertEqual(perf_bad["verdict"], "FAIL")
+            self.assertIn("bench.page_load_ms", perf_bad["regressions"])
 
     def test_fallback_to_stored_when_build_fails(self):
         with tempfile.TemporaryDirectory() as d:
@@ -721,16 +721,16 @@ class P3InterleavedBaseline(unittest.TestCase):
             with mock.patch.object(rg, "build_prev_release", side_effect=fake_fail_build), \
                  mock.patch.object(rg, "run_cmd_logged", side_effect=fake_run), \
                  contextlib.redirect_stdout(io.StringIO()):
-                p3 = rg.run_p3_performance(
+                perf = rg.run_performance(
                     args, rel, root / "scratch", [":189"], prev_summary,
                     art_dir=rel, prev_rel_dir=prev_rel, dm=None,
                 )
-            self.assertEqual(p3["comparison_mode"], "stored")
-            self.assertEqual(p3["verdict"], "FAIL")
-            self.assertIn("bench.page_load_ms", p3["regressions"])
-            self.assertEqual(p3["prev_build"]["status"], "FAIL")
+            self.assertEqual(perf["comparison_mode"], "stored")
+            self.assertEqual(perf["verdict"], "FAIL")
+            self.assertIn("bench.page_load_ms", perf["regressions"])
+            self.assertEqual(perf["prev_build"]["status"], "FAIL")
 
-    def _p3_with_power(self, power):
+    def _perf_with_power(self, power):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             rel = root / "releases" / "v0.3.0"
@@ -749,43 +749,43 @@ class P3InterleavedBaseline(unittest.TestCase):
             with mock.patch.object(rg, "build_prev_release", side_effect=fake_build), \
                  mock.patch.object(rg, "run_cmd_logged", side_effect=fake_run), \
                  contextlib.redirect_stdout(io.StringIO()):
-                p3 = rg.run_p3_performance(args, rel, root / "scratch", [":189"], None,
-                                           art_dir=rel, prev_rel_dir=prev_rel, dm=None)
+                perf = rg.run_performance(args, rel, root / "scratch", [":189"], None,
+                                          art_dir=rel, prev_rel_dir=prev_rel, dm=None)
             html_out = rg.render_html_report({
                 "version": "v0.3.0", "profile": "full", "timestamp": "2026-12-11T00:00:00Z",
-                "duration_s": 1.0, "verdict": p3["verdict"], "prev_version": "v0.1.1",
+                "duration_s": 1.0, "verdict": perf["verdict"], "prev_version": "v0.1.1",
                 "artifacts_dir": str(rel), "flake_policy": {"flaky_count": 0, "max_flaky": 2, "passed": True},
-                "phases": {"p3_performance": p3},
+                "phases": {"performance": perf},
             }, rel)
-            return p3, html_out
+            return perf, html_out
 
     def test_power_is_informational_cpu_gates(self):
         if not (rg.PROJ_DIR / "bench" / "bench-power.py").is_file():
             self.skipTest("bench-power.py absent")
         base = {"browser_cpu_pct": 12.0, "gpu_busy_pct": 20.0}
-        p3, html_out = self._p3_with_power({
+        perf, html_out = self._perf_with_power({
             "prev": dict(base, gpu_power_w=20.0, rapl_pkg_w=10.0),
             "cur": dict(base, gpu_power_w=25.0, rapl_pkg_w=13.0),
         })
-        self.assertEqual(p3["comparison_mode"], "interleaved")
-        self.assertEqual(p3["verdict"], "PASS")
-        self.assertEqual(p3["regressions"], [])
-        self.assertEqual(sorted(p3["informational_worse"]),
+        self.assertEqual(perf["comparison_mode"], "interleaved")
+        self.assertEqual(perf["verdict"], "PASS")
+        self.assertEqual(perf["regressions"], [])
+        self.assertEqual(sorted(perf["informational_worse"]),
                          ["power.gpu.scroll-1080p.gpu_power_w", "power.gpu.scroll-1080p.rapl_pkg_w"])
-        row = next(d for d in p3["deltas"] if d["metric"] == "power.gpu.scroll-1080p.gpu_power_w")
+        row = next(d for d in perf["deltas"] if d["metric"] == "power.gpu.scroll-1080p.gpu_power_w")
         self.assertTrue(row["informational"])
         self.assertEqual(row["verdict"], "INFO-WORSE")
         self.assertAlmostEqual(row["rel_delta_pct"], 25.0, delta=0.5)
         self.assertIn("INFO-WORSE", html_out)
         self.assertIn("badge warn", html_out)
 
-        p3_bad, _ = self._p3_with_power({
+        perf_bad, _ = self._perf_with_power({
             "prev": dict(base, gpu_power_w=20.0),
             "cur": dict(base, browser_cpu_pct=18.0, gpu_power_w=20.0),
         })
-        self.assertEqual(p3_bad["verdict"], "FAIL")
-        self.assertEqual(p3_bad["regressions"], ["power.gpu.scroll-1080p.browser_cpu_pct"])
-        cpu = next(d for d in p3_bad["deltas"] if d["metric"] == "power.gpu.scroll-1080p.browser_cpu_pct")
+        self.assertEqual(perf_bad["verdict"], "FAIL")
+        self.assertEqual(perf_bad["regressions"], ["power.gpu.scroll-1080p.browser_cpu_pct"])
+        cpu = next(d for d in perf_bad["deltas"] if d["metric"] == "power.gpu.scroll-1080p.browser_cpu_pct")
         self.assertFalse(cpu["informational"])
 
 
@@ -847,8 +847,8 @@ class MannWhitneyAndBaselines(unittest.TestCase):
         self.assertEqual(th.get("soak_max_growth_pct"), rg.SOAK_MAX_GROWTH_PCT)
 
 
-class P2CujSpecsAndDispatch(unittest.TestCase):
-    """Verify P2 CUJ specs cover required areas and dispatch specialized runners."""
+class JourneysSpecsAndDispatch(unittest.TestCase):
+    """Verify user-journey specs cover required areas and dispatch specialized runners."""
 
     def test_full_specs_cover_hidpi_exwm_ime_flicker_youtube(self):
         specs = rg._cuj_specs("full")
@@ -928,7 +928,7 @@ class TestEnvPreflight(unittest.TestCase):
             argv = [
                 "release-gate.py", "--profile", "full", "--version", "v0.9.0",
                 "--releases-dir", str(root / "rel"), "--artifacts-dir", str(root / "art"),
-                "--displays", ":189", "--phases", "P1",
+                "--displays", ":189", "--phases", "functional",
             ]
             with mock.patch.object(sys, "argv", argv), \
                  mock.patch.object(rg, "check_test_environment", return_value=incomplete), \
@@ -937,10 +937,10 @@ class TestEnvPreflight(unittest.TestCase):
                 self.assertEqual(rg.main(), 2)
 
             allowed = dict(incomplete, require=False, rc=0)
-            p1_pass = {"verdict": "PASS", "duration_s": 0.1, "items": []}
+            func_pass = {"verdict": "PASS", "duration_s": 0.1, "items": []}
             with mock.patch.object(sys, "argv", argv + ["--allow-missing-test-env"]), \
                  mock.patch.object(rg, "check_test_environment", return_value=allowed), \
-                 mock.patch.object(rg, "run_p1_safety", return_value=p1_pass), \
+                 mock.patch.object(rg, "run_functional_safety", return_value=func_pass), \
                  contextlib.redirect_stdout(io.StringIO()), \
                  contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(rg.main(), 0)
@@ -948,6 +948,215 @@ class TestEnvPreflight(unittest.TestCase):
             self.assertFalse(summary["test_env"]["complete"])
             report = (root / "rel" / "v0.9.0" / "report.html").read_text()
             self.assertIn("INCOMPLETE TEST ENVIRONMENT", report)
+
+
+class ProfileSelectionAndDedup(unittest.TestCase):
+    """Verify --profile support (fast/nightly/release/full/smoke) and functional/journeys/soak dedup."""
+
+    def test_profile_configs_and_aliases(self):
+        for p in ("smoke", "fast", "nightly", "release", "full"):
+            cfg = rg.profile_config(p)
+            self.assertIn("soak_min", cfg)
+        self.assertEqual(rg.profile_config("full"), rg.profile_config("release"))
+
+        rel = rg.profile_config("release")
+        self.assertTrue(rel["full_suites"])
+        self.assertTrue(rel["require_test_env"])
+        self.assertEqual((rel["fuzz_mode"], rel["fuzz_secs"]), ("proto", 600))
+        self.assertEqual((rel["soak_min"], rel["exwm_soak_min"], rel["ewm_soak_secs"]), (60.0, 45.0, 600))
+
+        nightly = rg.profile_config("nightly")
+        self.assertTrue(nightly["full_suites"])
+        self.assertTrue(nightly["require_test_env"])
+        self.assertEqual((nightly["fuzz_mode"], nightly["fuzz_secs"]), ("all", 1200))
+        self.assertEqual((nightly["soak_min"], nightly["exwm_soak_min"], nightly["ewm_soak_secs"]), (60.0, 45.0, 600))
+
+        fast = rg.profile_config("fast")
+        self.assertTrue(fast["full_suites"])
+        self.assertFalse(fast["require_test_env"])
+        self.assertEqual((fast["fuzz_mode"], fast["fuzz_secs"]), ("all", 60))
+        self.assertEqual((fast["soak_min"], fast["exwm_soak_min"], fast["ewm_soak_secs"]), (15.0, 10.0, 300))
+
+    def test_extended_dedup_depends_on_active_phases(self):
+        all_ext = rg._load_extended_suites()
+        self.assertGreater(len(all_ext), 50)
+
+        sel_all, exc_all = rg.select_extended_suites(all_ext, {"functional", "journeys", "performance", "soak"})
+        expected_exc = set(rg.JOURNEYS_COVERED_SUITES) | set(rg.SOAK_COVERED_SUITES)
+        self.assertEqual(set(exc_all), expected_exc)
+        for s in expected_exc:
+            self.assertNotIn(s, sel_all)
+
+        sel_fj, exc_fj = rg.select_extended_suites(all_ext, {"functional", "journeys"})
+        self.assertEqual(set(exc_fj), set(rg.JOURNEYS_COVERED_SUITES))
+        for s in rg.SOAK_COVERED_SUITES:
+            self.assertIn(s, sel_fj)
+
+        sel_f, exc_f = rg.select_extended_suites(all_ext, {"functional"})
+        self.assertEqual(exc_f, [])
+        self.assertEqual(sel_f, all_ext)
+
+    def test_wm_matrix_dedup_exwm_suites_covered_by_extended(self):
+        all_ext = set(rg._load_extended_suites())
+        for s in rg.WM_MATRIX_REDUNDANT_EXWM:
+            self.assertIn(s, all_ext)
+        wm = rg.select_wm_matrix_suites(include_exwm_dups=False)
+        self.assertEqual(len(wm), len(rg.WM_MATRIX_MUTTER_SUITES))
+        self.assertTrue(all(s.endswith("@mutter-like") for s in wm))
+        for s in rg.WM_MATRIX_REDUNDANT_EXWM:
+            self.assertNotIn(s, wm)
+
+    def test_functional_safety_profiles_and_dedup_commands(self):
+        for prof, want_fuzz_name, want_fuzz_arg, phases_str in (
+            ("fast", "fuzz-all-60s", "60", "functional,journeys,performance,soak"),
+            ("nightly", "fuzz-all-1200s", "1200", "functional,journeys,performance,soak"),
+            ("release", "fuzz-600s", "FUZZ_TIME=600", "functional,journeys,performance,soak"),
+            ("release", "fuzz-600s", "FUZZ_TIME=600", "functional"),
+        ):
+            with self.subTest(prof=prof, phases=phases_str):
+                seen = []
+
+                def fake_run(cmd, lp, env=None, cwd=None, timeout=None, append=False, header=""):
+                    lp.parent.mkdir(parents=True, exist_ok=True)
+                    lp.write_text("ok\n")
+                    seen.append(list(cmd))
+                    return 0, 0.1
+
+                with tempfile.TemporaryDirectory() as d:
+                    root = Path(d)
+                    args = argparse.Namespace(
+                        profile=prof, emacs="emacs", displays=":189", phases=phases_str,
+                    )
+                    with mock.patch.object(rg, "run_cmd_logged", side_effect=fake_run), \
+                         mock.patch.object(rg, "_run_san_build_and_test", return_value=(0, 0.1)), \
+                         contextlib.redirect_stdout(io.StringIO()):
+                        res = rg.run_functional_safety(
+                            args, root / "rel", root / "scratch", [":189"], rg.FlakeTracker(),
+                            art_dir=root / "art",
+                        )
+                    self.assertEqual(res["verdict"], "PASS")
+                    item_names = [it["name"] for it in res["items"]]
+                    self.assertIn(want_fuzz_name, item_names)
+                    self.assertIn("fuzz-replay", item_names)
+                    self.assertIn("wm-matrix", item_names)
+
+                    fuzz_cmds = [c for c in seen if any("run-fuzz.sh" in a or a == "fuzz" for a in c) and "--replay" not in c]
+                    self.assertTrue(any(want_fuzz_arg in c for c in fuzz_cmds), fuzz_cmds)
+
+                    cef_cmds = [c for c in seen if any("run-ceftests.sh" in a for a in c)]
+                    if cef_cmds:
+                        self.assertNotIn("--dry-run", cef_cmds[0])
+                    ds_cmds = [c for c in seen if any("test_dist_smoke.py" in a for a in c)]
+                    if ds_cmds:
+                        self.assertIn("--make-dist", ds_cmds[0])
+
+                    ext_cmds = [c for c in seen if any("extended-flake.jsonl" in a for a in c)]
+                    self.assertEqual(len(ext_cmds), 1)
+                    if "journeys" in phases_str and "soak" in phases_str:
+                        self.assertNotIn("--tier", ext_cmds[0])
+                        self.assertNotIn("qa", ext_cmds[0])
+                        self.assertNotIn("ewm-soak", ext_cmds[0])
+                        self.assertNotIn("focus-fuzz@exwm", ext_cmds[0])
+                    else:
+                        self.assertIn("--tier", ext_cmds[0])
+                        self.assertIn("2", ext_cmds[0])
+
+                    wm_cmds = [c for c in seen if any("wm-matrix-flake.jsonl" in a for a in c)]
+                    self.assertEqual(len(wm_cmds), 1)
+                    self.assertNotIn("keys@exwm", wm_cmds[0])
+                    self.assertIn("keys@mutter-like", wm_cmds[0])
+
+    def test_performance_benchmark_pair_counts_intact_for_fast_nightly_release(self):
+        for prof in ("fast", "nightly", "release", "full"):
+            with self.subTest(prof=prof), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                rel = root / "releases" / "v1.1.0"
+                prev_rel = root / "releases" / "v1.0.0"
+                prev_rel.mkdir(parents=True)
+                (prev_rel / "ecef-1.0.0.tar.gz").write_bytes(b"fake")
+                prev_built = root / "prev-built"
+                (prev_built / "bench").mkdir(parents=True)
+                (prev_built / "bench" / "bench.py").write_text("# stub\n")
+                calls = []
+                helper = PerformanceInterleavedBaseline()
+                fake_run = helper._make_fake_runner(prev_built, prev_pl=100.0, cur_pl=100.0, calls=calls)
+                args = argparse.Namespace(profile=prof, emacs="emacs", no_perf_lock=True)
+                with mock.patch.object(rg, "build_prev_release", return_value=(prev_built, {
+                    "tarball": "tb", "status": "PASS", "duration_s": 0.1, "log": None, "error": None,
+                })), \
+                     mock.patch.object(rg, "run_cmd_logged", side_effect=fake_run), \
+                     contextlib.redirect_stdout(io.StringIO()):
+                    perf = rg.run_performance(
+                        args, rel, root / "scratch", [":189"], None,
+                        art_dir=rel, prev_rel_dir=prev_rel, dm=None,
+                    )
+                self.assertEqual(perf["verdict"], "PASS")
+                for group in ("bench", "bench-chrome-dual", "bench-std", "bench-power"):
+                    if group in perf["interleaving"]:
+                        self.assertEqual(
+                            len(perf["interleaving"][group]),
+                            2 * rg.PERF_INTERLEAVED_RUNS,
+                            f"{prof} {group} must keep {rg.PERF_INTERLEAVED_RUNS} pairs",
+                        )
+
+    def test_soak_durations_per_profile(self):
+        class DM:
+            def start_x(self, disp, geom):
+                pass
+
+            def stop_x(self, disp):
+                pass
+
+            def pick_display(self):
+                return ":189"
+
+        for prof, want_rep, want_exwm, want_ewm in (
+            ("fast", "15.0", "10.0", "300"),
+            ("nightly", "60.0", "45.0", "600"),
+            ("release", "60.0", "45.0", "600"),
+        ):
+            with self.subTest(prof=prof), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                seen_envs = []
+
+                def fake_run(cmd, lp, env=None, cwd=None, timeout=None, append=False, header=""):
+                    lp.parent.mkdir(parents=True, exist_ok=True)
+                    lp.write_text("ok\n")
+                    out_dir = Path(env["ECEF_TEST_OUT_DIR"])
+                    out_dir.mkdir(parents=True, exist_ok=True)
+                    for name in ("soak", "focus-fuzz", "ewm-real", "ewm-focus-fuzz"):
+                        (out_dir / f"{name}.result").write_text("PASS ok\n")
+                    seen_envs.append((list(cmd), dict(env or {})))
+                    return 0, 0.1
+
+                with mock.patch.object(rg, "run_cmd_logged", side_effect=fake_run), \
+                     mock.patch.object(rg, "display_active", return_value=True), \
+                     mock.patch.dict(os.environ, {
+                         "ECEF_TEST_EMACS_PGTK": sys.executable,
+                         "ECEF_TEST_EMACS_PWAYL": sys.executable,
+                     }, clear=False), \
+                     contextlib.redirect_stdout(io.StringIO()):
+                    args = argparse.Namespace(profile=prof, emacs="emacs")
+                    res = rg.run_soak(args, root / "rel", root / "scratch", DM(), art_dir=root / "art")
+                self.assertEqual(res["verdict"], "PASS")
+                soak_envs = [e for c, e in seen_envs if c[-1] == "soak"]
+                self.assertEqual(soak_envs[0]["ECEF_TEST_SOAK_MIN"], want_rep)
+                self.assertEqual(soak_envs[1]["ECEF_TEST_SOAK_MIN"], want_exwm)
+                ewm_envs = [e for c, e in seen_envs if c[0].endswith("ewm-real.sh")]
+                self.assertTrue(ewm_envs and all(e["ECEF_EWM_SOAK_SECS"] == want_ewm for e in ewm_envs))
+
+    def test_cli_dry_run_all_profiles(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for prof in ("fast", "nightly", "release", "full", "smoke"):
+                argv = [
+                    "release-gate.py", "--profile", prof,
+                    "--releases-dir", str(root / "rel"),
+                    "--artifacts-dir", str(root / "art"),
+                    "--displays", ":189", "--dry-run",
+                ]
+                with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(rg.main(), 0, prof)
 
 
 if __name__ == "__main__":

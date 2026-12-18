@@ -51,13 +51,13 @@ does not. When no X server is running on a test display, `run-test.sh` and
 make test                      # CTest unit + Lisp ERT + install tests
 make lint                      # byte-compile lisp/ & tests/ (error-on-warn) + checkdoc lisp/
 make fuzz                      # build and run tests/proto-fuzz (FUZZ_TIME=600)
-python3 tests/run-suite.py --tier 1          # Tier-1 hermetic suites
-python3 tests/run-suite.py --tier 2          # Tier-2 stress, WM/EXWM/EWM, video matrix, goldens, live-net QA, CUJs
-python3 tests/run-suite.py --tier all        # Tier-1 + Tier-2
+python3 tests/run-suite.py --tier 1          # Hermetic functional suites
+python3 tests/run-suite.py --tier 2          # Platform, stress, WM/EXWM/EWM, media, goldens, live-net QA, CUJs
+python3 tests/run-suite.py --tier all        # All functional & platform suites
 python3 tests/run-suite.py --wm all keys     # WM matrix: none, xfwm4, mutter-like, exwm
 python3 tests/gpu-x-test.py                  # hermetic unit tests for gpu_x.py
 python3 tests/release-gate-test.py           # hermetic unit tests for release-gate.py
-make gate                                    # P1-P4 full release gate -> ~/.cache/ecef/release-gate/<ver>/
+make gate                                    # Full release gate (functional, journeys, performance, soak) -> ~/.cache/ecef/release-gate/<ver>/
 make gate GATE_ARGS="--profile smoke"        # fast end-to-end verification
 ```
 
@@ -78,13 +78,13 @@ Run a single suite with `tests/run-test.sh NAME`:
 - **Live-network QA**: `gpu`, `youtube-ui`, `youtube-human`, `yt-nav`,
   `qa` (`tests/qa-run.sh`, parts `sites`, `multi`, `perf`, `heap`, `idle`).
 
-## Suites, tiers, and the `--wm` matrix (`run-suite.py`)
+## Suites, suite groups, and the `--wm` matrix (`run-suite.py`)
 
 `tests/run-suite.py` schedules suites in parallel across up to 4 displays
 (`ECEF_TEST_JOBS`, default 4) using LPT ordering, then runs `SERIAL_SUITES`
 sequentially.
 
-- **Tier 1 (`--tier 1`, 48 suites, hermetic, 0 retries)**:
+- **Hermetic functional suites (`--tier 1`, 48 suites, 0 retries)**:
   `lifecycle`, `embed`, `keys`, `mouse`, `hints`, `nav`, `js-world`,
   `permissions`, `dialogs`, `popups`, `camera`, `webrtc`, `video`,
   `video-pixels`, `flicker`, `nonblocking`, `features`, `scroll-e2e`,
@@ -94,7 +94,7 @@ sequentially.
   `xsettings-scale`, `ui-prompts`, `downloads-ext`, `plugins`,
   `gpu-x-test`, `release-gate-test`, `caret`, `focus`, `hover`,
   `keyboard-coverage`, `hwdec-mse`, `ime-spot`, `ime-hang`.
-- **Tier 2 (`--tier 2`, 84 suites)**:
+- **Extended platform, stress, media, and live-network suites (`--tier 2`, 84 suites)**:
   `stress`, `procs`, `perf`, `perf@exwm`, `host-tests`, `fullscreen-xfwm4`,
   `fullscreen-exwm`, `exwm-switch`, `exwm-full`, `exwm-hidpi`, `exwm-wsdel`,
   `exwm-crash`, `perm-edge-exwm@exwm`, `ui-prompts@exwm`,
@@ -186,22 +186,16 @@ keeping `user-emacs-directory` and all `XDG_*` dirs (`XDG_DATA_HOME`,
 ## Release gate (`tests/release-gate.py`) and profiles
 
 `make gate` (or `python3 tests/release-gate.py`) runs four phases
+(`functional`, `journeys`, `performance`, `soak`)
 and writes `summary.json`, `report.html`, `soak-resources.{csv,svg}`, and
 `perf/` to `~/.cache/ecef/release-gate/<ver>/` (`--releases-dir`), with bulky logs,
 videos, and artifacts in `$XDG_CACHE_HOME/ecef/release-gate/<ver>/`:
 
 - **Profiles (`--profile`)**:
-  - `full` (default): full Tier-1, full ASan+UBSan & TSan E2E (CTest + Tier-1),
-    600 s `proto-fuzz`, full Tier-2 (incl. `ewm-real` PGTK + `ewm-real-pwayl`),
-    full `--wm` matrix (`mutter-like` 8-suite + `exwm` 5-suite non-reparent),
-    17 recorded P2 CUJs at 30 fps
-    (reparent, HiDPI 2x, EXWM, EWM PGTK/pwayl, flicker, IME, `yt-nav`, `qa`),
-    interleaved P3 benchmarks (5 pairs), 60 min P4 soak + 2000-step
-    reparent/EXWM `focus-fuzz` + 600 s PGTK/pwayl EWM soak (`ECEF_GATE_EWM_SOAK_SECS`).
-  - `smoke`: fast end-to-end verification (`lifecycle`, `embed`, `keys` for
-    Tier-1 and sanitizer E2E, 5 s `proto-fuzz`, `stress` + `ewm-real` +
-    `ewm-real-pwayl` in Tier-2, 5 recorded CUJs at 15 fps, 1-run P3, 0.5 min
-    soak + 30-step `focus-fuzz` + 20 s PGTK/pwayl EWM soak).
+  - `release` (default, alias `full`): full release qualification — all four Emacs environments (`notk`, `pwayl`+EWM, `pgtk`+EWM, EXWM), full ASan+UBSan & TSan E2E (CTest + hermetic functional suites), `600 s` `proto-fuzz` + `fuzz-replay`, `ceftests`, `dist-smoke`, deduplicated extended platform/safety suites + `mutter-like` `--wm` matrix (skipping `journeys`/`soak`-covered duplicates), 17 recorded `journeys` CUJs at 30 fps, full interleaved `performance` benchmarks (5–7 pairs), `60 min` X11 + `45 min` EXWM + `2×10 min` EWM soaks + 2000-step `focus-fuzz`.
+  - `nightly`: same deduplicated suite set, 17 CUJs, full 5–7x `performance` benchmarks, and `60/45/10 min` soaks, plus `20 min × 3` fuzz targets (`proto`, `wayland-wire`, `ipc`).
+  - `fast`: deduplicated suite set, `60 s × 3` fuzz targets, 17 CUJs, full 5–7x `performance` benchmarks, and shortened `15 min` X11 + `10 min` EXWM + `2×5 min` EWM soaks.
+  - `smoke`: fast end-to-end verification (`lifecycle`, `embed`, `keys` for hermetic functional suites and sanitizer E2E, 5 s `proto-fuzz`, `stress` + `ewm-real` + `ewm-real-pwayl` for platform smoke, 5 recorded `journeys` CUJs at 15 fps, 1–2-run `performance` benchmarks, 0.5 min soak + 30-step `focus-fuzz` + 20 s PGTK/pwayl EWM soak).
 - **Sanitizers & `tests/tsan.supp`**:
   `release-gate.py` builds isolated ASan+UBSan (`-fsanitize=address,undefined`)
   and TSan (`-fsanitize=thread`) builds of `ecef-module.so` + `ecef-host`,
@@ -211,8 +205,8 @@ videos, and artifacts in `$XDG_CACHE_HOME/ecef/release-gate/<ver>/`:
   inherit sanitizer preloads. `tests/tsan.supp` may only suppress
   uninstrumented third-party libraries (each with a documented reason); races
   in `ecef-module.c` or `host/*.cpp` must be fixed, never suppressed.
-- **P3 performance & `PSS` memory gating (`bench/` + `tests/baselines.json`)**:
-  `P3` runs `bench/bench.py`, `bench/bench-chrome.py` (`reparent` + `exwm` + Chrome),
+- **Performance & `PSS` memory gating (`bench/` + `tests/baselines.json`)**:
+  The `performance` phase runs `bench/bench.py`, `bench/bench-chrome.py` (`reparent` + `exwm` + Chrome),
   `bench/bench-std.py` (Speedometer 3.1 / MotionMark 1.3.2 / JetStream 3.0),
   and `bench/bench-power.py` (GPU+VA-API vs SW video decode, measuring
   **CPU% and GPU%** efficiency — not power in watts/RAPL). Multi-process CEF

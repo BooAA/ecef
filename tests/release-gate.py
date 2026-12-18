@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Release gate orchestrator for ecef (P1-P4).
+"""Release gate orchestrator for ecef (functional, journeys, performance, soak).
 
 Orchestrates four release-qualification phases and writes lightweight outputs to
 <releases-dir>/<ver>/ (summary.json, report.html, soak-resources.{csv,svg}, perf/;
@@ -8,25 +8,26 @@ default releases dir: $RELEASE_DIR or ~/.cache/ecef/release-gate, outside the tr
 bulky evidence (artifacts/, videos/, logs/) to --artifacts-dir/<ver>/ (default
 $XDG_CACHE_HOME/ecef/release-gate/<ver>):
 
-  P1 Safety       lint, CTest unit tests, Tier-1 hermetic suite, ASan+UBSan and
-                  TSan builds of ecef-module + ecef-host, proto-fuzz, and Tier-2
-                  safety suites.
-  P2 Recorded CUJ ffmpeg x11grab recordings with frame/SSIM visual scoring
-                  (FVC, SI, LVC) and diff clips on failure.
-  P3 Performance  ecef/bench benchmarks under scripts/perf-run.sh.  Previous
-                  release is built from its git tag (git archive <prev>) or
-                  <releases-dir>/<prev>/ecef-<n>.tar.gz and benchmarked
-                  interleaved (prev, cur, prev, cur, ...); Mann-Whitney U
-                  comparison (5% + absolute noise floors), or stored-summary /
-                  baselines.json fallback.
-  P4 Soak & Fuzz  soak.el + focus-fuzz.el with periodic RSS/PSS/FD/memfd/X/CPU
-                  sampling -> CSV + SVG curves (fails if any steady-state
-                  resource grows > 5%).
+  functional    lint, CTest unit tests, hermetic functional suites, ASan+UBSan
+                and TSan builds of ecef-module + ecef-host, proto-fuzz,
+                ceftests, dist-smoke, and extended platform/safety suites.
+  journeys      ffmpeg x11grab recordings of user journeys with frame/SSIM
+                visual scoring (FVC, SI, LVC) and diff clips on failure.
+  performance   ecef/bench benchmarks under scripts/perf-run.sh.  Previous
+                release is built from its git tag (git archive <prev>) or
+                <releases-dir>/<prev>/ecef-<n>.tar.gz and benchmarked
+                interleaved (prev, cur, prev, cur, ...); Mann-Whitney U
+                comparison (5% + absolute noise floors), or stored-summary /
+                baselines.json fallback.
+  soak          soak.el + focus-fuzz.el + EWM soaks with periodic
+                RSS/PSS/FD/memfd/X/CPU sampling -> CSV + SVG curves (fails if
+                any steady-state resource grows > 5%).
 
 Usage:
-  make release-gate                                     # full profile
-  make release-gate RELEASE_GATE_PROFILE=smoke          # fast end-to-end
-  python3 tests/release-gate.py --profile smoke --dry-run
+  make release-gate                                     # release profile
+  make release-gate GATE_ARGS="--profile fast"          # fast dev gate
+  make release-gate RELEASE_GATE_PROFILE=smoke          # smoke end-to-end
+  python3 tests/release-gate.py --profile release --dry-run
 """
 
 from __future__ import annotations
@@ -77,8 +78,165 @@ MAX_FLAKY_ALLOWED = 2
 MWU_ALPHA = 0.05
 MIN_REL_DELTA = 0.05
 SOAK_MAX_GROWTH_PCT = 5.0
-P3_INTERLEAVED_RUNS = 5
-P3_FALLBACK_RUNS = 7
+PERF_INTERLEAVED_RUNS = 5
+PERF_FALLBACK_RUNS = 7
+
+# Profile configurations (POST-V1-GATE-SAVINGS.md):
+# - release (alias: full): full release qualification (all 4 Emacs environments:
+#   notk/pwayl+EWM/pgtk+EWM/EXWM, 60/45/10m soaks, 600s proto-fuzz, WPT,
+#   ceftests, crash/hang, tarball smoke, full 5-7x performance).
+# - nightly: deduped suites + full 60/45/10m soaks + 20m x 3 fuzz targets + full performance.
+# - fast: deduped suites + 15/10/5m soaks + 60s x 3 fuzz targets + full performance.
+# - smoke: minimal 5-8 min end-to-end sanity check.
+PROFILE_CONFIGS: dict[str, dict] = {
+    "smoke": {
+        "full_suites": False,
+        "require_test_env": False,
+        "fuzz_mode": "proto",
+        "fuzz_secs": 5,
+        "fuzz_replay_short": 2,
+        "journeys_fps": 15,
+        "soak_min": 0.5,
+        "exwm_soak_min": 0.5,
+        "soak_sample_sec": 8.0,
+        "fuzz_steps": 30,
+        "fuzz_modes": ("xfwm4", "ime"),
+        "fuzz_timeout": "180",
+        "ewm_soak_secs": 20,
+        "ewm_sample_sec": 5.0,
+        "ewm_focus_fuzz": False,
+        "check_soak_growth": False,
+    },
+    "fast": {
+        "full_suites": True,
+        "require_test_env": False,
+        "fuzz_mode": "all",
+        "fuzz_secs": 60,
+        "fuzz_replay_short": 5,
+        "journeys_fps": 30,
+        "soak_min": 15.0,
+        "exwm_soak_min": 10.0,
+        "soak_sample_sec": 30.0,
+        "fuzz_steps": 2000,
+        "fuzz_modes": ("xfwm4", "ime", "exwm"),
+        "fuzz_timeout": "900",
+        "ewm_soak_secs": 300,
+        "ewm_sample_sec": 15.0,
+        "ewm_focus_fuzz": True,
+        "check_soak_growth": True,
+    },
+    "nightly": {
+        "full_suites": True,
+        "require_test_env": True,
+        "fuzz_mode": "all",
+        "fuzz_secs": 1200,
+        "fuzz_replay_short": 5,
+        "journeys_fps": 30,
+        "soak_min": 60.0,
+        "exwm_soak_min": 45.0,
+        "soak_sample_sec": 30.0,
+        "fuzz_steps": 2000,
+        "fuzz_modes": ("xfwm4", "ime", "exwm"),
+        "fuzz_timeout": "900",
+        "ewm_soak_secs": 600,
+        "ewm_sample_sec": 15.0,
+        "ewm_focus_fuzz": True,
+        "check_soak_growth": True,
+    },
+    "release": {
+        "full_suites": True,
+        "require_test_env": True,
+        "fuzz_mode": "proto",
+        "fuzz_secs": 600,
+        "fuzz_replay_short": 5,
+        "journeys_fps": 30,
+        "soak_min": 60.0,
+        "exwm_soak_min": 45.0,
+        "soak_sample_sec": 30.0,
+        "fuzz_steps": 2000,
+        "fuzz_modes": ("xfwm4", "ime", "exwm"),
+        "fuzz_timeout": "900",
+        "ewm_soak_secs": 600,
+        "ewm_sample_sec": 15.0,
+        "ewm_focus_fuzz": True,
+        "check_soak_growth": True,
+    },
+}
+PROFILE_CONFIGS["full"] = PROFILE_CONFIGS["release"]
+
+# Extended platform/safety suites already covered by journeys (recorded CUJs)
+# or soak (full soaks/focus-fuzz) when those phases are part of the run.
+JOURNEYS_COVERED_SUITES: tuple[str, ...] = (
+    "qa",
+    "yt-nav",
+    "cuj",
+    "cuj@hidpi",
+    "cuj@exwm",
+    "cuj@ewm-pgtk",
+    "cuj@ewm-pwayl",
+)
+SOAK_COVERED_SUITES: tuple[str, ...] = (
+    "ewm-soak",
+    "ewm-soak-pwayl",
+    "focus-fuzz@exwm",
+    "focus-fuzz@ime",
+)
+WM_MATRIX_MUTTER_SUITES: tuple[str, ...] = (
+    "mouse",
+    "keys",
+    "embed",
+    "escape-modal",
+    "click-blur",
+    "hints",
+    "dialogs",
+    "popups",
+)
+WM_MATRIX_REDUNDANT_EXWM: tuple[str, ...] = (
+    "keys@exwm",
+    "escape-modal@exwm",
+    "hints@exwm",
+    "dialogs@exwm",
+    "popups@exwm",
+)
+
+
+def profile_config(profile: str) -> dict:
+    """Return normalized configuration dict for a gate profile."""
+    if profile not in PROFILE_CONFIGS:
+        raise ValueError(f"unknown release-gate profile: {profile!r}")
+    return PROFILE_CONFIGS[profile]
+
+
+def _load_extended_suites() -> list[str]:
+    run_suite_py = SCRIPT_DIR / "run-suite.py"
+    if not run_suite_py.is_file():
+        return []
+    spec = importlib.util.spec_from_file_location("ecef_run_suite_mod", str(run_suite_py))
+    if spec is None or spec.loader is None:
+        return []
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return list(getattr(mod, "TIER2", ()))
+
+
+def select_extended_suites(all_extended: list[str], phases_req: set[str]) -> tuple[list[str], list[str]]:
+    """Return (selected, excluded) extended suites deduplicated against active journeys/soak phases."""
+    excluded_set: set[str] = set()
+    if "journeys" in phases_req:
+        excluded_set.update(JOURNEYS_COVERED_SUITES)
+    if "soak" in phases_req:
+        excluded_set.update(SOAK_COVERED_SUITES)
+    selected = [s for s in all_extended if s not in excluded_set]
+    excluded = [s for s in all_extended if s in excluded_set]
+    return selected, excluded
+
+
+def select_wm_matrix_suites(include_exwm_dups: bool = False) -> list[str]:
+    """Return WM-matrix suites (mutter-like; @exwm suites already run in extended-suites)."""
+    suites = [f"{s}@mutter-like" for s in WM_MATRIX_MUTTER_SUITES]
+    if include_exwm_dups:
+        suites.extend(WM_MATRIX_REDUNDANT_EXWM)
+    return suites
 
 
 # ---------------------------------------------------------------------------
@@ -416,7 +574,7 @@ class FlakeTracker:
 
 
 # ---------------------------------------------------------------------------
-# P1: Safety
+# Functional & safety
 # ---------------------------------------------------------------------------
 
 def _read_flake_jsonl(path: Path) -> list[dict]:
@@ -588,13 +746,13 @@ def _run_san_build_and_test(san: str, tag: str, emacs: str, scratch_dir: Path,
         shutil.rmtree(bdir, ignore_errors=True)
 
 
-def run_p1_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
-                  displays: list[str], flakes: FlakeTracker,
-                  art_dir: Path | None = None) -> dict:
-    print("\n=== Phase P1: Safety ===", flush=True)
+def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
+                          displays: list[str], flakes: FlakeTracker,
+                          art_dir: Path | None = None) -> dict:
+    print("\n=== Phase: Functional & safety ===", flush=True)
     t0 = time.monotonic()
     art_dir = art_dir or rel_dir
-    logs_dir = art_dir / "logs" / "p1"
+    logs_dir = art_dir / "logs" / "functional"
     logs_dir.mkdir(parents=True, exist_ok=True)
     items: list[dict] = []
     all_backtraces: list[str] = []
@@ -606,7 +764,7 @@ def run_p1_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
 
     # 1. make lint (0 retries)
     log_lint = logs_dir / "lint.log"
-    print("  [P1] lint...", flush=True)
+    print("  [functional] lint...", flush=True)
     rc, dur = run_cmd_logged(["make", f"EMACS={args.emacs}", "lint"], log_lint, env=base_env)
     items.append({
         "name": "lint", "status": "PASS" if rc == 0 else "FAIL",
@@ -616,7 +774,7 @@ def run_p1_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
 
     # 2. CTest unit tests (module + dummy-host)
     log_ctest = logs_dir / "ctest.log"
-    print("  [P1] ctest...", flush=True)
+    print("  [functional] ctest...", flush=True)
     rc, dur = run_cmd_logged(["make", "test"], log_ctest, env=base_env)
     items.append({
         "name": "ctest", "status": "PASS" if rc == 0 else "FAIL",
@@ -624,65 +782,65 @@ def run_p1_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
         "log": str(log_ctest.relative_to(art_dir)),
     })
 
-    # 3. Tier-1 hermetic test suite (0 retries)
+    # 3. Hermetic functional test suites (0 retries)
     run_suite_py = SCRIPT_DIR / "run-suite.py"
-    log_t1 = logs_dir / "tier1.log"
+    log_hermetic = logs_dir / "hermetic.log"
     if not run_suite_py.is_file():
         msg = f"missing required test runner: {run_suite_py}\n"
-        log_t1.write_text(msg, encoding="utf-8")
-        print(f"  [P1] tier1 FAIL: {msg.strip()}", flush=True)
+        log_hermetic.write_text(msg, encoding="utf-8")
+        print(f"  [functional] hermetic-suites FAIL: {msg.strip()}", flush=True)
         items.append({
-            "name": "tier1-test", "status": "FAIL",
+            "name": "hermetic-suites", "status": "FAIL",
             "rc": 2, "attempts": 1, "live_net": False, "duration_s": 0.0,
-            "error": msg.strip(), "log": str(log_t1.relative_to(art_dir)),
+            "error": msg.strip(), "log": str(log_hermetic.relative_to(art_dir)),
         })
     else:
-        tier1_out = scratch_dir / "p1-tier1"
-        tier1_fh = logs_dir / "tier1-flake.jsonl"
-        tier1_env = base_env.copy()
-        tier1_env["ECEF_TEST_OUT_DIR"] = str(tier1_out)
+        herm_out = scratch_dir / "functional-hermetic"
+        herm_fh = logs_dir / "hermetic-flake.jsonl"
+        herm_env = base_env.copy()
+        herm_env["ECEF_TEST_OUT_DIR"] = str(herm_out)
         if args.profile == "smoke":
             smoke_suites = ["lifecycle", "embed", "keys"]
             missing = [s for s in smoke_suites if not (SCRIPT_DIR / f"{s}.el").is_file()]
             if missing:
-                msg = f"missing smoke tier-1 suite(s): {', '.join(missing)}\n"
-                log_t1.write_text(msg, encoding="utf-8")
+                msg = f"missing smoke hermetic suite(s): {', '.join(missing)}\n"
+                log_hermetic.write_text(msg, encoding="utf-8")
                 rc, dur = 2, 0.0
             else:
-                tier1_cmd = ["python3", str(run_suite_py), "--retries", "0",
-                             "--emacs", args.emacs, "--flake-history", str(tier1_fh),
-                             *smoke_suites]
-                print(f"  [P1] tier1 ({args.profile}: {', '.join(smoke_suites)})...", flush=True)
-                rc, dur = run_cmd_logged(tier1_cmd, log_t1, env=tier1_env)
+                herm_cmd = ["python3", str(run_suite_py), "--retries", "0",
+                            "--emacs", args.emacs, "--flake-history", str(herm_fh),
+                            *smoke_suites]
+                print(f"  [functional] hermetic-suites ({args.profile}: {', '.join(smoke_suites)})...", flush=True)
+                rc, dur = run_cmd_logged(herm_cmd, log_hermetic, env=herm_env)
         else:
-            tier1_cmd = ["python3", str(run_suite_py), "--tier", "1",
-                         "--retries", "0", "--emacs", args.emacs,
-                         "--flake-history", str(tier1_fh)]
-            print(f"  [P1] tier1 ({args.profile})...", flush=True)
-            rc, dur = run_cmd_logged(tier1_cmd, log_t1, env=tier1_env)
-        art = harvest_artifacts(tier1_out, art_dir / "artifacts" / "p1-tier1", art_dir)
+            herm_cmd = ["python3", str(run_suite_py), "--tier", "1",
+                        "--retries", "0", "--emacs", args.emacs,
+                        "--flake-history", str(herm_fh)]
+            print(f"  [functional] hermetic-suites ({args.profile})...", flush=True)
+            rc, dur = run_cmd_logged(herm_cmd, log_hermetic, env=herm_env)
+        art = harvest_artifacts(herm_out, art_dir / "artifacts" / "functional-hermetic", art_dir)
         all_backtraces.extend(art["backtraces"])
         items.append({
-            "name": "tier1-test", "status": "PASS" if rc == 0 else "FAIL",
+            "name": "hermetic-suites", "status": "PASS" if rc == 0 else "FAIL",
             "rc": rc, "attempts": 1, "live_net": False, "duration_s": dur,
-            "suites": _read_flake_jsonl(tier1_fh),
-            "log": str(log_t1.relative_to(art_dir)),
+            "suites": _read_flake_jsonl(herm_fh),
+            "log": str(log_hermetic.relative_to(art_dir)),
             "backtraces": art["backtraces"],
         })
 
-    # 4. Sanitizers (0 retries): ASan+UBSan, then TSan on module + host (CTest + Tier-1 E2E)
+    # 4. Sanitizers (0 retries): ASan+UBSan, then TSan on module + host (CTest + hermetic E2E)
     for san, item_name, log_name in (("address,undefined", "san-address-undefined", "san-asan-ubsan.log"),
                                      ("thread", "san-thread", "san-tsan.log")):
         tag = "tsan" if san == "thread" else "asan"
         log_san = logs_dir / log_name
-        san_out = scratch_dir / f"p1-{tag}"
+        san_out = scratch_dir / f"functional-{tag}"
         san_fh = logs_dir / f"{tag}-flake.jsonl"
-        print(f"  [P1] SAN={san} (module + host build, ctest & E2E {args.profile})...", flush=True)
+        print(f"  [functional] SAN={san} (module + host build, ctest & E2E {args.profile})...", flush=True)
         rc, dur = _run_san_build_and_test(
             san, tag, args.emacs, scratch_dir, log_san, base_env,
             profile=args.profile, san_out=san_out, flake_history=san_fh,
         )
-        art_san = harvest_artifacts(san_out, art_dir / "artifacts" / f"p1-{tag}", art_dir)
+        art_san = harvest_artifacts(san_out, art_dir / "artifacts" / f"functional-{tag}", art_dir)
         all_backtraces.extend(art_san["backtraces"])
         items.append({
             "name": item_name, "status": "PASS" if rc == 0 else "FAIL",
@@ -692,22 +850,34 @@ def run_p1_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
             "backtraces": art_san["backtraces"],
         })
 
-    # 5. proto-fuzz (0 retries) + corpus replay & short fuzz across proto/wayland-wire/ipc
-    fuzz_secs = 5 if args.profile == "smoke" else 600
+    cfg = profile_config(args.profile)
+    phases_raw = getattr(args, "phases", "functional,journeys,performance,soak")
+    phases_req = {p.strip().lower() for p in phases_raw.split(",") if p.strip()}
+
+    # 5. Fuzzing (0 retries) + corpus replay & short fuzz across proto/wayland-wire/ipc
+    fuzz_mode = cfg["fuzz_mode"]
+    fuzz_secs = int(cfg["fuzz_secs"])
+    run_fuzz_sh = SCRIPT_DIR / "run-fuzz.sh"
     log_fuzz = logs_dir / "fuzz.log"
-    print(f"  [P1] fuzz (FUZZ_TIME={fuzz_secs}s)...", flush=True)
-    rc, dur = run_cmd_logged(["make", f"FUZZ_TIME={fuzz_secs}", "fuzz"], log_fuzz, env=base_env)
+    if fuzz_mode == "all" and run_fuzz_sh.is_file():
+        fuzz_item_name = f"fuzz-all-{fuzz_secs}s"
+        fuzz_cmd = ["bash", str(run_fuzz_sh), "--time", str(fuzz_secs)]
+        print(f"  [functional] fuzz (proto/wayland-wire/ipc, time={fuzz_secs}s each)...", flush=True)
+    else:
+        fuzz_item_name = f"fuzz-{fuzz_secs}s"
+        fuzz_cmd = ["make", f"FUZZ_TIME={fuzz_secs}", "fuzz"]
+        print(f"  [functional] fuzz (FUZZ_TIME={fuzz_secs}s)...", flush=True)
+    rc, dur = run_cmd_logged(fuzz_cmd, log_fuzz, env=base_env)
     items.append({
-        "name": f"fuzz-{fuzz_secs}s", "status": "PASS" if rc == 0 else "FAIL",
+        "name": fuzz_item_name, "status": "PASS" if rc == 0 else "FAIL",
         "rc": rc, "attempts": 1, "live_net": False, "duration_s": dur,
         "log": str(log_fuzz.relative_to(art_dir)),
     })
 
-    run_fuzz_sh = SCRIPT_DIR / "run-fuzz.sh"
     if run_fuzz_sh.is_file():
-        short_fuzz = 2 if args.profile == "smoke" else 5
+        short_fuzz = int(cfg["fuzz_replay_short"])
         log_freplay = logs_dir / "fuzz-replay.log"
-        print(f"  [P1] fuzz-replay (proto/wayland-wire/ipc, short={short_fuzz}s)...", flush=True)
+        print(f"  [functional] fuzz-replay (proto/wayland-wire/ipc, short={short_fuzz}s)...", flush=True)
         rc_fr, dur_fr = run_cmd_logged(
             ["bash", str(run_fuzz_sh), "--replay", "--short-time", str(short_fuzz)],
             log_freplay,
@@ -723,14 +893,14 @@ def run_p1_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
     ceftests_sh = PROJ_DIR / "scripts" / "run-ceftests.sh"
     if ceftests_sh.is_file():
         log_cef = logs_dir / "ceftests.log"
-        cef_out = scratch_dir / "p1-ceftests"
+        cef_out = scratch_dir / "functional-ceftests"
         cef_disp = args.displays.split()[0] if args.displays and args.displays.split() else ":190"
-        if args.profile == "full":
+        if cfg["full_suites"]:
             cef_cmd = ["bash", str(ceftests_sh), "--display", cef_disp, "--out", str(cef_out)]
-            print(f"  [P1] ceftests (Alloy non-OSR on {cef_disp})...", flush=True)
+            print(f"  [functional] ceftests (Alloy non-OSR on {cef_disp})...", flush=True)
         else:
             cef_cmd = ["bash", str(ceftests_sh), "--dry-run", "--display", cef_disp, "--out", str(cef_out)]
-            print("  [P1] ceftests (smoke --dry-run)...", flush=True)
+            print("  [functional] ceftests (smoke --dry-run)...", flush=True)
         rc_cef, dur_cef = run_cmd_logged(cef_cmd, log_cef, env=base_env)
         items.append({
             "name": "ceftests", "status": "PASS" if rc_cef == 0 else "FAIL",
@@ -743,17 +913,17 @@ def run_p1_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
     if dist_smoke_py.is_file():
         log_ds = logs_dir / "dist-smoke.log"
         ds_disp = args.displays.split()[0] if args.displays and args.displays.split() else ":190"
-        if args.profile == "full":
+        if cfg["full_suites"]:
             ds_cmd = [
                 "python3", str(dist_smoke_py),
                 "--make-dist",
                 "--display", ds_disp,
                 "--emacs", args.emacs,
             ]
-            print(f"  [P1] dist-smoke (make dist + relocatable boot on {ds_disp})...", flush=True)
+            print(f"  [functional] dist-smoke (make dist + relocatable boot on {ds_disp})...", flush=True)
         else:
             ds_cmd = ["python3", str(dist_smoke_py), "--self-test"]
-            print("  [P1] dist-smoke (smoke --self-test)...", flush=True)
+            print("  [functional] dist-smoke (smoke --self-test)...", flush=True)
         rc_ds, dur_ds = run_cmd_logged(ds_cmd, log_ds, env=base_env)
         items.append({
             "name": "dist-smoke", "status": "PASS" if rc_ds == 0 else "FAIL",
@@ -761,21 +931,22 @@ def run_p1_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
             "log": str(log_ds.relative_to(art_dir)),
         })
 
-    # 6. Tier-2 safety suites
-    log_t2 = logs_dir / "tier2-safety.log"
+    # 6. Extended platform/safety suites (stress, EXWM, EWM PGTK/pwayl, media, live-net)
+    log_ext = logs_dir / "extended-suites.log"
+    excluded_ext: list[str] = []
     if not run_suite_py.is_file():
         msg = f"missing required test runner: {run_suite_py}\n"
-        log_t2.write_text(msg, encoding="utf-8")
+        log_ext.write_text(msg, encoding="utf-8")
         items.append({
-            "name": "tier2-safety", "status": "FAIL",
+            "name": "extended-suites", "status": "FAIL",
             "rc": 2, "attempts": 1, "live_net": False, "duration_s": 0.0,
-            "error": msg.strip(), "log": str(log_t2.relative_to(art_dir)),
+            "error": msg.strip(), "log": str(log_ext.relative_to(art_dir)),
         })
     else:
-        t2_out = scratch_dir / "p1-tier2"
-        t2_fh = logs_dir / "tier2-flake.jsonl"
-        t2_env = base_env.copy()
-        t2_env["ECEF_TEST_OUT_DIR"] = str(t2_out)
+        ext_out = scratch_dir / "functional-extended"
+        ext_fh = logs_dir / "extended-flake.jsonl"
+        ext_env = base_env.copy()
+        ext_env["ECEF_TEST_OUT_DIR"] = str(ext_out)
         for k, variant in (
             ("ECEF_TEST_EMACS_PGTK", "pgtk"),
             ("ECEF_TEST_EMACS_PWAYL", "pwayl"),
@@ -787,62 +958,70 @@ def run_p1_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
                 if os.path.isfile(cand) and os.access(cand, os.X_OK):
                     val = cand
             if val:
-                t2_env[k] = val
-        if args.profile == "full":
-            print("  [P1] tier2-safety (--tier 2)...", flush=True)
-            t2_cmd = [
-                "python3", str(run_suite_py),
-                "--tier", "2",
-                "--retries", str(MAX_LIVE_RETRIES),
-                "--emacs", args.emacs,
-                "--flake-history", str(t2_fh),
-            ]
+                ext_env[k] = val
+        if cfg["full_suites"]:
+            all_ext = _load_extended_suites()
+            selected_ext, excluded_ext = select_extended_suites(all_ext, phases_req)
+            if selected_ext and excluded_ext:
+                print(
+                    f"  [functional] extended-suites ({len(selected_ext)} suites; excluded {len(excluded_ext)} covered by journeys/soak)...",
+                    flush=True,
+                )
+                ext_cmd = [
+                    "python3", str(run_suite_py),
+                    "--retries", str(MAX_LIVE_RETRIES),
+                    "--emacs", args.emacs,
+                    "--flake-history", str(ext_fh),
+                    *selected_ext,
+                ]
+            else:
+                print("  [functional] extended-suites (--tier 2)...", flush=True)
+                ext_cmd = [
+                    "python3", str(run_suite_py),
+                    "--tier", "2",
+                    "--retries", str(MAX_LIVE_RETRIES),
+                    "--emacs", args.emacs,
+                    "--flake-history", str(ext_fh),
+                ]
         else:
-            print("  [P1] tier2-safety (smoke: stress, ewm-real, ewm-real-pwayl)...", flush=True)
-            t2_cmd = [
+            print("  [functional] extended-suites (smoke: stress, ewm-real, ewm-real-pwayl)...", flush=True)
+            ext_cmd = [
                 "python3", str(run_suite_py),
                 "--retries", str(MAX_LIVE_RETRIES),
                 "--emacs", args.emacs,
-                "--flake-history", str(t2_fh),
+                "--flake-history", str(ext_fh),
                 "stress", "ewm-real", "ewm-real-pwayl",
             ]
-        rc, dur = run_cmd_logged(t2_cmd, log_t2, env=t2_env)
-        t2_recs = _read_flake_jsonl(t2_fh)
-        for rec in t2_recs:
+        rc, dur = run_cmd_logged(ext_cmd, log_ext, env=ext_env)
+        ext_recs = _read_flake_jsonl(ext_fh)
+        for rec in ext_recs:
             if rec.get("status") == "FLAKY":
-                flakes.record("P1", rec.get("suite", "unknown"), rec.get("attempts", 2),
+                flakes.record("functional", rec.get("suite", "unknown"), rec.get("attempts", 2),
                               bool(rec.get("live_net")), "; ".join(rec.get("retry_fail_lines", [])[:3]))
-        art_t2 = harvest_artifacts(t2_out, art_dir / "artifacts" / "p1-tier2", art_dir)
-        all_backtraces.extend(art_t2["backtraces"])
-        items.append({
-            "name": "tier2-safety",
+        art_ext = harvest_artifacts(ext_out, art_dir / "artifacts" / "functional-extended", art_dir)
+        all_backtraces.extend(art_ext["backtraces"])
+        ext_item = {
+            "name": "extended-suites",
             "status": "PASS" if rc == 0 else "FAIL",
-            "rc": rc, "attempts": 1, "live_net": any(r.get("live_net") for r in t2_recs),
-            "duration_s": dur, "suites": t2_recs,
-            "log": str(log_t2.relative_to(art_dir)),
-            "backtraces": art_t2["backtraces"],
-        })
+            "rc": rc, "attempts": 1, "live_net": any(r.get("live_net") for r in ext_recs),
+            "duration_s": dur, "suites": ext_recs,
+            "log": str(log_ext.relative_to(art_dir)),
+            "backtraces": art_ext["backtraces"],
+        }
+        if excluded_ext:
+            ext_item["excluded_suites"] = excluded_ext
+        items.append(ext_item)
 
-        # 7. Real-WM focus matrix (full profile): mutter-like + exwm on WM-sensitive suites
-        #    (xfwm4 click-to-focus already ran in Tier-1).
-        if args.profile == "full":
+        # 7. Real-WM focus matrix (full suites): mutter-like on WM-sensitive suites
+        #    (xfwm4 click-to-focus already ran in hermetic-suites; @exwm already ran in extended-suites).
+        if cfg["full_suites"]:
             log_wm = logs_dir / "wm-matrix.log"
-            wm_out = scratch_dir / "p1-wm-matrix"
+            wm_out = scratch_dir / "functional-wm-matrix"
             wm_fh = logs_dir / "wm-matrix-flake.jsonl"
             wm_env = base_env.copy()
             wm_env["ECEF_TEST_OUT_DIR"] = str(wm_out)
-            wm_suites = (
-                [
-                    f"{s}@{w}"
-                    for w in ("mutter-like",)
-                    for s in ("mouse", "keys", "embed", "escape-modal", "click-blur", "hints", "dialogs", "popups")
-                ]
-                + [
-                    f"{s}@exwm"
-                    for s in ("keys", "escape-modal", "hints", "dialogs", "popups")
-                ]
-            )
-            print(f"  [P1] wm-matrix ({len(wm_suites)} suite@wm pairs)...", flush=True)
+            wm_suites = select_wm_matrix_suites(include_exwm_dups=False)
+            print(f"  [functional] wm-matrix ({len(wm_suites)} suite@wm pairs)...", flush=True)
             wm_cmd = [
                 "python3", str(run_suite_py),
                 "--retries", "0",
@@ -851,7 +1030,7 @@ def run_p1_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
                 *wm_suites,
             ]
             rc_wm, dur_wm = run_cmd_logged(wm_cmd, log_wm, env=wm_env)
-            art_wm = harvest_artifacts(wm_out, art_dir / "artifacts" / "p1-wm-matrix", art_dir)
+            art_wm = harvest_artifacts(wm_out, art_dir / "artifacts" / "functional-wm-matrix", art_dir)
             all_backtraces.extend(art_wm["backtraces"])
             items.append({
                 "name": "wm-matrix",
@@ -863,7 +1042,7 @@ def run_p1_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
             })
 
     verdict = "PASS" if all(it["status"] in ("PASS", "FLAKY", "QUAR") for it in items) else "FAIL"
-    print(f"  [P1] Verdict: {verdict} ({time.monotonic() - t0:.1f}s)", flush=True)
+    print(f"  [functional] Verdict: {verdict} ({time.monotonic() - t0:.1f}s)", flush=True)
     return {
         "verdict": verdict,
         "duration_s": round(time.monotonic() - t0, 2),
@@ -873,7 +1052,7 @@ def run_p1_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
 
 
 # ---------------------------------------------------------------------------
-# P2: Recorded CUJs (ffmpeg x11grab + SSIM visual metrics + diff clips)
+# User journeys (ffmpeg x11grab + SSIM visual metrics + diff clips)
 # ---------------------------------------------------------------------------
 
 def _is_blank_frame(arr: np.ndarray) -> bool:
@@ -1164,36 +1343,37 @@ def _run_cuj_once(spec: dict, disp: str, out_dir: Path, mp4_path: Path, log_path
     return rc, dur, passes, nfail, fail_lines
 
 
-def run_p2_cujs(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
-                dm: DisplayManager, prev_rel_dir: Path | None, flakes: FlakeTracker,
-                art_dir: Path | None = None,
-                prev_ver: str | None = None,
-                artifacts_root: Path | None = None,
-                prev_summary: dict | None = None) -> dict:
-    print("\n=== Phase P2: Recorded CUJs ===", flush=True)
+def run_journeys(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
+                 dm: DisplayManager, prev_rel_dir: Path | None, flakes: FlakeTracker,
+                 art_dir: Path | None = None,
+                 prev_ver: str | None = None,
+                 artifacts_root: Path | None = None,
+                 prev_summary: dict | None = None) -> dict:
+    print("\n=== Phase: User journeys ===", flush=True)
     t0 = time.monotonic()
-    fps = 15 if args.profile == "smoke" else 30
+    fps = int(profile_config(args.profile)["journeys_fps"])
+    cfg = profile_config(args.profile)
     disp = dm.pick_display()
     art_dir = art_dir or rel_dir
     videos_dir = art_dir / "videos"
-    logs_dir = art_dir / "logs" / "p2"
+    logs_dir = art_dir / "logs" / "journeys"
     videos_dir.mkdir(parents=True, exist_ok=True)
     logs_dir.mkdir(parents=True, exist_ok=True)
 
-    p2_specs = _cuj_specs(args.profile)
-    p2_filter = [x.strip() for x in getattr(args, "p2_cujs", "").split(",") if x.strip()]
-    if p2_filter:
-        p2_specs = [s for s in p2_specs if any(s["id"] == f or s["id"].startswith(f"{f}-") for f in p2_filter)]
+    journey_specs = _cuj_specs(args.profile)
+    journey_filter = [x.strip() for x in getattr(args, "journeys", "").split(",") if x.strip()]
+    if journey_filter:
+        journey_specs = [s for s in journey_specs if any(s["id"] == f or s["id"].startswith(f"{f}-") for f in journey_filter)]
     cuj_results: list[dict] = []
-    for spec in p2_specs:
+    for spec in journey_specs:
         cid = spec["id"]
         max_retries = MAX_LIVE_RETRIES if spec["live_net"] else 0
         mp4_path = videos_dir / f"{cid}.mp4"
         log_path = logs_dir / f"{cid}.log"
-        out_dir = scratch_dir / "p2" / cid
+        out_dir = scratch_dir / "journeys" / cid
         out_dir.mkdir(parents=True, exist_ok=True)
 
-        print(f"  [P2] {cid} ({spec['mode']}, suite={spec['suite']})...", flush=True)
+        print(f"  [journeys] {cid} ({spec['mode']}, suite={spec['suite']})...", flush=True)
         total_dur = 0.0
         ok = False
         attempts = 0
@@ -1225,7 +1405,7 @@ def run_p2_cujs(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
 
         status = "PASS" if (ok and attempts == 1) else ("FLAKY" if ok else "FAIL")
         if status == "FLAKY":
-            flakes.record("P2", cid, attempts, spec["live_net"], "; ".join(fail_lines[:3]))
+            flakes.record("journeys", cid, attempts, spec["live_net"], "; ".join(fail_lines[:3]))
 
         visual = score_recording(mp4_path)
         diff_rel = None
@@ -1265,7 +1445,7 @@ def run_p2_cujs(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
               f"LVC={visual.get('lvc_ms', '?')}ms ({total_dur:.1f}s)", flush=True)
 
     verdict = "PASS" if all(c["status"] in ("PASS", "FLAKY") for c in cuj_results) else "FAIL"
-    print(f"  [P2] Verdict: {verdict} ({time.monotonic() - t0:.1f}s)", flush=True)
+    print(f"  [journeys] Verdict: {verdict} ({time.monotonic() - t0:.1f}s)", flush=True)
     return {
         "verdict": verdict,
         "duration_s": round(time.monotonic() - t0, 2),
@@ -1274,7 +1454,7 @@ def run_p2_cujs(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
 
 
 # ---------------------------------------------------------------------------
-# P3: Performance + Mann-Whitney U A/B comparison
+# Performance + Mann-Whitney U A/B comparison
 # ---------------------------------------------------------------------------
 
 def _load_bench_module():
@@ -1547,7 +1727,7 @@ def _extract_bench_metrics(doc: dict | None) -> dict[str, dict]:
 
 def _collect_perf_metrics(bench_doc: dict | None, chrome_doc: dict | None,
                           std_doc: dict | None, power_doc: dict | None) -> dict[str, dict]:
-    """Normalize all P3 benchmark metrics into metric_id -> {samples, median, unit, ...}."""
+    """Normalize all performance benchmark metrics into metric_id -> {samples, median, unit, ...}."""
     metrics = _extract_bench_metrics(bench_doc)
 
     if chrome_doc:
@@ -1874,16 +2054,16 @@ def compare_metrics_mwu(cur_metrics: dict[str, dict], prev_metrics: dict[str, di
     return rows
 
 
-def run_p3_performance(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
-                       displays: list[str], prev_summary: dict | None,
-                       art_dir: Path | None = None,
-                       prev_rel_dir: Path | None = None,
-                       dm: DisplayManager | None = None) -> dict:
-    print("\n=== Phase P3: Performance ===", flush=True)
+def run_performance(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
+                    displays: list[str], prev_summary: dict | None,
+                    art_dir: Path | None = None,
+                    prev_rel_dir: Path | None = None,
+                    dm: DisplayManager | None = None) -> dict:
+    print("\n=== Phase: Performance ===", flush=True)
     t0 = time.monotonic()
     art_dir = art_dir or rel_dir
     perf_dir = rel_dir / "perf"
-    logs_dir = art_dir / "logs" / "p3"
+    logs_dir = art_dir / "logs" / "performance"
     perf_dir.mkdir(parents=True, exist_ok=True)
     logs_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1895,7 +2075,7 @@ def run_p3_performance(args: argparse.Namespace, rel_dir: Path, scratch_dir: Pat
         msg = f"missing benchmark suite: {bench_script}"
         log_missing = logs_dir / "bench.log"
         log_missing.write_text(msg + "\n", encoding="utf-8")
-        print(f"  [P3] FAIL: {msg}", flush=True)
+        print(f"  [performance] FAIL: {msg}", flush=True)
         return {
             "verdict": "FAIL",
             "duration_s": round(time.monotonic() - t0, 2),
@@ -1941,7 +2121,7 @@ def run_p3_performance(args: argparse.Namespace, rel_dir: Path, scratch_dir: Pat
         "status": "SKIP", "duration_s": 0.0, "log": None, "error": None,
     }
     if prev_tarball is not None:
-        print(f"  [P3] building prev release from {prev_src}...", flush=True)
+        print(f"  [performance] building prev release from {prev_src}...", flush=True)
         prev_dir, prev_build_info = build_prev_release(
             prev_tarball, scratch_dir, logs_dir / "prev-build.log", art_dir=art_dir,
         )
@@ -1951,7 +2131,7 @@ def run_p3_performance(args: argparse.Namespace, rel_dir: Path, scratch_dir: Pat
     bench_doc = chrome_doc = std_doc = power_doc = None
     prev_bench_doc = prev_chrome_doc = prev_std_doc = prev_power_doc = None
     interleaving_orders: dict[str, list[str]] = {}
-    iter_dir = scratch_dir / "p3-runs"
+    iter_dir = scratch_dir / "performance-runs"
     iter_dir.mkdir(parents=True, exist_ok=True)
     h2h_enabled = bool(getattr(args, "head_to_head", False))
 
@@ -1961,9 +2141,9 @@ def run_p3_performance(args: argparse.Namespace, rel_dir: Path, scratch_dir: Pat
             shutil.copytree(PROJ_DIR / "bench", prev_dir / "bench", dirs_exist_ok=True)
 
         # 1. bench/bench.py (interleaved ABAB)
-        bench_pairs = 2 if args.profile == "smoke" else P3_INTERLEAVED_RUNS
+        bench_pairs = 2 if args.profile == "smoke" else PERF_INTERLEAVED_RUNS
         bench_idle = 2.0 if args.profile == "smoke" else 5.0
-        print(f"  [P3] bench.py interleaved ABAB (pairs={bench_pairs})...", flush=True)
+        print(f"  [performance] bench.py interleaved ABAB (pairs={bench_pairs})...", flush=True)
 
         def _bench_step(side: str, idx: int):
             ecef_path = prev_dir if side == "prev" else PROJ_DIR
@@ -1995,8 +2175,8 @@ def run_p3_performance(args: argparse.Namespace, rel_dir: Path, scratch_dir: Pat
 
         # 2. bench/bench-chrome.py (dual mode ABAB)
         if chrome_script.is_file():
-            chrome_pairs = 1 if args.profile == "smoke" else P3_INTERLEAVED_RUNS
-            print(f"  [P3] bench-chrome-dual interleaved ABAB (pairs={chrome_pairs})...", flush=True)
+            chrome_pairs = 1 if args.profile == "smoke" else PERF_INTERLEAVED_RUNS
+            print(f"  [performance] bench-chrome-dual interleaved ABAB (pairs={chrome_pairs})...", flush=True)
 
             def _chrome_step(side: str, idx: int):
                 ecef_path = prev_dir if side == "prev" else PROJ_DIR
@@ -2008,7 +2188,7 @@ def run_p3_performance(args: argparse.Namespace, rel_dir: Path, scratch_dir: Pat
                     "--mode", "both", "--browsers", browsers,
                     "--exwm-dir", base_env["ECEF_TEST_ELPA"],
                     "--emacs", args.emacs, "--ecef-dir", str(ecef_path),
-                    "--out-dir", str(scratch_dir / "p3-chrome"),
+                    "--out-dir", str(scratch_dir / "performance-chrome"),
                     "--scorecard", "", "--json-out", str(out_json),
                 ]
                 if args.profile == "smoke":
@@ -2038,8 +2218,8 @@ def run_p3_performance(args: argparse.Namespace, rel_dir: Path, scratch_dir: Pat
 
         # 3. bench/bench-std.py (ABAB)
         if std_script.is_file():
-            std_pairs = 1 if args.profile == "smoke" else P3_INTERLEAVED_RUNS
-            print(f"  [P3] bench-std interleaved ABAB (pairs={std_pairs})...", flush=True)
+            std_pairs = 1 if args.profile == "smoke" else PERF_INTERLEAVED_RUNS
+            print(f"  [performance] bench-std interleaved ABAB (pairs={std_pairs})...", flush=True)
 
             def _std_step(side: str, idx: int):
                 ecef_path = prev_dir if side == "prev" else PROJ_DIR
@@ -2049,7 +2229,7 @@ def run_p3_performance(args: argparse.Namespace, rel_dir: Path, scratch_dir: Pat
                     "--runs", "1", "--display", disp1,
                     "--exwm-dir", base_env["ECEF_TEST_ELPA"],
                     "--emacs", args.emacs, "--ecef-dir", str(ecef_path),
-                    "--out-dir", str(scratch_dir / "p3-std"),
+                    "--out-dir", str(scratch_dir / "performance-std"),
                     "--scorecard", "", "--history", "",
                     "--json-out", str(out_json),
                 ]
@@ -2081,8 +2261,8 @@ def run_p3_performance(args: argparse.Namespace, rel_dir: Path, scratch_dir: Pat
 
         # 4. bench/bench-power.py (ABAB)
         if power_script.is_file():
-            power_pairs = 1 if args.profile == "smoke" else P3_INTERLEAVED_RUNS
-            print(f"  [P3] bench-power interleaved ABAB (pairs={power_pairs})...", flush=True)
+            power_pairs = 1 if args.profile == "smoke" else PERF_INTERLEAVED_RUNS
+            print(f"  [performance] bench-power interleaved ABAB (pairs={power_pairs})...", flush=True)
 
             def _power_step(side: str, idx: int):
                 ecef_path = prev_dir if side == "prev" else PROJ_DIR
@@ -2091,7 +2271,7 @@ def run_p3_performance(args: argparse.Namespace, rel_dir: Path, scratch_dir: Pat
                     *lock_prefix, "python3", str(power_script),
                     "--runs", "1", "--display", disp1,
                     "--emacs", args.emacs, "--ecef-dir", str(ecef_path),
-                    "--out-dir", str(scratch_dir / "p3-power"),
+                    "--out-dir", str(scratch_dir / "performance-power"),
                     "--json", str(out_json),
                 ]
                 if args.profile == "smoke":
@@ -2115,7 +2295,7 @@ def run_p3_performance(args: argparse.Namespace, rel_dir: Path, scratch_dir: Pat
             interleaving_orders["bench-power"] = ord_p
     else:
         # Fallback / live head-to-head mode
-        bench_runs = (5 if h2h_enabled else (2 if args.profile == "smoke" else P3_FALLBACK_RUNS))
+        bench_runs = (5 if h2h_enabled else (2 if args.profile == "smoke" else PERF_FALLBACK_RUNS))
         bench_idle = 3.0 if args.profile == "smoke" else 5.0
         bench_out = perf_dir / "bench-results.json"
         log_bench = logs_dir / "bench.log"
@@ -2132,7 +2312,7 @@ def run_p3_performance(args: argparse.Namespace, rel_dir: Path, scratch_dir: Pat
                 "--no-history",
                 "--out", str(bench_out),
             ]
-            print(f"  [P3] bench.py --head-to-head ({' vs '.join(engines)}, runs={bench_runs})...", flush=True)
+            print(f"  [performance] bench.py --head-to-head ({' vs '.join(engines)}, runs={bench_runs})...", flush=True)
         else:
             engines = ["ecef"] if args.profile == "smoke" else ["ecef", "chrome"]
             bench_cmd = [
@@ -2145,7 +2325,7 @@ def run_p3_performance(args: argparse.Namespace, rel_dir: Path, scratch_dir: Pat
                 "--no-history",
                 "--out", str(bench_out),
             ]
-            print(f"  [P3] bench.py (engines={','.join(engines)}, runs={bench_runs})...", flush=True)
+            print(f"  [performance] bench.py (engines={','.join(engines)}, runs={bench_runs})...", flush=True)
 
         if dm is not None:
             dm.start_x(disp0, "1280x1024x24")
@@ -2160,7 +2340,7 @@ def run_p3_performance(args: argparse.Namespace, rel_dir: Path, scratch_dir: Pat
 
             if chrome_script.is_file():
                 chrome_json = perf_dir / "bench-chrome.json"
-                chrome_runs = 1 if args.profile == "smoke" else P3_FALLBACK_RUNS
+                chrome_runs = 1 if args.profile == "smoke" else PERF_FALLBACK_RUNS
                 chrome_browsers = "ecef" if args.profile == "smoke" else "ecef,chrome"
                 chrome_cmd = [
                     *lock_prefix, "python3", str(chrome_script),
@@ -2168,14 +2348,14 @@ def run_p3_performance(args: argparse.Namespace, rel_dir: Path, scratch_dir: Pat
                     "--mode", "both", "--browsers", chrome_browsers,
                     "--exwm-dir", base_env["ECEF_TEST_ELPA"],
                     "--emacs", args.emacs, "--ecef-dir", str(PROJ_DIR),
-                    "--out-dir", str(scratch_dir / "p3-chrome"),
+                    "--out-dir", str(scratch_dir / "performance-chrome"),
                     "--scorecard", str(perf_dir / "scorecard.md"),
                     "--json-out", str(chrome_json),
                 ]
                 if args.profile == "smoke":
                     chrome_cmd.extend(["--idle-secs", "3", "--video-secs", "3"])
                 log_chrome = logs_dir / "bench-chrome.log"
-                print(f"  [P3] bench-chrome-dual (runs={chrome_runs})...", flush=True)
+                print(f"  [performance] bench-chrome-dual (runs={chrome_runs})...", flush=True)
                 rc_c, dur_c = run_cmd_logged(chrome_cmd, log_chrome, env=base_env)
                 chrome_doc = _load_json_if_exists(chrome_json)
                 suites_status.append({
@@ -2188,13 +2368,13 @@ def run_p3_performance(args: argparse.Namespace, rel_dir: Path, scratch_dir: Pat
                 if disp1 != disp0 and dm is not None:
                     dm.start_x(disp1, "1280x1024x24")
                 std_json = perf_dir / "bench-std.json"
-                std_runs = 1 if args.profile == "smoke" else P3_FALLBACK_RUNS
+                std_runs = 1 if args.profile == "smoke" else PERF_FALLBACK_RUNS
                 std_cmd = [
                     *lock_prefix, "python3", str(std_script),
                     "--runs", str(std_runs), "--display", disp1,
                     "--exwm-dir", base_env["ECEF_TEST_ELPA"],
                     "--emacs", args.emacs, "--ecef-dir", str(PROJ_DIR),
-                    "--out-dir", str(scratch_dir / "p3-std"),
+                    "--out-dir", str(scratch_dir / "performance-std"),
                     "--scorecard", str(perf_dir / "scorecard.md"),
                     "--history", str(perf_dir / "std-history.jsonl"),
                     "--json-out", str(std_json),
@@ -2209,7 +2389,7 @@ def run_p3_performance(args: argparse.Namespace, rel_dir: Path, scratch_dir: Pat
                 else:
                     std_cmd.extend(["--mode", "both", "--profile", "standard"])
                 log_std = logs_dir / "bench-std.log"
-                print(f"  [P3] bench-std (runs={std_runs})...", flush=True)
+                print(f"  [performance] bench-std (runs={std_runs})...", flush=True)
                 rc_s, dur_s = run_cmd_logged(std_cmd, log_std, env=base_env)
                 std_doc = _load_json_if_exists(std_json)
                 suites_status.append({
@@ -2225,12 +2405,12 @@ def run_p3_performance(args: argparse.Namespace, rel_dir: Path, scratch_dir: Pat
 
         if power_script.is_file():
             power_json = perf_dir / "bench-power.json"
-            power_runs = 1 if args.profile == "smoke" else P3_FALLBACK_RUNS
+            power_runs = 1 if args.profile == "smoke" else PERF_FALLBACK_RUNS
             power_cmd = [
                 *lock_prefix, "python3", str(power_script),
                 "--runs", str(power_runs), "--display", disp1,
                 "--emacs", args.emacs, "--ecef-dir", str(PROJ_DIR),
-                "--out-dir", str(scratch_dir / "p3-power"),
+                "--out-dir", str(scratch_dir / "performance-power"),
                 "--json", str(power_json),
             ]
             if args.profile == "smoke":
@@ -2238,7 +2418,7 @@ def run_p3_performance(args: argparse.Namespace, rel_dir: Path, scratch_dir: Pat
             else:
                 power_cmd.extend(["--duration", "5"])
             log_power = logs_dir / "bench-power.log"
-            print(f"  [P3] bench-power (runs={power_runs})...", flush=True)
+            print(f"  [performance] bench-power (runs={power_runs})...", flush=True)
             rc_p, dur_p = run_cmd_logged(power_cmd, log_power, env=base_env)
             power_doc = _load_json_if_exists(power_json)
             suites_status.append({
@@ -2248,7 +2428,7 @@ def run_p3_performance(args: argparse.Namespace, rel_dir: Path, scratch_dir: Pat
             })
 
     cur_metrics = _collect_perf_metrics(bench_doc, chrome_doc, std_doc, power_doc)
-    prev_stored_metrics = (prev_summary.get("phases") or {}).get("p3_performance", {}).get("metrics") if prev_summary else None
+    prev_stored_metrics = (prev_summary.get("phases") or {}).get("performance", {}).get("metrics") if prev_summary else None
     prev_interleaved_metrics = None
     interleaved_deltas = None
     if prev_dir is not None:
@@ -2292,7 +2472,7 @@ def run_p3_performance(args: argparse.Namespace, rel_dir: Path, scratch_dir: Pat
             "chrome": chrome_doc.get("chrome_median"),
         }
 
-    print(f"  [P3] Verdict: {verdict} (mode={comparison_mode}, {len(deltas)} metrics, "
+    print(f"  [performance] Verdict: {verdict} (mode={comparison_mode}, {len(deltas)} metrics, "
           f"{len(regressions)} regressions, {time.monotonic() - t0:.1f}s)", flush=True)
     return {
         "verdict": verdict,
@@ -2316,7 +2496,7 @@ def run_p3_performance(args: argparse.Namespace, rel_dir: Path, scratch_dir: Pat
 
 
 # ---------------------------------------------------------------------------
-# P4: Soak & Focus-Fuzz + Resource CSV/SVG
+# Soak & stability + Resource CSV/SVG
 # ---------------------------------------------------------------------------
 
 def _find_pids_by_env_substr(marker: str) -> list[int]:
@@ -2710,19 +2890,20 @@ def render_soak_svg(path: Path, rows: list[dict], checks: list[dict]) -> str:
     return svg_text
 
 
-def run_p4_soak(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
-                dm: DisplayManager, art_dir: Path | None = None) -> dict:
-    print("\n=== Phase P4: Soak & Focus-Fuzz ===", flush=True)
+def run_soak(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
+             dm: DisplayManager, art_dir: Path | None = None) -> dict:
+    print("\n=== Phase: Soak & stability ===", flush=True)
     t0 = time.monotonic()
     art_dir = art_dir or rel_dir
-    logs_dir = art_dir / "logs" / "p4"
+    logs_dir = art_dir / "logs" / "soak"
     logs_dir.mkdir(parents=True, exist_ok=True)
+    cfg = profile_config(args.profile)
     disp = dm.pick_display()
     backtraces: list[str] = []
 
     def _run_x11_soak(mode_tag: str, wm_mode: str, minutes: float,
                       sample_s: float, csv_name: str, svg_name: str) -> dict:
-        s_out = scratch_dir / f"p4-soak-{mode_tag}"
+        s_out = scratch_dir / f"soak-{mode_tag}"
         s_out.mkdir(parents=True, exist_ok=True)
         s_log = logs_dir / f"soak-{mode_tag}.log"
         if not display_active(disp):
@@ -2735,7 +2916,7 @@ def run_p4_soak(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
         s_env["ECEF_TEST_SOAK_MIN"] = str(minutes)
         s_env["ECEF_TEST_SOAK_SAMPLE_SEC"] = str(sample_s)
         s_env["ECEF_TEST_TIMEOUT"] = str(int(minutes * 60 + 240))
-        print(f"  [P4] soak.el ({mode_tag}, duration={minutes}m, sample={sample_s}s)...", flush=True)
+        print(f"  [soak] soak.el ({mode_tag}, duration={minutes}m, sample={sample_s}s)...", flush=True)
         sampler = ResourceSampler(str(s_out), sample_s)
         sampler.start()
         try:
@@ -2751,10 +2932,10 @@ def run_p4_soak(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
         write_soak_csv(c_path, rows)
         g_checks = evaluate_resource_growth(rows)
         render_soak_svg(g_path, rows, g_checks)
-        art = harvest_artifacts(s_out, art_dir / "artifacts" / f"p4-soak-{mode_tag}", art_dir)
+        art = harvest_artifacts(s_out, art_dir / "artifacts" / f"soak-{mode_tag}", art_dir)
         backtraces.extend(art["backtraces"])
         g_ok = (all(c["ok"] for c in g_checks)
-                if (args.profile != "smoke" and len(rows) >= 8) else True)
+                if (cfg["check_soak_growth"] and len(rows) >= 8) else True)
         skipped = (rc_s == 0 and fails == 0 and passes == 0 and bool(skips))
         ok = (rc_s == 0 and fails == 0 and (passes > 0 or skipped) and g_ok)
         return {
@@ -2776,12 +2957,12 @@ def run_p4_soak(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
             "rows": rows,
         }
 
-    # 1 & 2. X11 P4 runs (reusing disp across reparent/EXWM soak and focus-fuzz)
-    soak_min = float(os.environ.get("ECEF_GATE_SOAK_MIN", "0.5" if args.profile == "smoke" else "60.0"))
-    exwm_soak_min = float(os.environ.get("ECEF_GATE_EXWM_SOAK_MIN", "0.5" if args.profile == "smoke" else "45.0"))
-    sample_sec = 8.0 if args.profile == "smoke" else 30.0
-    fuzz_steps = 30 if args.profile == "smoke" else 2000
-    modes = ("xfwm4", "ime") if args.profile == "smoke" else ("xfwm4", "ime", "exwm")
+    # 1 & 2. X11 soak runs (reusing disp across reparent/EXWM soak and focus-fuzz)
+    soak_min = float(os.environ.get("ECEF_GATE_SOAK_MIN", str(cfg["soak_min"])))
+    exwm_soak_min = float(os.environ.get("ECEF_GATE_EXWM_SOAK_MIN", str(cfg["exwm_soak_min"])))
+    sample_sec = float(cfg["soak_sample_sec"])
+    fuzz_steps = int(cfg["fuzz_steps"])
+    modes = tuple(cfg["fuzz_modes"])
     fuzz_results: list[dict] = []
     dm.start_x(disp, "1280x1024x24")
     try:
@@ -2794,7 +2975,7 @@ def run_p4_soak(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
         soak_ok = (rep_soak["status"] == "PASS") and (exwm_soak["status"] in ("PASS", "SKIP"))
 
         for mode in modes:
-            ff_out = scratch_dir / f"p4-focus-fuzz-{mode}"
+            ff_out = scratch_dir / f"soak-focus-fuzz-{mode}"
             ff_out.mkdir(parents=True, exist_ok=True)
             ff_log = logs_dir / f"focus-fuzz-{mode}.log"
             if not display_active(disp):
@@ -2804,7 +2985,7 @@ def run_p4_soak(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
             ff_env["ECEF_TEST_OUT_DIR"] = str(ff_out)
             ff_env["ECEF_TEST_EMACS"] = args.emacs
             ff_env["ECEF_TEST_FUZZ_STEPS"] = str(fuzz_steps)
-            ff_env["ECEF_TEST_TIMEOUT"] = "180" if args.profile == "smoke" else "900"
+            ff_env["ECEF_TEST_TIMEOUT"] = str(cfg["fuzz_timeout"])
             if mode == "ime":
                 cmd_ff = [str(SCRIPT_DIR / "ime-run.sh"), "focus-fuzz"]
             else:
@@ -2812,10 +2993,10 @@ def run_p4_soak(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
                 ff_env["ECEF_TEST_WM"] = mode
                 if mode == "exwm":
                     ff_env["ECEF_TEST_EXWM"] = "1"
-            print(f"  [P4] focus-fuzz ({mode}, steps={fuzz_steps})...", flush=True)
+            print(f"  [soak] focus-fuzz ({mode}, steps={fuzz_steps})...", flush=True)
             rc_ff, dur_ff = run_cmd_logged(cmd_ff, ff_log, env=ff_env)
             p_cnt, f_cnt, f_lines, skips = parse_result_counts(ff_out, "focus-fuzz")
-            art_ff = harvest_artifacts(ff_out, art_dir / "artifacts" / f"p4-focus-fuzz-{mode}", art_dir)
+            art_ff = harvest_artifacts(ff_out, art_dir / "artifacts" / f"soak-focus-fuzz-{mode}", art_dir)
             backtraces.extend(art_ff["backtraces"])
             skipped = (rc_ff == 0 and f_cnt == 0 and p_cnt == 0 and bool(skips))
             ff_ok = (rc_ff == 0 and f_cnt == 0 and (p_cnt > 0 or skipped))
@@ -2830,8 +3011,8 @@ def run_p4_soak(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
         dm.stop_x(disp)
 
     # 3. EWM soak (both PGTK and pwayl Wayland builds if present) with ResourceSampler
-    ewm_soak_secs = int(os.environ.get("ECEF_GATE_EWM_SOAK_SECS", "20" if args.profile == "smoke" else "600"))
-    ewm_sample_sec = 5.0 if args.profile == "smoke" else 15.0
+    ewm_soak_secs = int(os.environ.get("ECEF_GATE_EWM_SOAK_SECS", str(cfg["ewm_soak_secs"])))
+    ewm_sample_sec = float(cfg["ewm_sample_sec"])
     ewm_soak_results: list[dict] = []
     ewm_sh = SCRIPT_DIR / "ewm-real.sh"
     if ewm_sh.is_file():
@@ -2845,7 +3026,7 @@ def run_p4_soak(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
                 cand = os.path.join(base, ws, "bin", "emacs")
                 if os.path.isfile(cand) and os.access(cand, os.X_OK):
                     eb = cand
-            es_out = scratch_dir / f"p4-ewm-soak-{ws}"
+            es_out = scratch_dir / f"soak-ewm-{ws}"
             es_out.mkdir(parents=True, exist_ok=True)
             es_log = logs_dir / f"ewm-soak-{ws}.log"
             if not eb or not os.access(eb, os.X_OK):
@@ -2860,7 +3041,7 @@ def run_p4_soak(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
             es_env["ECEF_EWM_EMACS"] = eb
             es_env["ECEF_TEST_OUT_DIR"] = str(es_out)
             es_env["ECEF_EWM_SOAK_SECS"] = str(ewm_soak_secs)
-            print(f"  [P4] ewm-soak ({ws}, {ewm_soak_secs}s)...", flush=True)
+            print(f"  [soak] ewm-soak ({ws}, {ewm_soak_secs}s)...", flush=True)
             es_sampler = ResourceSampler(str(es_out), ewm_sample_sec)
             es_sampler.start()
             try:
@@ -2875,8 +3056,8 @@ def run_p4_soak(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
             es_growth_checks = evaluate_resource_growth(es_rows) if len(es_rows) >= 4 else []
             render_soak_svg(es_svg, es_rows, es_growth_checks)
             es_growth_ok = (all(c["ok"] for c in es_growth_checks)
-                            if (args.profile != "smoke" and len(es_rows) >= 8 and es_growth_checks) else True)
-            art_es = harvest_artifacts(es_out, art_dir / "artifacts" / f"p4-ewm-soak-{ws}", art_dir)
+                            if (cfg["check_soak_growth"] and len(es_rows) >= 8 and es_growth_checks) else True)
+            art_es = harvest_artifacts(es_out, art_dir / "artifacts" / f"soak-ewm-{ws}", art_dir)
             backtraces.extend(art_es["backtraces"])
             es_skipped = (rc_es == 0 and ef_cnt == 0 and ep_cnt == 0 and bool(eskips))
             es_ok = (rc_es == 0 and ef_cnt == 0 and (ep_cnt > 0 or es_skipped) and es_growth_ok)
@@ -2895,18 +3076,18 @@ def run_p4_soak(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
             })
 
             ewm_ff_sh = SCRIPT_DIR / "ewm-focus-fuzz.sh"
-            if args.profile != "smoke" and ewm_ff_sh.is_file():
-                eff_out = scratch_dir / f"p4-focus-fuzz-ewm-{ws}"
+            if cfg["ewm_focus_fuzz"] and ewm_ff_sh.is_file():
+                eff_out = scratch_dir / f"soak-focus-fuzz-ewm-{ws}"
                 eff_out.mkdir(parents=True, exist_ok=True)
                 eff_log = logs_dir / f"focus-fuzz-ewm-{ws}.log"
                 eff_env = os.environ.copy()
                 eff_env["ECEF_EWM_EMACS"] = eb
                 eff_env["ECEF_TEST_OUT_DIR"] = str(eff_out)
                 eff_env["ECEF_TEST_FUZZ_STEPS"] = str(fuzz_steps)
-                print(f"  [P4] focus-fuzz (ewm-{ws}, steps={fuzz_steps})...", flush=True)
+                print(f"  [soak] focus-fuzz (ewm-{ws}, steps={fuzz_steps})...", flush=True)
                 rc_eff, dur_eff = run_cmd_logged([str(ewm_ff_sh)], eff_log, env=eff_env)
                 ep, ef, efl, eskip = parse_result_counts(eff_out, "ewm-focus-fuzz")
-                art_eff = harvest_artifacts(eff_out, art_dir / "artifacts" / f"p4-focus-fuzz-ewm-{ws}", art_dir)
+                art_eff = harvest_artifacts(eff_out, art_dir / "artifacts" / f"soak-focus-fuzz-ewm-{ws}", art_dir)
                 backtraces.extend(art_eff["backtraces"])
                 eff_skipped = (rc_eff == 0 and ef == 0 and ep == 0 and bool(eskip))
                 eff_ok = (rc_eff == 0 and ef == 0 and (ep > 0 or eff_skipped))
@@ -2923,7 +3104,7 @@ def run_p4_soak(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
         and all(f["status"] in ("PASS", "SKIP") for f in fuzz_results)
         and all(e["status"] in ("PASS", "SKIP") for e in ewm_soak_results)
     ) else "FAIL"
-    print(f"  [P4] Verdict: {verdict} (reparent={rep_soak['status']}, exwm={exwm_soak['status']}, "
+    print(f"  [soak] Verdict: {verdict} (reparent={rep_soak['status']}, exwm={exwm_soak['status']}, "
           f"samples={len(merged_rows)}, {time.monotonic() - t0:.1f}s)", flush=True)
     return {
         "verdict": verdict,
@@ -2970,17 +3151,17 @@ def render_html_report(summary: dict, rel_dir: Path, art_dir: Path | None = None
     def ahref(path_str: str | None) -> str:
         return html.escape(_artifact_href(path_str, art_dir, rel_dir))
 
-    p1_rows = []
-    for it in (phases.get("p1_safety") or {}).get("items", []):
+    func_rows = []
+    for it in (phases.get("functional") or {}).get("items", []):
         bt_links = " ".join(f'<a href="{ahref(b)}">bt</a>' for b in it.get("backtraces", []))
-        p1_rows.append(
+        func_rows.append(
             f"<tr><td>{html.escape(it['name'])}</td><td>{_badge(it['status'])}</td>"
             f"<td>{it.get('duration_s', 0):.1f}s</td>"
             f"<td><a href=\"{ahref(it.get('log'))}\">log</a> {bt_links}</td></tr>"
         )
 
-    p2_rows = []
-    for c in (phases.get("p2_cujs") or {}).get("cujs", []):
+    journey_rows = []
+    for c in (phases.get("journeys") or {}).get("cujs", []):
         v = c.get("visual") or {}
         links = []
         if c.get("video"):
@@ -2991,7 +3172,7 @@ def render_html_report(summary: dict, rel_dir: Path, art_dir: Path | None = None
             links.append(f'<a href="{ahref(c["log"])}">log</a>')
         for idx, png in enumerate(c.get("pngs", [])[:3], 1):
             links.append(f'<a href="{ahref(png)}">png{idx}</a>')
-        p2_rows.append(
+        journey_rows.append(
             f"<tr><td>{html.escape(c['name'])}</td><td>{html.escape(c['mode'])}</td>"
             f"<td>{_badge(c['status'])}</td>"
             f"<td>{c.get('passes', 0)}/{c.get('fails', 0)}</td>"
@@ -3000,9 +3181,9 @@ def render_html_report(summary: dict, rel_dir: Path, art_dir: Path | None = None
             f"<td>{' · '.join(links)}</td></tr>"
         )
 
-    p3 = phases.get("p3_performance") or {}
+    perf = phases.get("performance") or {}
     mwu_rows = []
-    for d in p3.get("deltas", []):
+    for d in perf.get("deltas", []):
         prev_s = f"{d['prev_median']:.2f}" if d["prev_median"] is not None else "—"
         abs_s = f"{d['abs_delta']:+.2f}" if d["abs_delta"] is not None else "—"
         rel_s = f"{d['rel_delta_pct']:+.1f}%" if d["rel_delta_pct"] is not None else "—"
@@ -3014,7 +3195,7 @@ def render_html_report(summary: dict, rel_dir: Path, art_dir: Path | None = None
             f"<td>{_badge(d['verdict'])}</td></tr>"
         )
     h2h_rows_html = []
-    for r in ((p3.get("head_to_head") or {}).get("rows") or []):
+    for r in ((perf.get("head_to_head") or {}).get("rows") or []):
         h2h_rows_html.append(
             f"<tr><td><code>{html.escape(r['metric'])}</code></td>"
             f"<td>{r['ref_median']:.2f}</td>"
@@ -3033,8 +3214,8 @@ def render_html_report(summary: dict, rel_dir: Path, art_dir: Path | None = None
             f"<tbody>{''.join(h2h_rows_html)}</tbody></table>"
         )
 
-    p4 = phases.get("p4_soak") or {}
-    soak = p4.get("soak") or {}
+    soak_phase = phases.get("soak") or {}
+    soak = soak_phase.get("soak") or {}
     svg_inline = ""
     if soak.get("svg") and (rel_dir / soak["svg"]).is_file():
         svg_inline = (rel_dir / soak["svg"]).read_text(encoding="utf-8", errors="replace")
@@ -3048,7 +3229,7 @@ def render_html_report(summary: dict, rel_dir: Path, art_dir: Path | None = None
         )
 
     ff_rows = []
-    for f in p4.get("focus_fuzz", []):
+    for f in soak_phase.get("focus_fuzz", []):
         ff_rows.append(
             f"<tr><td>{html.escape(f['mode'])}</td><td>{f['steps']}</td>"
             f"<td>{_badge(f['status'])}</td><td>{f['passes']}/{f['fails']}</td>"
@@ -3056,7 +3237,7 @@ def render_html_report(summary: dict, rel_dir: Path, art_dir: Path | None = None
             f"<td><a href=\"{ahref(f.get('log'))}\">log</a></td></tr>"
         )
     ewm_soak_rows = []
-    for e in p4.get("ewm_soak", []):
+    for e in soak_phase.get("ewm_soak", []):
         log_cell = f'<a href="{ahref(e.get("log"))}">log</a>' if e.get("log") else "—"
         ewm_soak_rows.append(
             f"<tr><td>{html.escape(e['ws'])}</td><td>{e['secs']}s</td>"
@@ -3123,33 +3304,33 @@ def render_html_report(summary: dict, rel_dir: Path, art_dir: Path | None = None
 {test_env_banner}
 
 <div class="cards">
-  <div class="card"><h3>P1 Safety</h3>{_badge((phases.get('p1_safety') or {}).get('verdict', 'SKIP'))}
-    <div class="meta">{(phases.get('p1_safety') or {}).get('duration_s', 0):.1f}s</div></div>
-  <div class="card"><h3>P2 Recorded CUJs</h3>{_badge((phases.get('p2_cujs') or {}).get('verdict', 'SKIP'))}
-    <div class="meta">{(phases.get('p2_cujs') or {}).get('duration_s', 0):.1f}s</div></div>
-  <div class="card"><h3>P3 Performance</h3>{_badge((phases.get('p3_performance') or {}).get('verdict', 'SKIP'))}
-    <div class="meta">{(phases.get('p3_performance') or {}).get('duration_s', 0):.1f}s</div></div>
-  <div class="card"><h3>P4 Soak &amp; Fuzz</h3>{_badge((phases.get('p4_soak') or {}).get('verdict', 'SKIP'))}
-    <div class="meta">{(phases.get('p4_soak') or {}).get('duration_s', 0):.1f}s</div></div>
+  <div class="card"><h3>Functional &amp; safety</h3>{_badge((phases.get('functional') or {}).get('verdict', 'SKIP'))}
+    <div class="meta">{(phases.get('functional') or {}).get('duration_s', 0):.1f}s</div></div>
+  <div class="card"><h3>User journeys</h3>{_badge((phases.get('journeys') or {}).get('verdict', 'SKIP'))}
+    <div class="meta">{(phases.get('journeys') or {}).get('duration_s', 0):.1f}s</div></div>
+  <div class="card"><h3>Performance</h3>{_badge((phases.get('performance') or {}).get('verdict', 'SKIP'))}
+    <div class="meta">{(phases.get('performance') or {}).get('duration_s', 0):.1f}s</div></div>
+  <div class="card"><h3>Soak &amp; stability</h3>{_badge((phases.get('soak') or {}).get('verdict', 'SKIP'))}
+    <div class="meta">{(phases.get('soak') or {}).get('duration_s', 0):.1f}s</div></div>
 </div>
 
 <section>
-  <h2>P1: Safety</h2>
+  <h2>Functional &amp; safety</h2>
   <table><thead><tr><th>Check</th><th>Status</th><th>Duration</th><th>Logs / Backtraces</th></tr></thead>
-  <tbody>{"".join(p1_rows) or '<tr><td colspan="4">Skipped</td></tr>'}</tbody></table>
+  <tbody>{"".join(func_rows) or '<tr><td colspan="4">Skipped</td></tr>'}</tbody></table>
 </section>
 
 <section>
-  <h2>P2: Recorded CUJs</h2>
+  <h2>User journeys</h2>
   <table><thead><tr><th>CUJ</th><th>Mode</th><th>Status</th><th>Pass/Fail</th>
     <th>FVC / SI / LVC (ms)</th><th>Final SSIM</th><th>Artifacts</th></tr></thead>
-  <tbody>{"".join(p2_rows) or '<tr><td colspan="7">Skipped</td></tr>'}</tbody></table>
+  <tbody>{"".join(journey_rows) or '<tr><td colspan="7">Skipped</td></tr>'}</tbody></table>
 </section>
 
 <section>
-  <h2>P3: Performance</h2>
-  <p class="meta">Mode: <code>{html.escape(str(p3.get('comparison_mode') or 'skipped'))}</code>
-    {f' · Error: {html.escape(str(p3["error"]))}' if p3.get("error") else ''}</p>
+  <h2>Performance</h2>
+  <p class="meta">Mode: <code>{html.escape(str(perf.get('comparison_mode') or 'skipped'))}</code>
+    {f' · Error: {html.escape(str(perf["error"]))}' if perf.get("error") else ''}</p>
   <table><thead><tr><th>Metric</th><th>Previous</th><th>Current</th><th>Abs Δ</th>
     <th>Rel Δ</th><th>p-value</th><th>Verdict</th></tr></thead>
   <tbody>{"".join(mwu_rows) or '<tr><td colspan="7">No performance metrics</td></tr>'}</tbody></table>
@@ -3157,7 +3338,7 @@ def render_html_report(summary: dict, rel_dir: Path, art_dir: Path | None = None
 </section>
 
 <section>
-  <h2>P4: Soak &amp; Focus-Fuzz</h2>
+  <h2>Soak &amp; stability</h2>
   <p class="meta">Soak: {_badge(soak.get('status', 'SKIP'))} ·
     <a href="{html.escape(soak.get('csv', ''))}">soak-resources.csv</a> ·
     <a href="{html.escape(soak.get('svg', ''))}">soak-resources.svg</a> ·
@@ -3210,7 +3391,7 @@ def default_version(profile: str) -> str:
     meta = collect_tree_metadata(PROJ_DIR)
     base = meta.get("version") or "0.0.0"
     ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M%S")
-    suffix = f"-{profile}" if profile != "full" else ""
+    suffix = f"-{profile}" if profile not in ("full", "release") else ""
     return f"v{base}{suffix}-{ts}"
 
 
@@ -3264,10 +3445,10 @@ def main() -> int:
     if not default_emacs:
         default_emacs = shutil.which("emacs") or "emacs"
 
-    ap = argparse.ArgumentParser(description="ecef release gate (P1-P4)")
-    ap.add_argument("--profile", choices=["full", "smoke"],
-                    default=os.environ.get("RELEASE_GATE_PROFILE", "full"),
-                    help="Gate profile: full or smoke")
+    ap = argparse.ArgumentParser(description="ecef release gate (functional, journeys, performance, soak)")
+    ap.add_argument("--profile", choices=["release", "nightly", "fast", "smoke", "full"],
+                    default=os.environ.get("RELEASE_GATE_PROFILE", "release"),
+                    help="Gate profile: release (default, alias: full), nightly, fast, or smoke")
     ap.add_argument("--version", default=os.environ.get("RELEASE_VERSION", ""),
                     help="Release version directory name under <releases-dir>/<ver>/")
     ap.add_argument("--prev", default=os.environ.get("RELEASE_PREV", ""),
@@ -3283,16 +3464,16 @@ def main() -> int:
                     help="Emacs binary path")
     ap.add_argument("--displays", default=os.environ.get("ECEF_TEST_DISPLAYS", ""),
                     help="Space-separated X displays in :150-:169")
-    ap.add_argument("--phases", default="P1,P2,P3,P4",
-                    help="Comma-separated phases to run (default: P1,P2,P3,P4)")
-    ap.add_argument("--p2-cujs", default="",
-                    help="Optional comma-separated P2 CUJ IDs or prefixes (e.g. cuj9,cuj10)")
+    ap.add_argument("--phases", default="functional,journeys,performance,soak",
+                    help="Comma-separated phases to run: functional, journeys, performance, soak (default: functional,journeys,performance,soak)")
+    ap.add_argument("--journeys", default="",
+                    help="Optional comma-separated user-journey IDs or prefixes (e.g. cuj9,cuj10)")
     ap.add_argument("--no-perf-lock", action="store_true",
-                    help="Skip scripts/perf-run.sh wrapper for P3")
+                    help="Skip scripts/perf-run.sh wrapper for performance benchmarks")
     ap.add_argument("--head-to-head", action="store_true",
-                    help="Run ecef vs chrome interleaved x5 in P3 and judge against baselines.json")
+                    help="Run ecef vs chrome interleaved x5 in performance phase and judge against baselines.json")
     ap.add_argument("--allow-missing-test-env", action="store_true",
-                    help="Allow running even when test-emacs variants are missing/stale (skips those tiers)")
+                    help="Allow running even when test-emacs variants are missing/stale (skips those configurations)")
     ap.add_argument("--dry-run", action="store_true",
                     help="Print execution plan and exit 0")
     args = ap.parse_args()
@@ -3302,7 +3483,7 @@ def main() -> int:
     rel_dir = releases_dir / version
     artifacts_root = resolve_artifacts_root(args.artifacts_dir)
     art_dir = artifacts_root / version
-    phases_req = {p.strip().upper() for p in args.phases.split(",") if p.strip()}
+    phases_req = {p.strip().lower() for p in args.phases.split(",") if p.strip()}
 
     if args.displays.strip():
         displays = [validate_display(d) for d in re.split(r"[\s,]+", args.displays.strip()) if d]
@@ -3315,26 +3496,26 @@ def main() -> int:
     prev_summary, prev_rel_dir, prev_ver = resolve_prev_summary(args.prev.strip(), releases_dir, version)
     prev_kind, prev_src = describe_prev_source(args, prev_rel_dir)
     if not (PROJ_DIR / "bench" / "bench.py").is_file():
-        p3_plan = "MISSING ecef/bench/bench.py (P3 will fail clearly until bench/ exists)"
+        perf_plan = "MISSING ecef/bench/bench.py (performance phase will fail clearly until bench/ exists)"
     elif prev_kind == "git-tag":
-        p3_plan = f"interleaved ({prev_src})"
+        perf_plan = f"interleaved ({prev_src})"
     elif prev_kind == "tarball":
-        p3_plan = f"interleaved ({Path(prev_src).name})"
+        perf_plan = f"interleaved ({Path(prev_src).name})"
     elif prev_summary:
-        p3_plan = f"stored-fallback ({prev_src})"
+        perf_plan = f"stored-fallback ({prev_src})"
     else:
-        p3_plan = f"baseline ({prev_src})"
+        perf_plan = f"baseline ({prev_src})"
 
     print(f"ecef release-gate: version={version} profile={args.profile} "
           f"phases={sorted(phases_req)} displays={' '.join(displays)} "
-          f"emacs={args.emacs} prev={prev_ver or 'none'} p3={p3_plan} "
+          f"emacs={args.emacs} prev={prev_ver or 'none'} performance={perf_plan} "
           f"artifacts={art_dir}", flush=True)
     if args.dry_run:
         return 0
 
     test_env_info: dict = {"complete": True, "require": False, "rc": 0, "variants": {}, "missing_or_stale": []}
     if phases_req:
-        require_test_env = (args.profile == "full") and not args.allow_missing_test_env
+        require_test_env = profile_config(args.profile)["require_test_env"] and not args.allow_missing_test_env
         test_env_info = check_test_environment(require=require_test_env)
         if test_env_info["rc"] != 0:
             print(
@@ -3346,7 +3527,7 @@ def main() -> int:
         if not test_env_info["complete"]:
             print(
                 f"WARNING: incomplete test environment ({', '.join(test_env_info['missing_or_stale'])}) "
-                "— missing tiers will SKIP; NOT A RELEASE GATE.",
+                "— missing configurations will SKIP; NOT A RELEASE GATE.",
                 file=sys.stderr,
                 flush=True,
             )
@@ -3375,20 +3556,20 @@ def main() -> int:
     t_start = time.monotonic()
     phases_out: dict[str, dict] = {}
     try:
-        if "P1" in phases_req:
-            phases_out["p1_safety"] = run_p1_safety(args, rel_dir, scratch_dir, displays, flakes, art_dir=art_dir)
-        if "P2" in phases_req:
-            phases_out["p2_cujs"] = run_p2_cujs(
+        if "functional" in phases_req:
+            phases_out["functional"] = run_functional_safety(args, rel_dir, scratch_dir, displays, flakes, art_dir=art_dir)
+        if "journeys" in phases_req:
+            phases_out["journeys"] = run_journeys(
                 args, rel_dir, scratch_dir, dm, prev_rel_dir, flakes,
                 art_dir=art_dir, prev_ver=prev_ver, artifacts_root=artifacts_root, prev_summary=prev_summary,
             )
-        if "P3" in phases_req:
-            phases_out["p3_performance"] = run_p3_performance(
+        if "performance" in phases_req:
+            phases_out["performance"] = run_performance(
                 args, rel_dir, scratch_dir, displays, prev_summary,
                 art_dir=art_dir, prev_rel_dir=prev_rel_dir, dm=dm,
             )
-        if "P4" in phases_req:
-            phases_out["p4_soak"] = run_p4_soak(args, rel_dir, scratch_dir, dm, art_dir=art_dir)
+        if "soak" in phases_req:
+            phases_out["soak"] = run_soak(args, rel_dir, scratch_dir, dm, art_dir=art_dir)
     finally:
         _cleanup()
         if auto_scratch:
