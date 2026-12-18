@@ -1243,24 +1243,15 @@ void View::findText(const std::string &query, bool backward, bool caseSensitive)
 {
     if (destroying_ || !browser_) return;
     if (query.empty()) {
-        lastFindQuery_.clear();
-        lastFindBackward_ = false;
-        lastFindCase_ = false;
-        findSelectingFirst_ = false;
         browser_->GetHost()->StopFinding(true);
         auto d = CefDictionaryValue::Create();
         d->SetInt("matches", 0);
         d->SetInt("active", 0);
         host_->ipc()->sendDict(ECEF_EVT_FIND_RESULT, id_, 0, d, ECEF_FLAG_ESSENTIAL);
     } else {
-        const bool findNext = (!lastFindQuery_.empty() &&
-                               query == lastFindQuery_ &&
-                               caseSensitive == lastFindCase_);
-        lastFindQuery_ = query;
-        lastFindBackward_ = backward;
-        lastFindCase_ = caseSensitive;
-        findSelectingFirst_ = false;
-        browser_->GetHost()->Find(query, !backward, caseSensitive, findNext);
+        // WHY: Always pass findNext=true so incremental typing stays anchored on
+        // the first match instead of jumping/resetting activeMatchOrdinal=0.
+        browser_->GetHost()->Find(query, !backward, caseSensitive, true);
     }
 }
 
@@ -2464,8 +2455,6 @@ void View::OnLoadStart(CefRefPtr<CefBrowser> /*browser*/,
     isolatedCtxId_ = 0;
     isoWorldSeededCtxId_ = 0;
     creatingIsoWorld_ = false;
-    lastFindQuery_.clear();
-    findSelectingFirst_ = false;
     if (!bridgeToken_.empty()) {
         CefRefPtr<CefProcessMessage> tokMsg = CefProcessMessage::Create("ecef_set_bridge_token");
         tokMsg->GetArgumentList()->SetString(0, bridgeToken_);
@@ -3451,12 +3440,6 @@ void View::OnFindResult(CefRefPtr<CefBrowser> /*browser*/,
 {
     if (destroying_ || !host_) return;
     if (!finalUpdate) return;
-    if (count > 0 && activeMatchOrdinal == 0 && !lastFindQuery_.empty() && !findSelectingFirst_) {
-        findSelectingFirst_ = true;
-        browser_->GetHost()->Find(lastFindQuery_, !lastFindBackward_, lastFindCase_, true);
-        return;
-    }
-    findSelectingFirst_ = false;
     auto d = CefDictionaryValue::Create();
     d->SetInt("matches", count);
     d->SetInt("active", activeMatchOrdinal);

@@ -477,10 +477,6 @@ private:
     double lastZoomLevel_ = 0.0;
     double zoom_ = 1.0;
     double scale_ = 0.0;
-    std::string lastFindQuery_;
-    bool lastFindBackward_ = false;
-    bool lastFindCase_ = false;
-    bool findSelectingFirst_ = false;
     unsigned long lastFocusSeq_ = 0;
     uint32_t focusSerial_ = 0;
 

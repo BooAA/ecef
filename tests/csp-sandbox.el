@@ -218,7 +218,7 @@ srv.serve_forever()
             (ecef-test-report "html-scroll-gg" (and (numberp y-gg) (= y-gg 0))
                              (format "y=%S" y-gg)))
 
-          ;; HTML find-in-page count
+          ;; HTML find-in-page count + incremental-isearch anchor & C-s jump
           (ecef-test-xdotool "key" "slash")
           (ecef-test-await (active-minibuffer-window) 5)
           (ecef-test-xdotool "type" "--delay" "20" "cspneedle")
@@ -228,13 +228,32 @@ srv.serve_forever()
                                 (or (overlay-get ecef--isearch-overlay 'after-string) "")))
            6)
           (let ((cnt (and (overlayp ecef--isearch-overlay)
-                          (overlay-get ecef--isearch-overlay 'after-string))))
+                          (overlay-get ecef--isearch-overlay 'after-string)))
+                (y-anchor (ecef-test-js vid "Math.round(window.scrollY)" 1 4)))
             (ecef-test-report "html-isearch-count"
                              (and (stringp cnt) (string-match-p "\\[[0-9]+/3\\]" cnt))
-                             (format "overlay=%S" cnt)))
+                             (format "overlay=%S" cnt))
+            (ecef-test-report "html-isearch-anchor"
+                             (eql y-anchor 0)
+                             (format "y=%S overlay=%S" y-anchor cnt)))
+          (ecef-test-xdotool "key" "ctrl+s")
+          (let ((y-next (ecef-test-await
+                         (let ((y (ecef-test-js vid "Math.round(window.scrollY)" 1 4)))
+                           (and (numberp y) (> y 500) y))
+                         5)))
+            (ecef-test-report "html-isearch-next"
+                             (and (numberp y-next) (> y-next 500))
+                             (format "y=%S overlay=%S"
+                                     y-next
+                                     (and (overlayp ecef--isearch-overlay)
+                                          (overlay-get ecef--isearch-overlay 'after-string)))))
           (ecef-test-xdotool "key" "ctrl+g")
           (ecef-test-await (not (active-minibuffer-window)) 5)
           (ecef-test-sleep 0.25)
+          (ecef-test-xdotool "key" "g" "g")
+          (ecef-test-await
+           (eql (ecef-test-js vid "Math.round(window.scrollY)" 1 4) 0)
+           5)
 
           ;; HTML caret/visual yank
           (setq kill-ring nil)
