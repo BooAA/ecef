@@ -9,7 +9,6 @@
 ;; 5. Cookie (persistent + session) and localStorage persistence across host restart
 
 (require 'ecef-test-lib)
-(require 'url)
 
 (defvar ecef-test-dd-dir
   (file-name-as-directory (expand-file-name "daily-driver" ecef-test-out-dir)))
@@ -102,17 +101,23 @@ https_srv.serve_forever()
 
 (defun ecef-test-dd--fetch-json (url)
   "Fetch URL synchronously and parse JSON body, or nil on failure."
-  (let ((buf (ignore-errors (url-retrieve-synchronously url t nil 5))))
-    (when (buffer-live-p buf)
-      (unwind-protect
-          (with-current-buffer buf
-            (goto-char (point-min))
-            (when (re-search-forward "\r?\n\r?\n" nil t)
-              (ignore-errors
-                (json-parse-string (buffer-substring-no-properties (point) (point-max))
-                                   :object-type 'plist
-                                   :array-type 'list))))
-        (kill-buffer buf)))))
+  ;; WHY: Avoid `url-retrieve-synchronously' (Emacs `make-network-process' ->
+  ;; glibc `getaddrinfo_a').  Under `LD_PRELOAD=libtsan.so', glibc's internal
+  ;; `gai_misc.c:handle_requests' worker thread is created via internal
+  ;; `__pthread_create_2_1' (bypassing TSan's `pthread_create' interceptor),
+  ;; leaving `thr->proc() == NULL' and crashing with SIGSEGV on the first
+  ;; `malloc()' inside `generate_addrinfo()'.  `ecef-test-lib.el' clears
+  ;; `LD_PRELOAD' for child processes, so fetching via python3 is TSan-safe.
+  (let ((body (ignore-errors
+                (ecef-test-call
+                 "python3" "-c"
+                 "import sys, urllib.request; print(urllib.request.urlopen(sys.argv[1], timeout=5).read().decode('utf-8'))"
+                 url))))
+    (when (and (stringp body) (not (string-empty-p body)))
+      (ignore-errors
+        (json-parse-string body
+                           :object-type 'plist
+                           :array-type 'list)))))
 
 (defvar ecef-test--dd-yn-ans nil)
 (defvar ecef-test--dd-yn-prompts nil)
