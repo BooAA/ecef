@@ -1534,7 +1534,7 @@ POWER_METRIC_FLOORS: dict[str, tuple[str, float]] = {
     "rapl_pkg_w": ("W", 1.0),
 }
 INFORMATIONAL_POWER_METRICS = {"gpu_power_w", "rapl_pkg_w"}
-# RSS double-counts shared libQt6WebEngineCore.so / libLLVM.so across processes;
+# RSS double-counts shared libcef.so / libLLVM.so across processes;
 # pss_total_mb (quiet-machine total PSS) and pss_web_per_view_mb are primary gating metrics,
 # while pss_priv_mb (Pss_Anon+Pss_Shmem), pss_host_mb (process-split dependent), and RSS stay informational.
 INFORMATIONAL_BENCH_METRICS = {"rss_host_mb", "rss_web_per_view_mb", "pss_host_mb", "pss_priv_mb"}

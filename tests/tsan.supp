@@ -11,24 +11,6 @@
 # uninstrumented library; any race whose access is in instrumented ecef code
 # is still reported.
 
-# Pinned Qt6 libraries (if present): built without TSan.
-# Qt's QMutex/QBasicAtomic/QSemaphore and Chromium's base::Lock/futexes
-# (e.g. QDBusConnectionManager -> QMetaCallEvent::~QMetaCallEvent, QQuick
-# render thread, Chromium IO/compositor/network threads) synchronize without
-# TSan instrumentation, so TSan sees operator new/delete or heap accesses
-# across threads without the happens-before edge.
-called_from_lib:libQt6Core.so
-called_from_lib:libQt6Gui.so
-called_from_lib:libQt6DBus.so
-called_from_lib:libQt6Quick.so
-called_from_lib:libQt6Qml.so
-called_from_lib:libQt6Network.so
-called_from_lib:libQt6OpenGL.so
-called_from_lib:libQt6WebEngineCore.so
-called_from_lib:libQt6WebEngineQuick.so
-called_from_lib:libQt6XcbQpa.so
-called_from_lib:libQt6WaylandClient.so
-
 # Mesa Gallium driver (radeonsi/iris/llvmpipe backends behind libGLX_mesa /
 # libEGL_mesa, versioned as libgallium-<mesa version>.so).  Built without TSan;
 # its threaded GL context ("gl0") and shader-compiler queue ("sh0") synchronize
@@ -39,9 +21,8 @@ called_from_lib:libgallium-
 # the host render thread and handed to Mesa's gl0 thread via raw futexes.
 called_from_lib:libdrm_amdgpu.so
 
-# libdbus-1: built without TSan; libQt6DBus initializes and calls libdbus-1
-# from both the main thread and QDBusConnection worker thread using Qt's
-# uninstrumented synchronization, triggering false races, lock-order-inversion,
+# libdbus-1: built without TSan; CEF/GLib/portal threads call libdbus-1 without
+# TSan instrumentation, triggering false races, lock-order-inversion,
 # and double-lock reports inside libdbus-1.so.3 (e.g. dbus_connection_send_with_reply).
 # Use `race:`/`deadlock:`/`mutex:` rather than `called_from_lib:` so TSan
 # doesn't swallow unlock tracking across callers in Emacs dbusbind.c/PKCS#11.
