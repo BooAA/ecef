@@ -188,5 +188,48 @@
         (with-current-buffer buf (setq ecef--id nil))
         (kill-buffer buf)))))
 
+(ert-deftest ecef-test-ewm-disposition-transfer-and-consume ()
+  "Test `ecef--disposition' transfers on EWM pairing and is consumed once applied."
+  (let ((ecef--views (make-hash-table :test 'eql))
+        (ecef--pending-views (make-hash-table :test 'equal))
+        (ecef--pending-wm-buffers (make-hash-table :test 'equal))
+        (ecef--buffers nil)
+        (ecef-embed-mode 'ewm)
+        (opener nil)
+        (staging nil)
+        (wm nil))
+    (unwind-protect
+        (cl-letf (((symbol-function 'ecef--send) #'ignore)
+                  ((symbol-function 'ecef--ewm-sync-intercept-keys) #'ignore)
+                  ((symbol-function 'ecef--schedule-place) #'ignore)
+                  ((symbol-function 'ecef--ewm-sync-visibility) #'ignore))
+          (setq opener (ecef--create-buffer 430 "https://opener.test" t))
+          (setq wm (generate-new-buffer "*ewm-disp-bg*"))
+          (ecef--dispatch ecef--evt-new-view #x80000430 0
+                         '(:opener 430
+                           :url "https://bg.test/"
+                           :disposition "new_background_tab"))
+          (setq staging (gethash #x80000430 ecef--views))
+          (should (equal (buffer-local-value 'ecef--disposition staging)
+                         "new_background_tab"))
+          (ecef--dispatch ecef--evt-xwindow #x80000430 0
+                         (list :xid 0 :token (format "ecef-%d" #x80000430)))
+          ;; Simulate EWM displaying the newly mapped surface in the selected window;
+          ;; pairing transfers `ecef--disposition' and `ecef--ewm-setup-page-buffer'
+          ;; applies and clears it while restoring `opener' in the window.
+          (set-window-buffer (selected-window) wm)
+          (with-current-buffer wm
+            (setq-local major-mode 'ewm-surface-mode)
+            (setq-local ewm-surface-app ecef-wayland-app-id)
+            (setq-local ewm-surface-title (format "ecef-%d" #x80000430))
+            (ecef--ewm-surface-pair)
+            (should-not ecef--disposition)
+            (should-not ecef--shown)
+            (should (eq (window-buffer (selected-window)) opener))))
+      (dolist (b (list staging wm opener))
+        (when (buffer-live-p b)
+          (with-current-buffer b (setq ecef--id nil))
+          (kill-buffer b))))))
+
 (provide 'test-ecef-ewm)
 ;;; test-ecef-ewm.el ends here

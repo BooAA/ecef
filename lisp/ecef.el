@@ -718,7 +718,9 @@ Each function is called with the progress integer (0 to 100).")
   "Emacs window currently displaying this buffer's view, or nil.")
 
 (defvar-local ecef--disposition nil
-  "Initial `NEW_VIEW' disposition for a newly created buffer, or nil.")
+  "Initial `NEW_VIEW' disposition for a newly created buffer, or nil.
+Cleared to nil once `ecef--toplevel-apply-disposition' applies initial
+popup or tab placement on the paired top-level buffer.")
 
 (defvar-local ecef--pending-blank-popup nil
   "Opener buffer deferred for an empty-URL EXWM popup check, or nil.")
@@ -4330,6 +4332,8 @@ Calls SYNC-FN when dialog placement adjusts visibility."
   (let ((disp ecef--disposition)
         (opener ecef--opener)
         (buf (current-buffer)))
+    ;; Consume one-shot initial placement metadata after pairing so later
+    ;; visibility syncs do not re-apply popup/background routing.
     (setq ecef--disposition nil)
     (when (and disp (not ecef--pending-close) (buffer-live-p opener))
       (cond
