@@ -7,6 +7,7 @@
 #include "ecef_proto.h"
 
 #include "include/cef_app.h"
+#include "include/cef_cookie.h"
 #include "include/cef_request_context.h"
 #include "include/cef_version.h"
 
@@ -57,6 +58,25 @@ bool originMatchesFilter(const std::string &candidate, const std::string &filter
 std::atomic<Host *> g_activeHost{nullptr};
 std::atomic<bool> g_cefReady{false};
 
+class CookieFlushCb final : public CefCompletionCallback {
+public:
+    explicit CookieFlushCb(std::weak_ptr<std::atomic<bool>> alive)
+        : alive_(std::move(alive)) {}
+
+    void OnComplete() override
+    {
+        auto alive = alive_.lock();
+        if (!alive || !alive->load(std::memory_order_acquire)) return;
+        if (Host *h = Host::activeHost()) {
+            h->onCookieFlushComplete();
+        }
+    }
+
+private:
+    std::weak_ptr<std::atomic<bool>> alive_;
+    IMPLEMENT_REFCOUNTING(CookieFlushCb);
+};
+
 } // namespace
 
 Host *Host::activeHost()
@@ -75,11 +95,14 @@ bool Host::isCefReady()
 }
 
 Host::Host(int ipcFd, bool debug, bool wayland, bool hwVideoDecode, bool hwAccel, bool pdfViewer,
-           bool enableGeolocation, std::string widevineCdmPath, std::string widevineVersion)
+           bool enableGeolocation, std::string widevineCdmPath, std::string widevineVersion,
+           int remoteDebuggingPort, bool persistSessionCookies)
     : ipcFd_(ipcFd), debug_(debug), wayland_(wayland), hwVideoDecode_(hwVideoDecode),
       hwAccel_(hwAccel), pdfViewer_(pdfViewer), geolocationEnabled_(enableGeolocation),
       widevineCdmPath_(std::move(widevineCdmPath)),
-      widevineVersion_(std::move(widevineVersion))
+      widevineVersion_(std::move(widevineVersion)),
+      remoteDebuggingPort_(remoteDebuggingPort),
+      persistSessionCookies_(persistSessionCookies)
 {
     g_activeHost.store(this, std::memory_order_release);
 }
@@ -182,12 +205,45 @@ bool Host::start()
     return true;
 }
 
+void Host::flushCookiesAndQuit()
+{
+    if (cookieFlushDone_) {
+        CefQuitMessageLoop();
+        return;
+    }
+    if (cookieFlushStarted_) return;
+    cookieFlushStarted_ = true;
+    CefRefPtr<CefCookieManager> cm = CefCookieManager::GetGlobalManager(nullptr);
+    if (!cm || !cm->FlushStore(new CookieFlushCb(alive_))) {
+        cookieFlushDone_ = true;
+        CefQuitMessageLoop();
+        return;
+    }
+    std::weak_ptr<std::atomic<bool>> aliveWeak = alive_;
+    postUiDelayedTask(500, [aliveWeak]() {
+        auto alive = aliveWeak.lock();
+        if (!alive || !alive->load(std::memory_order_acquire)) return;
+        Host *h = Host::activeHost();
+        if (!h || !h->isShuttingDown() || h->cookieFlushDone_) return;
+        h->cookieFlushDone_ = true;
+        CefQuitMessageLoop();
+    });
+}
+
+void Host::onCookieFlushComplete()
+{
+    cookieFlushDone_ = true;
+    if (shuttingDown_ && views_.empty()) {
+        CefQuitMessageLoop();
+    }
+}
+
 void Host::shutdown()
 {
     if (shuttingDown_) return;
     shuttingDown_ = true;
     if (views_.empty()) {
-        CefQuitMessageLoop();
+        flushCookiesAndQuit();
         return;
     }
     std::vector<CefRefPtr<View>> toClose;
@@ -199,6 +255,7 @@ void Host::shutdown()
         if (v) v->destroy();
     }
     if (views_.empty()) {
+        flushCookiesAndQuit();
         return;
     }
     // Bounded fallback timer if any broken browser fails to emit OnBeforeClose.
@@ -358,7 +415,7 @@ void Host::onViewClosed(uint32_t viewId, View *view)
         nonBrowserWindows_.clear();
     }
     if (shuttingDown_ && views_.empty()) {
-        CefQuitMessageLoop();
+        flushCookiesAndQuit();
         return;
     }
     scheduleReclaimResources();
@@ -560,6 +617,8 @@ void Host::handleFrame(const IpcFrame &f)
         d->SetBool("widevine_enabled", !widevineCdmPath_.empty());
         d->SetString("widevine_cdm_path", widevineCdmPath_);
         d->SetString("widevine_cdm_version", widevineVersion_);
+        d->SetInt("remote_debugging_port", remoteDebuggingPort_);
+        d->SetBool("persist_session_cookies", persistSessionCookies_);
         d->SetInt("nofile_soft", static_cast<int>(nofile.rlim_cur > 0x7fffffffULL ? 0x7fffffffULL : nofile.rlim_cur));
         d->SetInt("nofile_hard", static_cast<int>(nofile.rlim_max > 0x7fffffffULL ? 0x7fffffffULL : nofile.rlim_max));
         d->SetString("error", "");

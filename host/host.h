@@ -23,7 +23,8 @@ public:
     Host(int ipcFd, bool debug, bool wayland, bool hwVideoDecode,
          bool hwAccel = true, bool pdfViewer = true,
          bool enableGeolocation = false,
-         std::string widevineCdmPath = {}, std::string widevineVersion = {});
+         std::string widevineCdmPath = {}, std::string widevineVersion = {},
+         int remoteDebuggingPort = 0, bool persistSessionCookies = false);
     ~Host();
 
     bool start();
@@ -45,6 +46,7 @@ public:
                                     const std::string &disposition);
 
     void onViewClosed(uint32_t viewId, View *view = nullptr);
+    void onCookieFlushComplete();
     void unfocusOtherViews(View *except);
     bool shouldAllowImeCommit() const;
     uint32_t lastCreatedViewId() const { return lastCreatedViewId_; }
@@ -77,6 +79,7 @@ private:
     void onDisconnect();
     void onX11Readable();
     void onWaylandClipReadable();
+    void flushCookiesAndQuit();
     View *findViewByContainer(Window win) const;
 
     int ipcFd_ = -1;
@@ -88,7 +91,11 @@ private:
     bool geolocationEnabled_ = false;
     std::string widevineCdmPath_;
     std::string widevineVersion_;
+    int remoteDebuggingPort_ = 0;
+    bool persistSessionCookies_ = false;
     bool shuttingDown_ = false;
+    bool cookieFlushStarted_ = false;
+    bool cookieFlushDone_ = false;
 
     std::unique_ptr<Ipc> ipc_;
     std::unique_ptr<X11Embed> x11_;
