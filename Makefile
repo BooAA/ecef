@@ -14,7 +14,7 @@
 #   make deps          install Debian/Ubuntu build dependencies for ecef and the test environment (explicit; uses sudo)
 #   make test-emacs    build pinned test Emacs/WM variants (notk, pwayl, pgtk, ewm, exwm)
 #   make test-emacs-<v> build one test variant (notk, pwayl, pgtk, ewm, exwm); test-emacs-check checks status
-#   make cef           fetch CEF 8127 + Chromium 158, apply scripts/patches/, build release config (~3h)
+#   make cef           fetch CEF 8195 + Chromium 160, apply scripts/patches/, build release config (~3h)
 #   make cef-args      dry run: checkout + gclient_hook + patches + gn gen only
 #   make test          run CTest unit + Lisp ERT tests (checks test-emacs status)
 #   make lint          byte-compile lisp/ and tests/ (error-on-warn) + checkdoc lisp/
@@ -130,7 +130,7 @@ endif
 endif
 
 help:
-	@sed -n '1,45p' Makefile | sed 's/^# \{0,1\}//'
+	@awk '/^#/{sub(/^# ?/,""); print; next} {exit}' Makefile
 
 check:
 	@sh scripts/check-runtime.sh
@@ -186,7 +186,7 @@ ifeq ($(PREBUILT_OK),1)
 else
 	@cef_root="$(CEF_ROOT)"; \
 	if [ -z "$$cef_root" ] && [ -f "$(BUILD_DIR)/CMakeCache.txt" ]; then \
-	  cef_root="$$(awk -F= '/^CEF_ROOT:PATH=/{print $$2; exit}' "$(BUILD_DIR)/CMakeCache.txt")"; \
+	  cef_root="$$(awk -F= '/^CEF_ROOT(:[A-Z]+)?=/{print $$2; exit}' "$(BUILD_DIR)/CMakeCache.txt")"; \
 	fi; \
 	if [ -z "$$cef_root" ]; then \
 	  p_files=$$(find scripts/patches -maxdepth 1 -type f -name '*.patch' 2>/dev/null | LC_ALL=C sort); \
@@ -296,7 +296,7 @@ dist:
 	@$(MAKE) info
 	@set -e; cef_root="$(CEF_ROOT)"; \
 	if [ -z "$$cef_root" ] && [ -f "$(BUILD_DIR)/CMakeCache.txt" ]; then \
-	  cef_root="$$(awk -F= '/^CEF_ROOT:PATH=/{print $$2; exit}' "$(BUILD_DIR)/CMakeCache.txt")"; \
+	  cef_root="$$(awk -F= '/^CEF_ROOT(:[A-Z]+)?=/{print $$2; exit}' "$(BUILD_DIR)/CMakeCache.txt")"; \
 	fi; \
 	if [ -z "$$cef_root" ]; then \
 	  cef_root="$$(ls -1d "$(REAL_CURDIR)/../deps/cef/selfbuilt"/*/cef_binary_*_linux64 2>/dev/null | sort | tail -n 1)"; \
