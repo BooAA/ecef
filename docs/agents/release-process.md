@@ -65,7 +65,20 @@ Verify the generated tarball before publishing:
 
 ---
 
-## 4. Pre-Tag Hygiene
+## 4. Pre-Release Cleanup Pass (Required Before Final Validation)
+
+After feature freeze and BEFORE running the final release validation gate, run a dedicated cleanup pass (each cleanup is its own gated commit):
+
+1. **Dead code:** remove unused functions, `defcustom`s, `defvar`s, commands, protocol messages, CLI flags/env vars, and unused test helpers/fixtures (using byte-compiler unused warnings, `clang -Wunused`, grep cross-references, and protocol cross-checks).
+2. **Cycle mess:** deduplicate repeated logic, remove leftover debug logging, add `WHY` + removal conditions to any temporary workarounds, resolve or prune stale TODOs, simplify overly complex paths, and normalize naming.
+3. **Docs/code consistency:** verify `README.md`, `docs/`, and Info manuals match actual commands/options/behaviour (`make lint` / `doc-sync-test`), update `CHANGELOG.md`, and record architecture decisions in `docs/DECISIONS.md`.
+4. **Tests:** confirm zero skipped/quarantined hermetic tests, zero flaky tests, and end-to-end outcome assertions for every new feature.
+5. **Regression A/B:** run a quick quiet A/B against the previous release on headline metrics to catch accidental regressions.
+6. **Git history review:** confirm one logical change per commit, fixups squashed, clean messages with no process narrative, and `scripts/check-public.sh` passing cleanly.
+
+---
+
+## 5. Pre-Tag Hygiene
 
 1. Bump version in `Makefile` (`ECEF_VERSION`), `CMakeLists.txt`, `lisp/ecef.el`, and `host/`.
 2. Update `CHANGELOG.md` with exact `CEF <x> / Chromium <y>, patch_set <z>` and security notes.
@@ -75,7 +88,7 @@ Verify the generated tarball before publishing:
 
 ---
 
-## 5. Release Notes Template
+## 6. Release Notes Template
 
 Use this template when drafting GitHub release notes:
 
