@@ -53,8 +53,14 @@ EXPORT int plugin_is_GPL_compatible;
 
 #define ECEF_CMD_QUEUE_MAX            65536u
 #define ECEF_DEFAULT_STARTUP_TIMEOUT_MS 15000u
-#define ECEF_DEFAULT_PING_INTERVAL_MS 350u
-#define ECEF_DEFAULT_PING_MISS_MAX    6u
+/* WHY: 1000 ms x 2 misses keeps <= 3.0 s hang detection (tick 1 sends PING at
+ * misses=0, ticks 2-3 reach misses=2 -> 2.0-3.0 s total, matching the prior
+ * 350 ms x 6 = 2.1-2.45 s budget) while cutting idle PING/PONG wakeups ~2.9x.
+ * Crash detection remains instant via pidfd + EPOLLRDHUP, and tests can still
+ * configure shorter intervals via `ecef-module-configure'.
+ */
+#define ECEF_DEFAULT_PING_INTERVAL_MS 1000u
+#define ECEF_DEFAULT_PING_MISS_MAX    2u
 #define ECEF_DEFAULT_RESTART_MAX      4u
 #define ECEF_DEFAULT_RESTART_BACKOFF  100u
 #define ECEF_RESTART_WINDOW_US        (60LL * 1000000LL)
@@ -424,6 +430,7 @@ static uint32_t g_ping_misses = 0;
 static uint32_t g_ping_seq = 0;
 static int64_t g_last_ping_boot = 0;
 static int64_t g_last_suspend_off = 0;
+static int64_t g_last_host_rx_us = 0;
 
 static int64_t g_restart_times[ECEF_MAX_RESTART_HISTORY];
 static PipeQueue g_pipe;
@@ -682,6 +689,7 @@ static void teardown_host(bool send_shutdown) {
     atomic_store(&g_stat_ping_misses, 0);
     g_last_ping_boot = 0;
     g_last_suspend_off = 0;
+    g_last_host_rx_us = 0;
     g_hello_received = false;
 
     if (g_chan.fd >= 0) {
@@ -874,6 +882,7 @@ static bool spawn_host(bool is_restart) {
     atomic_store(&g_stat_ping_misses, 0);
     g_last_ping_boot = 0;
     g_last_suspend_off = 0;
+    g_last_host_rx_us = 0;
 
     g_pidfd = open_pidfd(pid);
     if (g_pidfd >= 0)
@@ -974,6 +983,14 @@ static void on_watchdog_tick(void) {
     }
 
     if (!g_ping_pending) {
+        /* WHY: Any non-PONG frame from ecef-host already proves TID_UI is
+         * alive within the last ping interval, so skip redundant PINGs while
+         * the host is actively emitting events.
+         */
+        if (g_last_host_rx_us > 0 &&
+            mono - g_last_host_rx_us < (int64_t)g_cfg.ping_interval_ms * 1000LL) {
+            return;
+        }
         g_ping_pending = true;
         g_ping_misses = 0;
         atomic_store(&g_stat_ping_misses, 0);
@@ -1041,6 +1058,7 @@ static void dispatch_host_frame(const EcefHeader *h, const uint8_t *payload) {
             atomic_store(&g_stat_ping_misses, 0);
             g_last_ping_boot = 0;
             g_last_suspend_off = 0;
+            g_last_host_rx_us = 0;
             if (g_cfg.ping_interval_ms > 0)
                 arm_timer_ms(g_watchdog_tfd, g_cfg.ping_interval_ms, g_cfg.ping_interval_ms);
             else
@@ -1063,6 +1081,7 @@ static void dispatch_host_frame(const EcefHeader *h, const uint8_t *payload) {
         return;
     }
 
+    g_last_host_rx_us = clock_us(CLOCK_MONOTONIC);
     pipe_enqueue(h->type, h->flags, h->view_id, h->serial,
                  (const char *)payload, h->payload_len);
 }
