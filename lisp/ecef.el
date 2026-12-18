@@ -722,6 +722,9 @@ Each function is called with the progress integer (0 to 100).")
 (defvar ecef--ui-asking nil
   "Non-nil while a `UI_REQUEST' minibuffer prompt is active.")
 
+(defvar ecef--ui-drain-timer nil
+  "Pending timer for `ecef--ui-drain', or nil.")
+
 (defvar ecef--ui-refocus nil
   "Buffer whose insert-mode focus should be restored once `ecef--ui-queue' drains.")
 
@@ -2581,11 +2584,19 @@ Returns the chosen destination path."
       (setq plist (plist-put plist :reset t)))
     (ecef--send view-id ecef--cmd-ui-reply plist serial ecef--flag-essential)))
 
+(defun ecef--ui-schedule-drain (delay)
+  "Schedule `ecef--ui-drain' after DELAY seconds unless already scheduled.
+WHY: Multiple prompts arriving while a minibuffer or `accept-process-output'
+is active share a single timer instead of spawning N parallel polling timers."
+  (unless (timerp ecef--ui-drain-timer)
+    (setq ecef--ui-drain-timer
+          (run-at-time delay nil #'ecef--ui-drain))))
+
 (defun ecef--ui-enqueue (thunk)
   "Enqueue THUNK to run sequentially outside the process filter."
   (setq ecef--ui-queue (nconc ecef--ui-queue (list thunk)))
   (unless ecef--ui-asking
-    (run-at-time 0 nil #'ecef--ui-drain)))
+    (ecef--ui-schedule-drain 0)))
 
 (defun ecef--ui-ask (view-id serial buf fn)
   "Queue UI prompt FN for VIEW-ID and SERIAL in BUF.
@@ -2597,15 +2608,39 @@ a denial reply is always sent."
     (ecef--ui-enqueue
      (lambda () (ecef--ui-run-one view-id serial buf fn)))))
 
+(defun ecef--in-accept-process-output-p ()
+  "Return non-nil if `accept-process-output' is active on the call stack.
+WHY: Ordinary timers fire inside any package's `accept-process-output' loop
+\(e.g. eglot, magit, `server-process-filter'), which would park that filter
+until the user answers a browser modal prompt.  Deferring UI prompts while
+`accept-process-output' is active keeps other packages responsive."
+  (let ((found nil))
+    (mapbacktrace
+     (lambda (_evald fn _args _flags)
+       (when (eq fn 'accept-process-output)
+         (setq found t))))
+    found))
+
 (defun ecef--ui-drain ()
-  "Run the next queued UI prompt."
+  "Run the next queued UI prompt.
+Only blocking minibuffer prompts (permissions, JS dialogs, file/print/download
+prompts, auth, certs, context menus, desktop-media, external-scheme confirm)
+are queued in `ecef--ui-queue'; IPC events such as `JS_RESULT', `TITLE',
+`URL', `LOAD_STATE', and `FIND_RESULT' are dispatched directly by
+`ecef--pipe-filter' and are never delayed here."
+  (when (timerp ecef--ui-drain-timer)
+    (cancel-timer ecef--ui-drain-timer))
+  (setq ecef--ui-drain-timer nil)
   (when (and (not ecef--ui-asking) ecef--ui-queue)
-    (let ((thunk (pop ecef--ui-queue))
-          (ecef--ui-asking t))
-      (unwind-protect
-          (funcall thunk)
-        (when ecef--ui-queue
-          (run-at-time 0 nil #'ecef--ui-drain))))))
+    (if (or (ecef--in-accept-process-output-p)
+            (active-minibuffer-window))
+        (ecef--ui-schedule-drain 0.05)
+      (let ((thunk (pop ecef--ui-queue))
+            (ecef--ui-asking t))
+        (unwind-protect
+            (funcall thunk)
+          (when ecef--ui-queue
+            (ecef--ui-schedule-drain 0)))))))
 
 (defun ecef--with-ui-focus (buf prompt-fn reply-fn)
   "Run PROMPT-FN with focus returned from BUF, then restore focus and reply.
@@ -3403,7 +3438,8 @@ SCHEME is shown in the confirmation prompt."
   (let ((url (plist-get data :url))
         (scheme (plist-get data :scheme)))
     (when (and (stringp url) (not (string-empty-p url)))
-      (run-at-time 0 nil #'ecef--open-external-scheme url scheme))))
+      (ecef--ui-enqueue
+       (lambda () (ecef--open-external-scheme url scheme))))))
 
 (defun ecef--handle-ui-request (view-id serial data)
   "Dispatch `UI_REQUEST' DATA for VIEW-ID and SERIAL."
@@ -3611,8 +3647,11 @@ When TARGET-BUF is non-nil, fail only callbacks belonging to TARGET-BUF."
 
 (defun ecef--handle-host-down (err)
   "Reset host/view state and fail pending JS callbacks with ERR."
+  (when (timerp ecef--ui-drain-timer)
+    (cancel-timer ecef--ui-drain-timer))
   (setq ecef--host-ready nil
         ecef--pending-evac-serials nil
+        ecef--ui-drain-timer nil
         ecef--ui-queue nil)
   (maphash (lambda (_id buf)
              (when (buffer-live-p buf)

@@ -414,5 +414,108 @@
                 (kill-buffer b)))))
       (delete-directory tmp-dir t))))
 
+(ert-deftest ecef-test-ui-drain-defers-inside-accept-process-output ()
+  "`ecef--ui-drain' defers prompts inside `accept-process-output' while IPC events still flow."
+  (let ((ecef--ui-queue nil)
+        (ecef--ui-asking nil)
+        (ecef--js-callbacks (make-hash-table :test 'eql))
+        (js-res nil)
+        (ran-inside-filter nil)
+        (ran-after-filter nil)
+        (in-filter nil)
+        (requeued-delay nil))
+    (puthash 77 (cons (current-buffer) (lambda (val _err) (setq js-res val))) ecef--js-callbacks)
+    (let ((p (make-process
+              :name "ecef-test-filter-defer"
+              :command (list "sh" "-c" "echo hi; sleep 0.15")
+              :noquery t
+              :filter
+              (lambda (_p _s)
+                (setq in-filter t)
+                (ecef--ui-enqueue
+                 (lambda ()
+                   (if in-filter
+                       (setq ran-inside-filter t)
+                     (setq ran-after-filter t))))
+                ;; Non-prompt IPC events (e.g. JS_RESULT) must still complete
+                ;; immediately even while a UI prompt is deferred.
+                (ecef--dispatch ecef--evt-js-result 1 77 '(:ok t :value "SYNC_JS_OK"))
+                (dotimes (_ 3) (accept-process-output nil 0.05))
+                (setq in-filter nil)))))
+      (unwind-protect
+          (accept-process-output nil 0.25)
+        (when (process-live-p p) (delete-process p))))
+    ;; JS_RESULT completed immediately inside the filter; prompt was deferred.
+    (should (equal js-res "SYNC_JS_OK"))
+    (should-not ran-inside-filter)
+    (should (= (length ecef--ui-queue) 1))
+    ;; Once back outside accept-process-output, draining executes immediately.
+    (cl-letf (((symbol-function 'run-at-time)
+               (lambda (time _rep _fn &rest _args) (setq requeued-delay time))))
+      (ecef--ui-drain))
+    (should ran-after-filter)
+    (should-not ecef--ui-queue)
+    (should-not requeued-delay)
+    ;; External-scheme prompt must also route through `ecef--ui-queue' so it
+    ;; inherits the same `accept-process-output' deferral guard.
+    (let ((ecef--ui-queue nil)
+          (ecef--ui-asking nil)
+          (replied nil))
+      (cl-letf (((symbol-function 'ecef--ui-reply)
+                 (lambda (vid ser acc &optional _v) (setq replied (list vid ser acc))))
+                ((symbol-function 'run-at-time) #'ignore))
+        (ecef--handle-external-scheme
+         1 88 nil '(:url "mailto:a@b.example" :scheme "mailto"))
+        (should (equal replied '(1 88 nil)))
+        (should (= (length ecef--ui-queue) 1))))))
+
+(ert-deftest ecef-test-ui-drain-single-timer-guard ()
+  "Enqueuing K prompts while deferred creates at most one active drain timer."
+  (let ((ecef--ui-queue nil)
+        (ecef--ui-asking nil)
+        (ecef--ui-drain-timer nil)
+        (minibuf-active t)
+        (created-timers nil)
+        (ran nil)
+        (orig-run-at-time (symbol-function 'run-at-time)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'active-minibuffer-window)
+                   (lambda () minibuf-active))
+                  ((symbol-function 'run-at-time)
+                   (lambda (time rep fn &rest args)
+                     (let ((tm (apply orig-run-at-time time rep fn args)))
+                       (push tm created-timers)
+                       tm))))
+          ;; Enqueue 5 prompts while minibuffer is active -> at most 1 timer.
+          (dotimes (i 5)
+            (let ((n i))
+              (ecef--ui-enqueue (lambda () (push n ran)))))
+          (should (= (length ecef--ui-queue) 5))
+          (should (<= (length created-timers) 1))
+          (should (= (length created-timers) 1))
+          (should (timerp ecef--ui-drain-timer))
+          ;; Drain fires while minibuffer is still active -> reschedules 1 timer.
+          (ecef--ui-drain)
+          (should (null ran))
+          (should (= (length created-timers) 2))
+          (should (timerp ecef--ui-drain-timer))
+          ;; Enqueue 3 more prompts while the 50 ms backoff timer is pending ->
+          ;; no additional timers created.
+          (dotimes (i 3)
+            (let ((n (+ 5 i)))
+              (ecef--ui-enqueue (lambda () (push n ran)))))
+          (should (= (length ecef--ui-queue) 8))
+          (should (= (length created-timers) 2))
+          ;; Minibuffer closes -> draining runs all 8 prompts in FIFO order.
+          (setq minibuf-active nil)
+          (while ecef--ui-queue
+            (ecef--ui-drain))
+          (should (equal (nreverse ran) '(0 1 2 3 4 5 6 7)))
+          (should-not ecef--ui-drain-timer))
+      (dolist (tm created-timers)
+        (when (timerp tm) (cancel-timer tm)))
+      (when (timerp ecef--ui-drain-timer)
+        (cancel-timer ecef--ui-drain-timer)))))
+
 (provide 'test-ecef-permissions)
 ;;; test-ecef-permissions.el ends here
