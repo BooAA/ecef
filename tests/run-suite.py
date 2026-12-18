@@ -94,6 +94,7 @@ TIER1 = [
     "hwdec-mse",
     "ime-spot",
     "ime-hang",
+    "daily-driver",
     "wpt-smoke",
 ]
 
@@ -206,6 +207,7 @@ WM_SENSITIVE_SUITES: tuple[str, ...] = (
     "lost-release",
     "search-submit",
     "ui-prompts",
+    "daily-driver",
     "plugins",
     "caret",
     "focus",
@@ -298,6 +300,7 @@ SUITE_ESTIMATED_SECS = {
     "search-submit": 25,
     "xsettings-scale": 10,
     "ui-prompts": 20,
+    "daily-driver": 35,
     "downloads-ext": 18,
     "downloads-web": 20,
     "plugins": 15,
