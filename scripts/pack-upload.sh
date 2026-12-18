@@ -74,7 +74,7 @@ if [ -z "$DEB13_RUN" ]; then
         fi
     done
 fi
-[ -n "$DEB13_RUN" ] || die "--deb13-run (or ECEF_DEB13_RUN) is required"
+[ -n "$DEB13_RUN" ] || die "--deb13-run (or ECEF_DEB13_RUN) is required: make dist builds relocatable binaries inside a Debian 13 bwrap rootfs; set ECEF_DEB13_RUN=/path/to/deb13/run.sh or place it at /opt/deb13/run.sh (see docs/building.md)"
 [ -x "$DEB13_RUN" ] || die "deb13 run.sh not executable: $DEB13_RUN"
 DEB13_ROOTFS="$(cd "$(dirname "$DEB13_RUN")" && pwd -P)/rootfs"
 [ -d "$DEB13_ROOTFS/etc" ] || die "deb13 rootfs not found next to $DEB13_RUN"

@@ -82,7 +82,7 @@ Common environment knobs: `CEF_ROOT`, `CEF_WORK` (default `~/cef-build`), `BUILD
 `make dist` runs `scripts/pack-upload.sh` to assemble a relocatable prebuilt bundle:
 
 - Links `ecef-host` and `ecef-helper` with `$ORIGIN` `RUNPATH` and verifies zero hardcoded build-host paths.
-- Targets portable x86-64 baseline instructions (never `-march=native`, zero AVX-512 instructions) and builds inside a pinned Debian 13 rootfs (set `ECEF_DEB13_RUN` to your rootfs wrapper command when packaging from a newer host) for glibc compatibility (`>= 2.38`).
+- Targets portable x86-64 baseline instructions (never `-march=native`, zero AVX-512 instructions) and **requires a Debian 13 (`trixie`) `bwrap` rootfs** for portable glibc (`>= 2.38`) builds: set `ECEF_DEB13_RUN=/path/to/deb13/run.sh` (or install the wrapper at `/opt/deb13/run.sh` or `~/.cache/ecef/deb13/run.sh`).
 - Strips runtime binaries and `libcef.so` with `strip --strip-unneeded`, cutting bundle size by ~34% (~192 MiB).
 - Refuses to package `libwidevinecdm.so` (`widevine_cdm_bundled: false` is enforced by the portability audit).
 - Generates `BUILD-MANIFEST`, `PREBUILT.md`, `SHA256SUMS`, `.tar.gz`, and `.tar.gz.sha256`.
