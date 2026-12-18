@@ -1,0 +1,257 @@
+# ecef CEF engine patch: cef-desktop-capture-source.patch
+#
+# Problem:
+#   When a page calls navigator.mediaDevices.getDisplayMedia() and the user
+#   selects a specific window or monitor in ecef's Emacs picker (or chooses
+#   Screen vs Window for the Wayland xdg-desktop-portal), CEF ignores the
+#   selection and always captures the entire virtual desktop ("screen:-1:0").
+#
+# Root cause:
+#   CEF 160's CefMediaAccessCallback only exposes Continue(allowed_permissions)
+#   and Cancel(). In cef/libcef/browser/media_access_query.cc (used by both
+#   Alloy and Chrome runtimes when OnRequestMediaAccessPermission returns
+#   true), CefMediaAccessQuery::GetRequestedMediaDevices() has no parameter for
+#   a chosen DesktopMediaID and unconditionally falls back to
+#   DesktopMediaID(TYPE_SCREEN, -1 /* webrtc::kFullDesktopScreenId */) whenever
+#   request_.requested_video_device_ids is empty (which is always true for
+#   standard getDisplayMedia()). It also omits MediaStreamDevice::display_media_info,
+#   leaving track.getSettings().displaySurface unset.
+#
+# Why non-patch alternatives fail:
+#   1. CefMediaAccessCallback has no other method to pass a DesktopMediaID.
+#   2. Chromium's --auto-select-desktop-capture-source flag is startup-only
+#      (cannot select per-request) and is not even consulted by CEF's
+#      media_access_query.cc (it only runs in Chrome's DisplayMediaAccessHandler).
+#   3. Legacy getUserMedia({video: {mandatory: {chromeMediaSourceId}}}) is a
+#      non-standard page-side API and does not apply to real websites calling
+#      navigator.mediaDevices.getDisplayMedia().
+#   4. Monkeypatching navigator.mediaDevices.getDisplayMedia in page world 0
+#      is observable to websites and cannot supply a DesktopMediaID to the
+#      browser process without exposing arbitrary window capture to untrusted
+#      pages.
+#
+# Chrome comparison:
+#   Google Chrome natively supports per-request monitor and window selection in
+#   getDisplayMedia() and populates MediaStreamDevice::display_media_info
+#   (DisplayCaptureSurfaceType::MONITOR / WINDOW / BROWSER) so
+#   MediaStreamTrack.getSettings().displaySurface matches the chosen source.
+#   Verified in CEF 160 (`2ac1e63c9`): media_access_query.cc:206-221 hardcodes
+#   TYPE_SCREEN / -1 and never sets display_media_info.
+#
+# Realistic user impact:
+#   High (screen sharing in video calls such as Google Meet / Zoom / Jitsi
+#   cannot share an individual window or a single monitor on multi-monitor X11
+#   setups, nor launch the Wayland portal in window-capture mode).
+#
+# Upstream status:
+#   No per-request DesktopMediaID selection API exists in CEF 160 (`2ac1e63c9`).
+#   Adds CefMediaAccessCallback::ContinueWithDesktopSource() following CEF's
+#   CefMediaAccessCallback::Continue() threading and C API translator pattern.
+#   Run `tools/translator.sh` and `tools/version_manager.py -c --force-update`
+#   after applying so C API & libcef_dll wrappers are regenerated cleanly.
+#
+# Drop condition:
+#   Drop once upstream CEF exposes per-request DesktopMediaID selection on
+#   CefMediaAccessCallback (or equivalent getDisplayMedia source selector) in a
+#   release we adopt.
+#
+# Target repository: cef/ (CEF 160, base commit 2ac1e63c9)
+diff --git a/include/cef_permission_handler.h b/include/cef_permission_handler.h
+index 7b314f006..f718a46ab 100644
+--- a/include/cef_permission_handler.h
++++ b/include/cef_permission_handler.h
+@@ -59,6 +59,18 @@ class CefMediaAccessCallback : public virtual CefBaseRefCounted {
+   /*--cef(capi_name=cont)--*/
+   virtual void Continue(uint32_t allowed_permissions) = 0;
+ 
++  ///
++  /// Call to allow media access with an explicit desktop capture source.
++  /// |desktop_media_id| is a Chromium DesktopMediaID string (for example
++  /// "screen:<id>:0" or "window:<xid>:0") parsed via
++  /// content::DesktopMediaID::Parse(). If |desktop_media_id| is empty,
++  /// behaves identically to Continue(|allowed_permissions|).
++  ///
++  /*--cef(optional_param=desktop_media_id)--*/
++  virtual void ContinueWithDesktopSource(
++      uint32_t allowed_permissions,
++      const CefString& desktop_media_id) = 0;
++
+   ///
+   /// Cancel the media access request.
+   ///
+@@ -146,4 +158,6 @@ class CefPermissionHandler : public virtual CefBaseRefCounted {
+       cef_permission_request_result_t result) {}
+ };
+ 
++#define CEF_HAS_DESKTOP_CAPTURE_SOURCE 1
++
+ #endif  // CEF_INCLUDE_CEF_PERMISSION_HANDLER_H_
+diff --git a/libcef/browser/media_access_query.cc b/libcef/browser/media_access_query.cc
+index 65b52df5e..9b69227aa 100644
+--- a/libcef/browser/media_access_query.cc
++++ b/libcef/browser/media_access_query.cc
+@@ -12,6 +12,7 @@
+ #include "cef/libcef/browser/thread_util.h"
+ #include "cef/libcef/common/cef_switches.h"
+ #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
++#include "media/mojo/mojom/display_media_information.mojom.h"
+ #include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
+ 
+ namespace media_access_query {
+@@ -113,7 +114,9 @@ class CefMediaAccessQuery {
+     return std::move(callback_);
+   }
+ 
+-  void ExecuteCallback(uint32_t allowed_permissions) {
++  void ExecuteCallback(
++      uint32_t allowed_permissions,
++      const std::string& desktop_media_id = std::string()) {
+     CEF_REQUIRE_UIT();
+ 
+     blink::mojom::MediaStreamRequestResult result;
+@@ -125,9 +128,10 @@ class CefMediaAccessQuery {
+     } else {
+       bool error = false;
+       if (allowed_permissions == requested_permissions()) {
+-        stream_devices_set = GetRequestedMediaDevices();
++        stream_devices_set = GetRequestedMediaDevices(desktop_media_id, error);
+       } else {
+-        stream_devices_set = GetAllowedMediaDevices(allowed_permissions, error);
++        stream_devices_set = GetAllowedMediaDevices(allowed_permissions,
++                                                    desktop_media_id, error);
+       }
+       result = error ? blink::mojom::MediaStreamRequestResult::INVALID_STATE
+                      : blink::mojom::MediaStreamRequestResult::OK;
+@@ -174,7 +178,9 @@ class CefMediaAccessQuery {
+             blink::mojom::MediaStreamType::DISPLAY_VIDEO_CAPTURE);
+   }
+ 
+-  blink::mojom::StreamDevicesSetPtr GetRequestedMediaDevices() const {
++  blink::mojom::StreamDevicesSetPtr GetRequestedMediaDevices(
++      const std::string& desktop_media_id,
++      bool& error) const {
+     CEF_REQUIRE_UIT();
+ 
+     blink::MediaStreamDevices audio_devices;
+@@ -205,8 +211,16 @@ class CefMediaAccessQuery {
+ 
+     if (desktop_video_requested()) {
+       content::DesktopMediaID media_id;
+-      if (!request_.requested_video_device_ids.empty() &&
+-          !request_.requested_video_device_ids.front().empty()) {
++      if (!desktop_media_id.empty()) {
++        media_id = content::DesktopMediaID::Parse(desktop_media_id);
++        if (media_id.type == content::DesktopMediaID::TYPE_NONE) {
++          LOG(WARNING) << "Invalid desktop_media_id passed to "
++                          "ContinueWithDesktopSource: "
++                       << desktop_media_id;
++          error = true;
++        }
++      } else if (!request_.requested_video_device_ids.empty() &&
++                 !request_.requested_video_device_ids.front().empty()) {
+         media_id = content::DesktopMediaID::Parse(
+             request_.requested_video_device_ids.front());
+       } else {
+@@ -215,11 +229,29 @@ class CefMediaAccessQuery {
+                                     -1 /* webrtc::kFullDesktopScreenId */);
+       }
+       if (media_id.type != content::DesktopMediaID::TYPE_NONE) {
+-        video_devices.emplace_back(request_.video_type, media_id.ToString(),
+-                                   "Screen");
++        const char* label =
++            media_id.type == content::DesktopMediaID::TYPE_WINDOW ? "Window"
++                                                                  : "Screen";
++        blink::MediaStreamDevice device(request_.video_type,
++                                        media_id.ToString(), label);
++        auto surface =
++            media_id.type == content::DesktopMediaID::TYPE_WINDOW
++                ? media::mojom::DisplayCaptureSurfaceType::WINDOW
++                : (media_id.type == content::DesktopMediaID::TYPE_WEB_CONTENTS
++                       ? media::mojom::DisplayCaptureSurfaceType::BROWSER
++                       : media::mojom::DisplayCaptureSurfaceType::MONITOR);
++        device.display_media_info = media::mojom::DisplayMediaInformation::New(
++            surface, /*logical_surface=*/true,
++            media::mojom::CursorCaptureType::ALWAYS,
++            /*capture_handle=*/nullptr, /*initial_zoom_level=*/100);
++        video_devices.push_back(std::move(device));
+       }
+     }
+ 
++    if (error) {
++      return blink::mojom::StreamDevicesSet::New();
++    }
++
+     blink::mojom::StreamDevicesSetPtr stream_devices_set =
+         blink::mojom::StreamDevicesSet::New();
+     stream_devices_set->stream_devices.emplace_back(
+@@ -240,6 +272,7 @@ class CefMediaAccessQuery {
+ 
+   blink::mojom::StreamDevicesSetPtr GetAllowedMediaDevices(
+       uint32_t allowed_permissions,
++      const std::string& desktop_media_id,
+       bool& error) {
+     error = false;
+ 
+@@ -279,7 +312,7 @@ class CefMediaAccessQuery {
+       if (!device_video_allowed && !desktop_video_allowed) {
+         request_.video_type = blink::mojom::MediaStreamType::NO_SERVICE;
+       }
+-      stream_devices_set = GetRequestedMediaDevices();
++      stream_devices_set = GetRequestedMediaDevices(desktop_media_id, error);
+     }
+ 
+     return stream_devices_set;
+@@ -305,25 +338,34 @@ class CefMediaAccessCallbackImpl : public CefMediaAccessCallback {
+     if (!callback_.is_null()) {
+       // The callback is still pending. Cancel it now.
+       if (CEF_CURRENTLY_ON_UIT()) {
+-        RunNow(std::move(callback_), CEF_MEDIA_PERMISSION_NONE);
++        RunNow(std::move(callback_), CEF_MEDIA_PERMISSION_NONE, std::string());
+       } else {
+         CEF_POST_TASK(
+             CEF_UIT,
+             base::BindOnce(&CefMediaAccessCallbackImpl::RunNow,
+-                           std::move(callback_), CEF_MEDIA_PERMISSION_NONE));
++                           std::move(callback_), CEF_MEDIA_PERMISSION_NONE,
++                           std::string()));
+       }
+     }
+   }
+ 
+   void Continue(uint32_t allowed_permissions) override {
++    ContinueWithDesktopSource(allowed_permissions, CefString());
++  }
++
++  void ContinueWithDesktopSource(uint32_t allowed_permissions,
++                                 const CefString& desktop_media_id) override {
+     if (CEF_CURRENTLY_ON_UIT()) {
+       if (!callback_.is_null()) {
+-        RunNow(std::move(callback_), allowed_permissions);
++        RunNow(std::move(callback_), allowed_permissions,
++               desktop_media_id.ToString());
+       }
+     } else {
+-      CEF_POST_TASK(CEF_UIT,
+-                    base::BindOnce(&CefMediaAccessCallbackImpl::Continue, this,
+-                                   allowed_permissions));
++      CEF_POST_TASK(
++          CEF_UIT,
++          base::BindOnce(
++              &CefMediaAccessCallbackImpl::ContinueWithDesktopSource, this,
++              allowed_permissions, desktop_media_id));
+     }
+   }
+ 
+@@ -333,8 +375,10 @@ class CefMediaAccessCallbackImpl : public CefMediaAccessCallback {
+   bool IsDisconnected() const { return callback_.is_null(); }
+ 
+  private:
+-  static void RunNow(CallbackType callback, uint32_t allowed_permissions) {
+-    callback.ExecuteCallback(allowed_permissions);
++  static void RunNow(CallbackType callback,
++                     uint32_t allowed_permissions,
++                     std::string desktop_media_id) {
++    callback.ExecuteCallback(allowed_permissions, desktop_media_id);
+   }
+ 
+   CallbackType callback_;

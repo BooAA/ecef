@@ -53,12 +53,14 @@
 #   `ui/events/event.cc`.
 #
 # Target repository: chromium/src (Chromium 158.0.8127.108)
+diff --git a/ui/events/x/x11_event_translation.cc b/ui/events/x/x11_event_translation.cc
+index 1efcedc0fe..c5eb57560b 100644
 --- a/ui/events/x/x11_event_translation.cc
 +++ b/ui/events/x/x11_event_translation.cc
-@@ -167,6 +167,23 @@
+@@ -169,6 +169,23 @@ std::unique_ptr<MouseEvent> CreateMouseEvent(EventType type,
        GetChangedMouseButtonFlagsFromXEvent(x11_event), details);
  
-   DCHECK(event);
+   CHECK(event, base::NotFatalUntil::M163);
 +  if (type == EventType::kMousePressed) {
 +    x11::Window target_window = x11::Window::None;
 +    if (auto* button = x11_event.As<x11::ButtonEvent>()) {

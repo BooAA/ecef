@@ -50,7 +50,7 @@
 #
 # Target repository: cef/ (CEF 158.0.7+g8900448+chromium-158.0.8127.108)
 diff --git a/include/cef_display_handler.h b/include/cef_display_handler.h
-index 5ba8049..79048d5 100644
+index 5ba804967..79048d550 100644
 --- a/include/cef_display_handler.h
 +++ b/include/cef_display_handler.h
 @@ -164,6 +164,23 @@ class CefDisplayHandler : public virtual CefBaseRefCounted {
@@ -78,7 +78,7 @@ index 5ba8049..79048d5 100644
    ///
    /// Called when JavaScript is requesting new bounds via window.moveTo/By() or
 diff --git a/libcef/browser/alloy/alloy_browser_host_impl.cc b/libcef/browser/alloy/alloy_browser_host_impl.cc
-index 83bbddd..d023bf4 100644
+index 83bbddd59..3ff426f5c 100644
 --- a/libcef/browser/alloy/alloy_browser_host_impl.cc
 +++ b/libcef/browser/alloy/alloy_browser_host_impl.cc
 @@ -1159,8 +1159,16 @@ void AlloyBrowserHostImpl::OnAudioStateChanged(bool audible) {
@@ -156,7 +156,7 @@ index 83bbddd..d023bf4 100644
    // reset it first for consistent state in DestroyWebContents.
    if (GetWebContents()) {
 diff --git a/libcef/browser/alloy/alloy_browser_host_impl.h b/libcef/browser/alloy/alloy_browser_host_impl.h
-index 90b711d..4b90505 100644
+index 90b711d84..2ce3b1d4b 100644
 --- a/libcef/browser/alloy/alloy_browser_host_impl.h
 +++ b/libcef/browser/alloy/alloy_browser_host_impl.h
 @@ -8,6 +8,7 @@

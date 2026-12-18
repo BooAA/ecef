@@ -35,7 +35,7 @@
 #   1. Wrapping window.RTCPeerConnection, window.Notification (via Proxy), or
 #      Element.prototype.requestPointerLock / Document.prototype.pointerLockElement
 #      in page world 0 is observable to websites, violates the standing rule
-#      against page-JS monkeypatching (§9), misses subframes/workers, and
+#      against page-JS monkeypatching, misses subframes/workers, and
 #      produces untrusted (isTrusted === false) synthetic MouseEvents for
 #      pointer lock.
 #   2. Polling via DevTools/JS adds continuous IPC wakeups and cannot observe
@@ -69,9 +69,10 @@
 # Target repository: cef/ (CEF 158.0.7+g8900448+chromium-158.0.8127.108,
 #                         on top of cef-audible-state.patch & cef-autoplay-policy.patch)
 diff --git a/include/cef_browser.h b/include/cef_browser.h
+index 245b55c57..b7b1fa532 100644
 --- a/include/cef_browser.h
 +++ b/include/cef_browser.h
-@@ -1131,6 +1131,12 @@ class CefBrowserHost : public virtual CefBaseRefCounted {
+@@ -1132,6 +1132,12 @@ class CefBrowserHost : public virtual CefBaseRefCounted {
    /*--cef()--*/
    virtual void SetPlaybackRequiresGesture(bool required) = 0;
  
@@ -85,6 +86,7 @@ diff --git a/include/cef_browser.h b/include/cef_browser.h
    ///
    /// Send a complete portable keyboard snapshot. Key identity and text are
 diff --git a/include/cef_display_handler.h b/include/cef_display_handler.h
+index 79048d550..093eb21d8 100644
 --- a/include/cef_display_handler.h
 +++ b/include/cef_display_handler.h
 @@ -181,6 +181,33 @@ class CefDisplayHandler : public virtual CefBaseRefCounted {
@@ -121,104 +123,37 @@ diff --git a/include/cef_display_handler.h b/include/cef_display_handler.h
  #if CEF_API_ADDED(13700)
    ///
    /// Called when JavaScript is requesting new bounds via window.moveTo/By() or
-@@ -207,4 +235,6 @@ class CefDisplayHandler : public virtual CefBaseRefCounted {
+@@ -222,4 +249,6 @@ class CefDisplayHandler : public virtual CefBaseRefCounted {
  #endif
  };
  
 +#define CEF_HAS_NATIVE_BROWSER_APIS 1
 +
  #endif  // CEF_INCLUDE_CEF_DISPLAY_HANDLER_H_
-diff --git a/libcef/browser/browser_host_base.h b/libcef/browser/browser_host_base.h
---- a/libcef/browser/browser_host_base.h
-+++ b/libcef/browser/browser_host_base.h
-@@ -286,6 +286,7 @@ class CefBrowserHostBase : public CefBrowserHost,
-   cef_runtime_style_t GetRuntimeStyle() override;
-   void SetAxViewportCollapse(bool enabled) override;
-   void SetPlaybackRequiresGesture(bool required) override;
-+  void UnlockPointer() override;
+diff --git a/include/views/cef_window_delegate.h b/include/views/cef_window_delegate.h
+index 0d54d2bac..23f386201 100644
+--- a/include/views/cef_window_delegate.h
++++ b/include/views/cef_window_delegate.h
+@@ -216,6 +216,14 @@ class CefWindowDelegate : public CefPanelDelegate {
+   /*--cef()--*/
+   virtual bool CanClose(CefRefPtr<CefWindow> window) { return true; }
  
-   // CefBrowser methods:
-   bool IsValid() override;
-diff --git a/libcef/browser/browser_host_base.cc b/libcef/browser/browser_host_base.cc
---- a/libcef/browser/browser_host_base.cc
-+++ b/libcef/browser/browser_host_base.cc
-@@ -34,6 +34,7 @@
- #include "content/public/browser/navigation_entry.h"
- #include "content/public/browser/render_view_host.h"
- #include "content/public/browser/render_widget_host.h"
-+#include "content/public/browser/render_widget_host_view.h"
- #include "ui/base/resource/resource_scale_factor.h"
- #include "ui/gfx/image/image_skia.h"
- #include "ui/shell_dialogs/select_file_policy.h"
-@@ -1013,6 +1014,22 @@ void CefBrowserHostBase::SetPlaybackRequiresGesture(bool required) {
-   }
- }
- 
-+void CefBrowserHostBase::UnlockPointer() {
-+  if (!CEF_CURRENTLY_ON_UIT()) {
-+    CEF_POST_TASK(CEF_UIT,
-+                  base::BindOnce(&CefBrowserHostBase::UnlockPointer, this));
-+    return;
-+  }
++  ///
++  /// Return true if |window| can be deactivated (e.g., on compositor focus
++  /// loss). Return false to preserve page focus while a browser-UI prompt is
++  /// active.
++  ///
++  /*--cef()--*/
++  virtual bool CanDeactivate(CefRefPtr<CefWindow> window) { return true; }
 +
-+  if (auto* web_contents = GetWebContents()) {
-+    if (auto* rvh = web_contents->GetPrimaryMainFrame()->GetRenderViewHost()) {
-+      if (auto* view = rvh->GetWidget()->GetView()) {
-+        view->UnlockPointer();
-+      }
-+    }
-+  }
-+}
-+
- void CefBrowserHostBase::ReplaceMisspelling(const CefString& word) {
-   if (!CEF_CURRENTLY_ON_UIT()) {
-     CEF_POST_TASK(
-diff --git a/libcef/browser/alloy/alloy_browser_host_impl.h b/libcef/browser/alloy/alloy_browser_host_impl.h
---- a/libcef/browser/alloy/alloy_browser_host_impl.h
-+++ b/libcef/browser/alloy/alloy_browser_host_impl.h
-@@ -244,6 +244,10 @@ class AlloyBrowserHostImpl : public CefBrowserHostBase,
-   void ExitFullscreenModeForTab(content::WebContents* web_contents) override;
-   bool IsFullscreenForTabOrPending(
-       const content::WebContents* web_contents) override;
-+  void RequestPointerLock(content::WebContents* web_contents,
-+                          bool user_gesture,
-+                          bool last_unlocked_by_target) override;
-+  void LostPointerLock() override;
-   blink::mojom::DisplayMode GetDisplayMode(
-       const content::WebContents* web_contents) override;
-   void UpdatePreferredSize(content::WebContents* source,
-@@ -286,6 +290,8 @@ class AlloyBrowserHostImpl : public CefBrowserHostBase,
-   void WebContentsDestroyed() override;
- 
-  private:
-+  class PeerConnectionObserver;
-+  class WebNotificationObserver;
-   friend class CefBrowserPlatformDelegateAlloy;
- 
-   static CefRefPtr<AlloyBrowserHostImpl> CreateInternal(
-@@ -312,6 +318,7 @@ class AlloyBrowserHostImpl : public CefBrowserHostBase,
- 
-   void StartAudioCapturer();
-   void OnRecentlyAudibleTimerFired();
-+  void NotifyPointerLockChanged(bool locked);
- 
-   CefWindowHandle opener_window_handle_ = kNullWindowHandle;
-   const bool is_windowless_;
-@@ -337,6 +344,10 @@ class AlloyBrowserHostImpl : public CefBrowserHostBase,
-   std::unique_ptr<base::OneShotTimer> recently_audible_timer_;
-   bool is_recently_audible_ = false;
-   std::set<content::MediaPlayerId> active_media_players_;
-+  std::unique_ptr<PeerConnectionObserver> peer_connection_observer_;
-+  std::unique_ptr<WebNotificationObserver> web_notification_observer_;
-+  bool pointer_locked_ = false;
-+  uint64_t next_pointer_lock_prompt_id_ = 1000000;
- };
- 
- #endif  // CEF_LIBCEF_BROWSER_ALLOY_ALLOY_BROWSER_HOST_IMPL_H_
+   ///
+   /// Called when a keyboard accelerator registered with
+   /// CefWindow::SetAccelerator is triggered. Return true if the accelerator was
 diff --git a/libcef/browser/alloy/alloy_browser_host_impl.cc b/libcef/browser/alloy/alloy_browser_host_impl.cc
+index 3ff426f5c..235733040 100644
 --- a/libcef/browser/alloy/alloy_browser_host_impl.cc
 +++ b/libcef/browser/alloy/alloy_browser_host_impl.cc
-@@ -11,7 +11,10 @@
+@@ -12,7 +12,10 @@
  #include "base/command_line.h"
  #include "base/functional/bind.h"
  #include "base/functional/callback_helpers.h"
@@ -229,7 +164,7 @@ diff --git a/libcef/browser/alloy/alloy_browser_host_impl.cc b/libcef/browser/al
  #include "cef/libcef/browser/alloy/browser_platform_delegate_alloy.h"
  #include "cef/libcef/browser/audio_capturer.h"
  #include "cef/libcef/browser/browser_context.h"
-@@ -32,7 +35,11 @@
+@@ -33,7 +36,11 @@
  #include "cef/libcef/common/request_impl.h"
  #include "cef/libcef/common/values_impl.h"
  #include "chrome/browser/file_select_helper.h"
@@ -241,7 +176,7 @@ diff --git a/libcef/browser/alloy/alloy_browser_host_impl.cc b/libcef/browser/al
  #include "chrome/common/webui_url_constants.h"
  #include "components/input/native_web_keyboard_event.h"
  #include "components/printing/browser/print_composite_client.h"
-@@ -43,6 +50,7 @@
+@@ -44,6 +51,7 @@
  #include "content/public/browser/keyboard_event_processing_result.h"
  #include "content/public/browser/navigation_controller.h"
  #include "content/public/browser/navigation_handle.h"
@@ -249,7 +184,7 @@ diff --git a/libcef/browser/alloy/alloy_browser_host_impl.cc b/libcef/browser/al
  #include "content/public/browser/render_frame_host.h"
  #include "content/public/browser/render_process_host.h"
  #include "content/public/browser/render_view_host.h"
-@@ -51,7 +59,10 @@
+@@ -52,7 +60,10 @@
  #include "content/public/common/url_constants.h"
  #include "extensions/common/constants.h"
  #include "net/base/net_errors.h"
@@ -260,7 +195,7 @@ diff --git a/libcef/browser/alloy/alloy_browser_host_impl.cc b/libcef/browser/al
  
  using content::KeyboardEventProcessingResult;
  
-@@ -60,6 +60,48 @@ namespace {
+@@ -60,6 +71,48 @@ namespace {
  
  static constexpr base::TimeDelta kRecentlyAudibleTimeout = base::Seconds(2);
  
@@ -309,7 +244,7 @@ diff --git a/libcef/browser/alloy/alloy_browser_host_impl.cc b/libcef/browser/al
  // List of WebUI hosts that have been tested to work in Alloy-style browsers.
  // Do not add new hosts to this list without also manually testing all related
  // functionality in CEF.
-@@ -258,6 +310,120 @@ CefRefPtr<AlloyBrowserHostImpl> AlloyBrowserHostImpl::GetBrowserForGlobalId(
+@@ -258,6 +311,120 @@ CefRefPtr<AlloyBrowserHostImpl> AlloyBrowserHostImpl::GetBrowserForGlobalId(
    return FromBaseChecked(CefBrowserHostBase::GetBrowserForGlobalId(global_id));
  }
  
@@ -430,7 +365,7 @@ diff --git a/libcef/browser/alloy/alloy_browser_host_impl.cc b/libcef/browser/al
  // AlloyBrowserHostImpl methods.
  // -----------------------------------------------------------------------------
  
-@@ -590,6 +756,72 @@ bool AlloyBrowserHostImpl::IsFullscreenForTabOrPending(
+@@ -589,6 +756,72 @@ bool AlloyBrowserHostImpl::IsFullscreenForTabOrPending(
    return is_fullscreen_;
  }
  
@@ -503,7 +438,7 @@ diff --git a/libcef/browser/alloy/alloy_browser_host_impl.cc b/libcef/browser/al
  blink::mojom::DisplayMode AlloyBrowserHostImpl::GetDisplayMode(
      const content::WebContents* web_contents) {
    return is_fullscreen_ ? blink::mojom::DisplayMode::kFullscreen
-@@ -1246,6 +1352,19 @@ void AlloyBrowserHostImpl::AccessibilityLocationChangesReceived(
+@@ -1247,6 +1480,19 @@ void AlloyBrowserHostImpl::AccessibilityLocationChangesReceived(
  }
  
  void AlloyBrowserHostImpl::WebContentsDestroyed() {
@@ -523,7 +458,7 @@ diff --git a/libcef/browser/alloy/alloy_browser_host_impl.cc b/libcef/browser/al
    if (!active_media_players_.empty()) {
      active_media_players_.clear();
      if (client_) {
-@@ -1333,6 +1550,16 @@ AlloyBrowserHostImpl::AlloyBrowserHostImpl(
+@@ -1333,6 +1579,16 @@ AlloyBrowserHostImpl::AlloyBrowserHostImpl(
  
    // Make sure RenderFrameCreated is called at least one time.
    RenderFrameCreated(web_contents->GetPrimaryMainFrame());
@@ -540,30 +475,101 @@ diff --git a/libcef/browser/alloy/alloy_browser_host_impl.cc b/libcef/browser/al
  }
  
  bool AlloyBrowserHostImpl::CreateHostWindow() {
-diff --git a/include/views/cef_window_delegate.h b/include/views/cef_window_delegate.h
-index 0d54d2bac..23f386201 100644
---- a/include/views/cef_window_delegate.h
-+++ b/include/views/cef_window_delegate.h
-@@ -216,6 +216,14 @@ class CefWindowDelegate : public CefPanelDelegate {
-   /*--cef()--*/
-   virtual bool CanClose(CefRefPtr<CefWindow> window) { return true; }
+diff --git a/libcef/browser/alloy/alloy_browser_host_impl.h b/libcef/browser/alloy/alloy_browser_host_impl.h
+index 2ce3b1d4b..6e87b86bb 100644
+--- a/libcef/browser/alloy/alloy_browser_host_impl.h
++++ b/libcef/browser/alloy/alloy_browser_host_impl.h
+@@ -245,6 +245,10 @@ class AlloyBrowserHostImpl : public CefBrowserHostBase,
+   void ExitFullscreenModeForTab(content::WebContents* web_contents) override;
+   bool IsFullscreenForTabOrPending(
+       const content::WebContents* web_contents) override;
++  void RequestPointerLock(content::WebContents* web_contents,
++                          bool user_gesture,
++                          bool last_unlocked_by_target) override;
++  void LostPointerLock() override;
+   blink::mojom::DisplayMode GetDisplayMode(
+       const content::WebContents* web_contents) override;
+   void UpdatePreferredSize(content::WebContents* source,
+@@ -286,6 +290,8 @@ class AlloyBrowserHostImpl : public CefBrowserHostBase,
+   void WebContentsDestroyed() override;
  
-+  ///
-+  /// Return true if |window| can be deactivated (e.g., on compositor focus
-+  /// loss). Return false to preserve page focus while a browser-UI prompt is
-+  /// active.
-+  ///
-+  /*--cef()--*/
-+  virtual bool CanDeactivate(CefRefPtr<CefWindow> window) { return true; }
+  private:
++  class PeerConnectionObserver;
++  class WebNotificationObserver;
+   friend class CefBrowserPlatformDelegateAlloy;
+ 
+   static CefRefPtr<AlloyBrowserHostImpl> CreateInternal(
+@@ -312,6 +318,7 @@ class AlloyBrowserHostImpl : public CefBrowserHostBase,
+ 
+   void StartAudioCapturer();
+   void OnRecentlyAudibleTimerFired();
++  void NotifyPointerLockChanged(bool locked);
+ 
+   CefWindowHandle opener_window_handle_ = kNullWindowHandle;
+   const bool is_windowless_;
+@@ -337,6 +344,10 @@ class AlloyBrowserHostImpl : public CefBrowserHostBase,
+   std::unique_ptr<base::OneShotTimer> recently_audible_timer_;
+   bool is_recently_audible_ = false;
+   std::set<content::MediaPlayerId> active_media_players_;
++  std::unique_ptr<PeerConnectionObserver> peer_connection_observer_;
++  std::unique_ptr<WebNotificationObserver> web_notification_observer_;
++  bool pointer_locked_ = false;
++  uint64_t next_pointer_lock_prompt_id_ = 1000000;
+ };
+ 
+ #endif  // CEF_LIBCEF_BROWSER_ALLOY_ALLOY_BROWSER_HOST_IMPL_H_
+diff --git a/libcef/browser/browser_host_base.cc b/libcef/browser/browser_host_base.cc
+index 011c16d19..c5c22c12f 100644
+--- a/libcef/browser/browser_host_base.cc
++++ b/libcef/browser/browser_host_base.cc
+@@ -36,6 +36,7 @@
+ #include "content/public/browser/navigation_entry.h"
+ #include "content/public/browser/render_view_host.h"
+ #include "content/public/browser/render_widget_host.h"
++#include "content/public/browser/render_widget_host_view.h"
+ #include "ui/base/resource/resource_scale_factor.h"
+ #include "ui/gfx/image/image_skia.h"
+ #include "ui/shell_dialogs/select_file_policy.h"
+@@ -1015,6 +1016,22 @@ void CefBrowserHostBase::SetPlaybackRequiresGesture(bool required) {
+   }
+ }
+ 
++void CefBrowserHostBase::UnlockPointer() {
++  if (!CEF_CURRENTLY_ON_UIT()) {
++    CEF_POST_TASK(CEF_UIT,
++                  base::BindOnce(&CefBrowserHostBase::UnlockPointer, this));
++    return;
++  }
 +
-   ///
-   /// Called when a keyboard accelerator registered with
-   /// CefWindow::SetAccelerator is triggered. Return true if the accelerator was
++  if (auto* web_contents = GetWebContents()) {
++    if (auto* rvh = web_contents->GetPrimaryMainFrame()->GetRenderViewHost()) {
++      if (auto* view = rvh->GetWidget()->GetView()) {
++        view->UnlockPointer();
++      }
++    }
++  }
++}
++
+ void CefBrowserHostBase::ReplaceMisspelling(const CefString& word) {
+   if (!CEF_CURRENTLY_ON_UIT()) {
+     CEF_POST_TASK(
+diff --git a/libcef/browser/browser_host_base.h b/libcef/browser/browser_host_base.h
+index e27b6fc13..736f029bb 100644
+--- a/libcef/browser/browser_host_base.h
++++ b/libcef/browser/browser_host_base.h
+@@ -286,6 +286,7 @@ class CefBrowserHostBase : public CefBrowserHost,
+   cef_runtime_style_t GetRuntimeStyle() override;
+   void SetAxViewportCollapse(bool enabled) override;
+   void SetPlaybackRequiresGesture(bool required) override;
++  void UnlockPointer() override;
+ 
+   // CefBrowser methods:
+   bool IsValid() override;
 diff --git a/libcef/browser/views/widget_impl.cc b/libcef/browser/views/widget_impl.cc
-index a4a2e03cf..502bf1c54 100644
+index 119db8239..c4aa18668 100644
 --- a/libcef/browser/views/widget_impl.cc
 +++ b/libcef/browser/views/widget_impl.cc
-@@ -118,6 +118,14 @@ ui::ColorProviderKey::ThemeInitializerSupplier* CefWidgetImpl::GetCustomTheme()
+@@ -130,6 +130,14 @@ ui::ColorProviderKey::ThemeInitializerSupplier* CefWidgetImpl::GetCustomTheme()
                                             : theme_service->GetThemeSupplier();
  }
  

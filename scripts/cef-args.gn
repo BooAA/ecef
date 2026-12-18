@@ -18,6 +18,7 @@ optimize_webui=true
 proprietary_codecs=true
 symbol_level=1
 target_cpu="x64"
+use_alloc_token=false
 use_partition_alloc_as_malloc=false
 use_qt5=false
 use_qt6=false

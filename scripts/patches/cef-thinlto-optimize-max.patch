@@ -45,9 +45,10 @@
 #   //build/config/compiler:thinlto_optimize_max in cef/BUILD.gn.
 #
 diff --git a/BUILD.gn b/BUILD.gn
+index 6d35ca602..c21af9687 100644
 --- a/BUILD.gn
 +++ b/BUILD.gn
-@@ -1980,6 +1980,9 @@ if (is_mac) {
+@@ -1985,6 +1985,9 @@ if (is_mac) {
      # Necessary because the libcef_test_support target is testonly.
      testonly = true
  
@@ -56,4 +57,4 @@ diff --git a/BUILD.gn b/BUILD.gn
 +
      sources = libcef_sources_common
  
-     deps = libcef_deps_common
+     public_deps = libcef_public_deps_common

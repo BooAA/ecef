@@ -49,6 +49,8 @@
 #   `WindowSurfaceGLX::initialize`.
 #
 # Target repository: chromium/src (third_party/angle)
+diff --git a/third_party/angle/src/libANGLE/renderer/gl/glx/WindowSurfaceGLX.cpp b/third_party/angle/src/libANGLE/renderer/gl/glx/WindowSurfaceGLX.cpp
+index 490ee60..52e4c98 100644
 --- a/third_party/angle/src/libANGLE/renderer/gl/glx/WindowSurfaceGLX.cpp
 +++ b/third_party/angle/src/libANGLE/renderer/gl/glx/WindowSurfaceGLX.cpp
 @@ -71,7 +71,12 @@ egl::Error WindowSurfaceGLX::initialize(const egl::ThreadSafeDisplay *display)

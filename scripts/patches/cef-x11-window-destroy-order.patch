@@ -49,10 +49,10 @@
 #
 # Target repository: cef/ (CEF 158.0.7+g8900448+chromium-158.0.8127.108)
 diff --git a/libcef/browser/native/window_x11.cc b/libcef/browser/native/window_x11.cc
-index 1111111..2222222 100644
+index 3d3e00d4f..db62f5c90 100644
 --- a/libcef/browser/native/window_x11.cc
 +++ b/libcef/browser/native/window_x11.cc
-@@ -425,16 +425,28 @@ void CefWindowX11::ProcessXEvent(const x11::Event& event) {
+@@ -427,7 +427,17 @@ void CefWindowX11::ProcessXEvent(const x11::Event& event) {
          // We have received a close message from the window manager.
          if (!browser_ || browser_->TryCloseBrowser()) {
            // Allow the close.
@@ -61,7 +61,9 @@ index 1111111..2222222 100644
 +          // DestroyCompositor() -> glXDestroyWindow() before closing its child
 +          // X11Window) while xwindow_ is still alive, so destroying xwindow_
 +          // does not invalidate ANGLE's GLXWindow and leak GLXServerIDRes.
-+          if (auto* host = GetHost()) {
++          // M160 made DesktopWindowTreeHostLinux::CloseNow() protected; call
++          // through the public DesktopWindowTreeHostPlatform interface.
++          if (views::DesktopWindowTreeHostPlatform* host = GetHost()) {
 +            host->CloseNow();
 +          }
 +          auto win = xwindow_;
@@ -69,9 +71,7 @@ index 1111111..2222222 100644
            xwindow_ = x11::Window::None;
  
            if (browser_) {
-             // Force the browser to be destroyed and release the reference
--            // added in PlatformCreateWindow().
-+            // added in PlatformCreateWindow().
+@@ -436,6 +446,10 @@ void CefWindowX11::ProcessXEvent(const x11::Event& event) {
              AlloyBrowserHostImpl::FromBaseChecked(browser_)->WindowDestroyed();
            }
  
@@ -81,4 +81,4 @@ index 1111111..2222222 100644
 +
            delete this;
          }
-       } else if (protocol == x11::GetAtom(kNetWMPing)) {
+       } else if (protocol == connection_->GetAtom(kNetWMPing)) {

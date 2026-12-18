@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Fetch, patch, build, verify, and install the self-built CEF Linux x64 release
-# distribution matching ecef's release configuration (CEF branch 8127,
-# Chromium 158.0.8127.108, official + PGO + VA-API + proprietary codecs +
+# distribution matching ecef's release configuration (CEF branch 8195,
+# Chromium 160.0.8195.19, official + PGO + VA-API + proprietary codecs +
 # scripts/patches/).
 #
 # Stamped stages in --work allow safe resumption after interruption.
@@ -25,8 +25,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 ECEF_SRC="$(cd "$SCRIPT_DIR/.." && pwd -P)"
 
-CEF_BRANCH="8127"
-CEF_COMMIT="89004482e7003e635a6178275ac8c294c1512103"
+CEF_BRANCH="8195"
+CEF_COMMIT="2ac1e63c992fa2987abb5eb247cd9a2c794cd526"
 AUTOMATE_URL="https://bitbucket.org/chromiumembedded/cef/raw/${CEF_COMMIT}/tools/automate/automate-git.py"
 
 WORK_DIR="${CEF_WORK:-${HOME}/cef-build}"
