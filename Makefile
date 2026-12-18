@@ -21,6 +21,8 @@
 #   make info          build doc/ecef.info and doc/ecef-dev.info (plus doc/dir)
 #   make docs          render docs/diagrams/*.dot (SVG + PNG) and build Info manuals
 #   make fuzz          build and run tests/proto-fuzz (FUZZ_TIME=600)
+#   make wpt-smoke     run curated upstream WPT embedder smoke suite
+#   make test-office   run rootless Podman office-server E2E suite (Etherpad, Collabora, OnlyOffice)
 #   make gate          run tests/release-gate.py allowing missing test variants to skip (GATE_ARGS, ECEF_TEST_DISPLAYS)
 #   make release-gate  run full release gate (refuses to start unless all test-emacs variants match pins)
 #   make bench         run scripts/perf-run.sh + bench/bench.py (BENCH_ARGS)
@@ -38,6 +40,7 @@
 #   SKIA_PREFIX=         self-built Skia prefix for test-emacs-pwayl (skips Debian .deb download)
 #   GATE_ARGS=           extra flags for tests/release-gate.py (e.g. --profile smoke)
 #   ECEF_TEST_DISPLAYS=  optional X display list for make gate / make bench
+#   OFFICE_APPS=         optional app filter for make test-office (e.g. etherpad,collabora,onlyoffice)
 #   BENCH_ARGS=          extra flags for bench/bench.py (e.g. --engines ecef --check)
 #   DIST_OUT=            output dir for make dist (default: ../ecef-dist/ecef-$(DIST_VERSION)-linux-x86_64)
 #   DIST_VERSION=        bundle version label for make dist (default: $(ECEF_VERSION))
@@ -73,7 +76,7 @@ DIST_ARGS ?=
 WIDEVINE ?= 0
 WIDEVINE_ARGS ?=
 
-.PHONY: all help check version clean-prebuilt fetch-widevine deps test-emacs test-emacs-check $(addprefix test-emacs-,$(TEST_EMACS_VARIANTS)) cef cef-selfbuilt cef-args test lint info docs fuzz fuzz-replay wpt-smoke ceftests dist-smoke gate release-gate bench dist clean
+.PHONY: all help check version clean-prebuilt fetch-widevine deps test-emacs test-emacs-check $(addprefix test-emacs-,$(TEST_EMACS_VARIANTS)) cef cef-selfbuilt cef-args test lint info docs fuzz fuzz-replay wpt-smoke ceftests dist-smoke test-office gate release-gate bench dist clean
 
 # Detect whether this tree is an up-to-date prebuilt bundle whose BUILD-MANIFEST
 # matches scripts/patches/*.patch and scripts/build-cef.sh's pinned CEF_COMMIT.
@@ -272,6 +275,9 @@ ceftests:
 
 dist-smoke: ensure-built
 	python3 tests/test_dist_smoke.py --make-dist $(if $(ECEF_TEST_DISPLAY),--display "$(ECEF_TEST_DISPLAY)",)
+
+test-office:
+	python3 tests/office-server/run-office-server.py $(if $(ECEF_TEST_DISPLAY),--display "$(ECEF_TEST_DISPLAY)",) $(if $(OFFICE_APPS),--apps "$(OFFICE_APPS)",)
 
 gate: ensure-built
 	@$(TEST_ENV_SH) check || true

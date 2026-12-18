@@ -102,3 +102,29 @@ XELB_VERSION := 0.23
 XELB_TAR_SHA256 := 6003886e908157c53a127ab6baa54975981afac4f4dc673522a243f10cd058bb
 EXWM_VERSION := 0.35
 EXWM_TAR_SHA256 := 2928ece288bee32582698c9cb5410b89fb90c0d35e548c05627e785df37d4e17
+
+# --- Office-server Podman containers (nightly / pre-release E2E) ------------
+# WHY: pinned by immutable @sha256 digest so `make test-office` runs against
+# reproducible server builds without floating :latest tag drift. All working
+# images boot cleanly rootless under Podman 5.x without --privileged or host
+# networking, bound strictly to 127.0.0.1.
+#
+# Etherpad 3.3.27: lightweight real-time collaborative editor with in-process
+# export to .txt, .html, .docx, and .pdf.
+OFFICE_ETHERPAD_IMAGE := docker.io/etherpad/etherpad@sha256:3ea7fec4e0c5978d278dbdc3e4e6ce796d1fff04926af053cd26340d19eeba52
+
+# Collabora Online CODE 26.04.6.2: boots rootless with internal mount/user
+# namespaces + seccomp (`--o:ssl.enable=false --o:ssl.termination=true`) and
+# pairs with a local 127.0.0.1 WOPI host forwarded via rootless pasta `-T`.
+OFFICE_COLLABORA_IMAGE := docker.io/collabora/code@sha256:c9ef38c5661befded0433bfecb60adc6fb727ebc3a6922e386d1402edc9c6b93
+
+# OnlyOffice DocumentServer: boots rootless with `JWT_ENABLED=false` and
+# `ALLOW_PRIVATE_IP_ADDRESS=true`, paired with a local 127.0.0.1 DocEditor
+# callback host forwarded via rootless pasta `-T`.
+OFFICE_ONLYOFFICE_IMAGE := docker.io/onlyoffice/documentserver@sha256:bff1a9fd46f2b79ada776fd0447c3fccf66cbf44c1996ec9316efa8ac4ee3fd5
+
+# Note: docker.io/cryptpad/cryptpad@sha256:090323e115a978f482cc8e4d37ee40bcb89b426fa14f8471ce536dfbb3210676
+# was evaluated and is skipped cleanly in run-office-server.py because the
+# image requires external config.js/infra.js (`CPAD_MAIN_DOMAIN`,
+# `CPAD_SANDBOX_DOMAIN`, `httpAddress`) and resets HTTP connections without
+# custom configuration.

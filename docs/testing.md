@@ -260,6 +260,23 @@ Tests are restricted to dedicated display ranges (`:61-:63`, `:120-:145`, `:150-
 
 Only live-network suites may retry (`--retries=2`, logged as `FLAKY`) or be listed in `tests/quarantine.txt` with a written reason. Hermetic flakes are always root-caused.
 
+## Containerized office-server E2E (`make test-office`)
+
+For nightly and pre-release validation against real collaborative office servers, [`tests/office-server/run-office-server.py`](../tests/office-server/run-office-server.py) starts pinned rootless Podman containers (immutable `@sha256` digests in [`tests/env/versions.mk`](../tests/env/versions.mk)) and drives [`tests/office-server.el`](../tests/office-server.el) on a private GPU display:
+
+- **Isolation & hygiene:** Containers run rootless (`podman run --rm`) without `--privileged` or host networking, with all ports bound strictly to `127.0.0.1`. Signal/`atexit`/`finally` teardown verifies zero leftover `ecef-office-*` containers after every run. If `podman` is not installed (for example, on minimal build hosts), `make test-office` prints `SKIP` and exits `0`.
+- **Covered servers:**
+  - **Etherpad:** ASCII typing + `fcitx5-chewing` IME verified via server-side `/export/txt`, `Ctrl+B` bold formatting verified in `/export/html`, real browser download exports (`.txt`, `.html`, `.docx`, `.pdf`) parsed and verified, and live two-buffer collaborative editing across concurrent `ecef` views.
+  - **Collabora Online CODE:** Paired with an in-process `127.0.0.1` WOPI host forwarded via rootless `pasta -T`; verifies typing, `Ctrl+B` formatting, `Ctrl+S` WOPI `PutFile` save, and `.odt` export `content.xml` verification.
+  - **OnlyOffice DocumentServer:** Runs with `JWT_ENABLED=false` and `ALLOW_PRIVATE_IP_ADDRESS=true` on `127.0.0.1`, paired with an in-process `DocsAPI.DocEditor` callback host forwarded via rootless `pasta -T`; verifies `.docx` editing, `Ctrl+B` formatting, `Ctrl+S` forcesave callback, and OOXML `word/document.xml` export roundtrip.
+  - **CryptPad:** Evaluated and skipped cleanly without external `config.js`/`infra.js` (`CPAD_MAIN_DOMAIN`, `CPAD_SANDBOX_DOMAIN`, `httpAddress`) because the default image resets HTTP connections on port 3000 without custom configuration.
+
+```sh
+make test-office                                   # run all working office containers
+make test-office OFFICE_APPS=etherpad              # run only Etherpad
+ECEF_TEST_DISPLAY=:191 make test-office            # select a specific private GPU display
+```
+
 ## Sanitizers
 
 `tests/release-gate.py` builds isolated ASan+UBSan (`-fsanitize=address,undefined`) and TSan (`-fsanitize=thread`) versions of `ecef-module.so` and `ecef-host`, runs CTest, and runs the full core hermetic E2E suite against them (`ECEF_TEST_PRELOAD`, `ECEF_TEST_SAN`). `ecef-test-lib.el` clears `LD_PRELOAD` after Emacs starts so Chromium helper subprocesses do not inherit sanitizer preloads. `tests/tsan.supp` is strictly limited to documented uninstrumented third-party libraries; races in our own C or C++ code are fixed, never suppressed.
