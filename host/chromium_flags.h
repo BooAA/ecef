@@ -23,6 +23,17 @@ inline constexpr const char *kHwVideoDecodeEnv = "ECEF_HW_VIDEO_DECODE";
 inline constexpr const char *kPdfViewerArg = "--pdf-viewer";
 inline constexpr const char *kNoPdfViewerArg = "--no-pdf-viewer";
 inline constexpr const char *kPdfViewerEnv = "ECEF_PDF_VIEWER";
+inline constexpr const char *kEnableGeolocationArg = "--enable-geolocation";
+inline constexpr const char *kEnableGeolocationEnv = "ECEF_ENABLE_GEOLOCATION";
+
+inline bool geolocationRequested(int argc, char *const *argv, const char *envValue)
+{
+    for (int i = 1; i < argc; ++i) {
+        if (argv[i] && std::strcmp(argv[i], kEnableGeolocationArg) == 0)
+            return true;
+    }
+    return envValue && std::strcmp(envValue, "1") == 0;
+}
 
 // Apply a single "KEY=VALUE" string to the current process environment.
 // WHY: ecef-module spawns ecef-host via C environ; passing extra env vars via

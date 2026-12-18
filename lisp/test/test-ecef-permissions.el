@@ -230,5 +230,33 @@
                          '(5 50 t (:type "screen" :index 0)))))
       (kill-buffer buf))))
 
+(ert-deftest ecef-test-geolocation-gated-by-defcustom ()
+  "`ecef--handle-permission' denies geolocation when `ecef-enable-geolocation' is nil."
+  (let ((ecef-permission-memory nil)
+        (ecef--ui-queue nil)
+        (ecef--ui-asking nil)
+        (replies nil)
+        (prompts 0))
+    (with-temp-buffer
+      (cl-letf (((symbol-function 'ecef--ui-reply)
+                 (lambda (vid serial accepted &optional _val)
+                   (push (list vid serial accepted) replies)))
+                ((symbol-function 'run-at-time)
+                 (lambda (_time _rep _fn &rest _args) nil))
+                ((symbol-function 'y-or-n-p)
+                 (lambda (_p) (setq prompts (1+ prompts)) t)))
+        (let ((ecef-enable-geolocation nil))
+          (ecef--handle-permission 6 60 (current-buffer)
+                                  '(:origin "https://geo.example/" :permission "geolocation"))
+          (ecef-permissions-test--drain-ui)
+          (should (= prompts 0))
+          (should (equal (car replies) '(6 60 nil))))
+        (let ((ecef-enable-geolocation t))
+          (ecef--handle-permission 6 61 (current-buffer)
+                                  '(:origin "https://geo.example/" :permission "geolocation"))
+          (ecef-permissions-test--drain-ui)
+          (should (= prompts 1))
+          (should (equal (car replies) '(6 61 t))))))))
+
 (provide 'test-ecef-permissions)
 ;;; test-ecef-permissions.el ends here

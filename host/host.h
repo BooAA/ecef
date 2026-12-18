@@ -22,6 +22,7 @@ class Host {
 public:
     Host(int ipcFd, bool debug, bool wayland, bool hwVideoDecode,
          bool hwAccel = true, bool pdfViewer = true,
+         bool enableGeolocation = false,
          std::string widevineCdmPath = {}, std::string widevineVersion = {});
     ~Host();
 
@@ -33,6 +34,7 @@ public:
     const KeyMatcher &keyMatcher() const { return keyMatcher_; }
     bool debug() const { return debug_; }
     bool isWayland() const { return wayland_; }
+    bool geolocationEnabled() const { return geolocationEnabled_; }
     bool isShuttingDown() const { return shuttingDown_; }
     size_t viewCount() const { return views_.size(); }
 
@@ -83,6 +85,7 @@ private:
     bool hwVideoDecode_ = false;
     bool hwAccel_ = true;
     bool pdfViewer_ = true;
+    bool geolocationEnabled_ = false;
     std::string widevineCdmPath_;
     std::string widevineVersion_;
     bool shuttingDown_ = false;

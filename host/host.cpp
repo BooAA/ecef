@@ -75,9 +75,10 @@ bool Host::isCefReady()
 }
 
 Host::Host(int ipcFd, bool debug, bool wayland, bool hwVideoDecode, bool hwAccel, bool pdfViewer,
-           std::string widevineCdmPath, std::string widevineVersion)
+           bool enableGeolocation, std::string widevineCdmPath, std::string widevineVersion)
     : ipcFd_(ipcFd), debug_(debug), wayland_(wayland), hwVideoDecode_(hwVideoDecode),
-      hwAccel_(hwAccel), pdfViewer_(pdfViewer), widevineCdmPath_(std::move(widevineCdmPath)),
+      hwAccel_(hwAccel), pdfViewer_(pdfViewer), geolocationEnabled_(enableGeolocation),
+      widevineCdmPath_(std::move(widevineCdmPath)),
       widevineVersion_(std::move(widevineVersion))
 {
     g_activeHost.store(this, std::memory_order_release);
@@ -554,6 +555,7 @@ void Host::handleFrame(const IpcFrame &f)
         d->SetBool("hw_accel", hwAccel_);
         d->SetBool("vaapi_requested", hwVideoDecode_ && hwAccel_);
         d->SetBool("pdf_viewer", pdfViewer_);
+        d->SetBool("geolocation_enabled", geolocationEnabled_);
         d->SetBool("pipewire", true);
         d->SetBool("widevine_enabled", !widevineCdmPath_.empty());
         d->SetString("widevine_cdm_path", widevineCdmPath_);

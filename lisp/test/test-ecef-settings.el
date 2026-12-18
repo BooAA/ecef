@@ -197,6 +197,7 @@
          (ecef-embed-mode 'reparent)
          (ecef-hardware-video-decode nil)
          (ecef-pdf-viewer t)
+         (ecef-enable-geolocation nil)
          (ecef-allow-no-sandbox nil)
          (ecef-host-log-file nil)
          (ecef-host-args nil)
@@ -231,6 +232,22 @@
               (should (equal process-environment orig-env)))
           (when (process-live-p ecef--pipe-process)
             (delete-process ecef--pipe-process)))))))
+
+(ert-deftest ecef-test-enable-geolocation-host-arg ()
+  "`ecef-enable-geolocation' defaults to nil and passes `--enable-geolocation' when non-nil."
+  (should (eq (default-value 'ecef-enable-geolocation) nil))
+  (let ((ecef-embed-mode 'reparent)
+        (ecef-hardware-video-decode nil)
+        (ecef-pdf-viewer t)
+        (ecef-allow-no-sandbox nil)
+        (ecef-host-log-file nil)
+        (ecef-host-extra-env nil)
+        (ecef-host-args nil))
+    (cl-letf (((symbol-function 'ecef--resolve-widevine-cdm-path) (lambda () nil)))
+      (let ((ecef-enable-geolocation nil))
+        (should-not (member "--enable-geolocation" (ecef--host-start-args))))
+      (let ((ecef-enable-geolocation t))
+        (should (member "--enable-geolocation" (ecef--host-start-args)))))))
 
 (provide 'test-ecef-settings)
 ;;; test-ecef-settings.el ends here

@@ -331,6 +331,8 @@ int main(int argc, char **argv)
         ecef::hwVideoDecodeRequested(argc, argv, std::getenv(ecef::kHwVideoDecodeEnv));
     const bool pdfViewer =
         ecef::pdfViewerRequested(argc, argv, std::getenv(ecef::kPdfViewerEnv));
+    const bool enableGeolocation =
+        ecef::geolocationRequested(argc, argv, std::getenv(ecef::kEnableGeolocationEnv));
 
     if (!wayland) {
         unsetenv("WAYLAND_DISPLAY");
@@ -422,6 +424,7 @@ int main(int argc, char **argv)
                 std::strcmp(argv[i], ecef::kHwVideoDecodeArg) == 0 ||
                 std::strcmp(argv[i], ecef::kPdfViewerArg) == 0 ||
                 std::strcmp(argv[i], ecef::kNoPdfViewerArg) == 0 ||
+                std::strcmp(argv[i], ecef::kEnableGeolocationArg) == 0 ||
                 std::strcmp(argv[i], "--allow-no-sandbox") == 0 ||
                 std::strncmp(argv[i], "--env=", 6) == 0 ||
                 std::strncmp(argv[i], "--log-file=", 11) == 0 ||
@@ -525,7 +528,7 @@ int main(int argc, char **argv)
 
     {
         ecef::Host host(ipcFd, debug, wayland, hwVideoDecode, hwAccel, pdfViewer,
-                        widevineCdmDir, widevineVersion);
+                        enableGeolocation, widevineCdmDir, widevineVersion);
         if (!host.start()) {
             CefShutdown();
             return 1;

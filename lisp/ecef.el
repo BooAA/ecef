@@ -277,6 +277,14 @@ Emacs isolate IM variables from libX11.  Takes effect when `ecef-host'
   :type '(repeat string)
   :group 'ecef)
 
+(defcustom ecef-enable-geolocation nil
+  "When non-nil, allow web pages to prompt for geolocation permission.
+When nil (the default), geolocation permission requests are denied
+automatically without prompting.  Takes effect when `ecef-host'
+\(re)starts, e.g. after \\[ecef-stop]."
+  :type 'boolean
+  :group 'ecef)
+
 (defcustom ecef-hardware-video-decode 'auto
   "Whether `ecef-host' uses VA-API hardware video decoding.
 `auto' (the default) and t enable it (Chromium's
@@ -410,6 +418,8 @@ BASE-ENV defaults to `process-environment' and is never mutated in place."
                  (list "--hw-video-decode"))
             (and (not ecef-pdf-viewer)
                  (list "--no-pdf-viewer"))
+            (and ecef-enable-geolocation
+                 (list "--enable-geolocation"))
             (and ecef-allow-no-sandbox
                  (list "--allow-no-sandbox"))
             (and wv
@@ -2627,8 +2637,12 @@ Return the number of revoked entries."
   (let* ((origin (or (plist-get data :origin) "unknown origin"))
          (perm (or (plist-get data :permission) "device"))
          (cached (ecef--permission-lookup origin perm)))
-    (if cached
-        (ecef--ui-reply view-id serial (eq cached 'allow))
+    (cond
+     ((and (equal perm "geolocation") (not ecef-enable-geolocation))
+      (ecef--ui-reply view-id serial nil))
+     (cached
+      (ecef--ui-reply view-id serial (eq cached 'allow)))
+     (t
       (ecef--ui-ask
        view-id serial buf
        (lambda ()
@@ -2637,7 +2651,7 @@ Return the number of revoked entries."
                (cons (eq again 'allow) nil)
              (let ((ok (y-or-n-p (ecef--permission-prompt buf origin perm))))
                (ecef--permission-remember origin perm (if ok 'allow 'deny))
-               (cons ok nil)))))))))
+               (cons ok nil))))))))))
 
 (defun ecef--handle-js-dialog (view-id serial buf data)
   "Handle a `js_dialog' `UI_REQUEST' DATA for VIEW-ID and SERIAL in BUF."

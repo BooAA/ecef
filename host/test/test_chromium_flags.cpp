@@ -91,6 +91,17 @@ int main()
         CHECK(ecef::mergeFeatureList("A,B", "") == "A,B");
     }
     {
+        char arg0[] = "ecef-host";
+        char argGeo[] = "--enable-geolocation";
+        char *argvNone[] = {arg0};
+        char *argvGeo[] = {arg0, argGeo};
+        CHECK(!ecef::geolocationRequested(1, argvNone, nullptr));
+        CHECK(!ecef::geolocationRequested(1, argvNone, "0"));
+        CHECK(ecef::geolocationRequested(1, argvNone, "1"));
+        CHECK(ecef::geolocationRequested(2, argvGeo, nullptr));
+        CHECK(ecef::geolocationRequested(2, argvGeo, "0"));
+    }
+    {
         unsetenv("ECEF_TEST_EXTRA_A");
         unsetenv("ECEF_TEST_EXTRA_B");
         CHECK(!ecef::applyEnvAssignment(nullptr));

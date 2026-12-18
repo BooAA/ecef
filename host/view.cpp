@@ -3685,6 +3685,13 @@ bool View::OnShowPermissionPrompt(CefRefPtr<CefBrowser> /*browser*/,
                                   CefRefPtr<CefPermissionPromptCallback> callback)
 {
     if (destroying_ || !host_) return false;
+    // WHY: Geolocation is off by default (`ecef-enable-geolocation` nil); deny
+    // without prompting Emacs unless explicitly opted in via --enable-geolocation.
+    if ((requested_permissions & CEF_PERMISSION_TYPE_GEOLOCATION) &&
+        !host_->geolocationEnabled()) {
+        if (callback) callback->Continue(CEF_PERMISSION_RESULT_DENY);
+        return true;
+    }
     uint32_t serial = host_->allocSerial();
     pendingPerms_[serial] = callback;
     std::string perm = "permission";
