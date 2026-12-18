@@ -153,8 +153,8 @@ bwrap \
             -DCMAKE_CXX_FLAGS="-march=x86-64 -msse3 -ffile-prefix-map=/work=."
         cmake --build /work/build --parallel "$(nproc)"
         cat /etc/debian_version > /work/build/DEB13_VERSION
-        g++ --version | head -n 1 > /work/build/GCC_VERSION
-        ldd --version | head -n 1 > /work/build/GLIBC_VERSION
+        { g++ --version || true; } | head -n 1 > /work/build/GCC_VERSION
+        { ldd --version || true; } | head -n 1 > /work/build/GLIBC_VERSION
     '
 
 DEB13_VER="$(cat "$WORK_TMP/build/DEB13_VERSION")"
@@ -395,56 +395,27 @@ for rel, fp in elfs:
         if m:
             bad_hostpath.append((rel, m.group(0).decode(errors="replace")))
 
-# Optional local denylist scan ($ECEF_PUBLIC_DENYLIST: one regex per line,
-# '#' comments, '!' allowlist regexes).
-denylist_path = os.environ.get("ECEF_PUBLIC_DENYLIST", "")
-deny_rules = []
-allow_rules = []
-if denylist_path and os.path.isfile(denylist_path):
-    with open(denylist_path, "r", encoding="utf-8") as dfh:
-        for raw_line in dfh:
-            pat = raw_line.rstrip("\r\n")
-            if not pat.strip() or pat.lstrip().startswith("#"):
-                continue
-            if pat.startswith("!"):
-                allow_rules.append(re.compile(pat[1:]))
-            else:
-                deny_rules.append((pat, re.compile(pat)))
-
-home_text_re = re.compile(r"/(?:home|Users)/(?!(?:user|you|alice|bob|example)/)[a-zA-Z0-9._-]+/")
-
-# Check text files for leaked host paths or optional denylist matches
-for root, dirs, files in os.walk(stage):
-    dirs[:] = [d for d in dirs if d != "build"]
-    for fn in files:
-        fp = os.path.join(root, fn)
-        if os.path.islink(fp):
-            continue
-        with open(fp, "rb") as f:
-            data = f.read()
-        if b"\x00" in data[:4096]:
-            continue
-        rel_txt = os.path.relpath(fp, stage)
-        text = data.decode("utf-8", errors="replace")
-        for lineno, line in enumerate(text.splitlines(), 1):
-            if home_text_re.search(line):
-                bad_hostpath.append((f"{rel_txt}:{lineno}", "host-home-path"))
-            if deny_rules:
-                allow_spans = None
-                for pat, rx in deny_rules:
-                    for m in rx.finditer(line):
-                        m_start, m_end = m.span()
-                        if allow_rules:
-                            if allow_spans is None:
-                                allow_spans = [
-                                    am.span()
-                                    for arx in allow_rules
-                                    for am in arx.finditer(line)
-                                ]
-                            if any(a_s < m_end and m_start < a_e for a_s, a_e in allow_spans):
-                                continue
-                        bad_hostpath.append((f"{rel_txt}:{lineno}", f"denylist:{pat}"))
-                        break
+# Verify staged text files contain no leaked host paths or denylisted strings
+# by delegating to scripts/check-public.sh (which also honors .git/info/public-denylist
+# or ECEF_PUBLIC_DENYLIST when configured locally).
+check_public = os.path.join(stage, "scripts", "check-public.sh")
+if os.path.isfile(check_public):
+    denylist = os.environ.get("ECEF_PUBLIC_DENYLIST", "")
+    if not denylist:
+        repo_denylist = os.path.join(os.environ.get("ECEF_SRC", ""), ".git", "info", "public-denylist")
+        if os.path.isfile(repo_denylist):
+            denylist = repo_denylist
+    env = os.environ.copy()
+    if denylist:
+        env["ECEF_PUBLIC_DENYLIST"] = denylist
+    res = subprocess.run(
+        ["bash", check_public, "--dir", stage],
+        capture_output=True, text=True, env=env,
+    )
+    if res.returncode != 0:
+        for line in (res.stdout + res.stderr).splitlines()[:20]:
+            if line.strip():
+                bad_hostpath.append(("check-public", line.strip()))
 
 # Verify Widevine proprietary binary is NEVER bundled in the tarball.
 for root, _, files in os.walk(stage):
