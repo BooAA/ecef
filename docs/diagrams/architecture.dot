@@ -47,7 +47,7 @@ digraph ecef_architecture {
   }
 
   subgraph cluster_host {
-    label="ecef-host (C++20, CEF 158 browser process)";
+    label="ecef-host (C++20, CEF 160 browser process)";
     labeljust=l;
     style="rounded,dashed,filled";
     color="#64748b";

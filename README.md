@@ -117,16 +117,18 @@ In Emacs notation, `C-` means Control, `M-` means Alt/Meta, and `S-` means Shift
 | `+` / `-` / `=` | `ecef-zoom-in` / `ecef-zoom-out` / `ecef-zoom-reset` | Zoom in, out, or reset |
 | `J` / `K` / `x` | `ecef-previous-buffer` / `ecef-next-buffer` / `ecef-close` | Cycle `ecef` buffers / close current buffer |
 
-All normal-mode bindings live in `ecef-page-mode-map` (and caret-mode bindings in `ecef-caret-mode-map`), so you can rebind them with `define-key` or `keymap-set` like any other Emacs mode. Standard Emacs navigation keys (`C-n`/`C-p`, `C-v`/`M-v`, `M-<`/`M->`, `C-s`, `M-w`, `C-y`) work alongside the single-letter defaults (`j`/`k`, `f`, `v`, `y`).
+All normal-mode bindings live in `ecef-page-mode-map` (and caret-mode bindings in `ecef-caret-mode-map`), so you can rebind them with `define-key` or `keymap-set` like any other Emacs mode. Standard Emacs navigation keys (`C-n`/`C-p`, `C-v`/`M-v`, `M-<`/`M->`, `C-s`, `M-w`, `C-y`) and mouse Back/Forward buttons (`[mouse-8]`/`[mouse-9]`) work alongside the single-letter defaults (`j`/`k`, `f`, `v`, `y`).
 
 ---
 
 ## Everyday features
 
-- **Downloads:** Files save to `ecef-download-directory` (default `nil`, which uses your XDG download directory or `~/Downloads`), with progress shown in the mode line. You can bind per-MIME-type handlers via `ecef-download-action-alist`.
+- **Downloads and printing:** Files save to `ecef-download-directory` (default `nil`, which uses your XDG download directory or `~/Downloads`), with progress shown in the mode line, and per-MIME-type handlers can be bound via `ecef-download-action-alist`. Export any page to PDF with `M-x ecef-print-to-pdf`, or trigger `window.print()` on a page to prompt for a PDF destination in Emacs without blocking on system print dialogs.
 - **PDFs:** Inline PDFs open in Chromium's built-in PDF viewer by default (`ecef-pdf-viewer` is `t`), while attachment PDFs download normally. Set `(setq ecef-pdf-viewer nil)` if you prefer downloading all PDFs to view in `DocView` or `pdf-tools`.
-- **Media, permissions, and background buffers:** Hardware video decoding is on by default. Camera, microphone, notification, and screen-sharing requests prompt in the minibuffer. Hidden buffers stop painting and freeze after 5 minutes when idle, but buffers playing audio, playing muted video, or running active calls/downloads are never paused or frozen.
-- **Input methods (IME):** `fcitx5` and `IBus` work on X11, and native Wayland IME (`zwp_text_input_v3`) works under EWM. Switching buffers while a preedit string is open cancels the preedit cleanly.
+- **Media, permissions, and background buffers:** Hardware video decoding is on by default. Camera, microphone, notification, and screen-sharing requests prompt in the minibuffer (screen sharing lets you pick a specific monitor or window on X11, or Screen vs. Window via the Wayland desktop portal; geolocation prompts are off by default unless `ecef-enable-geolocation` is `t`). Decisions persist across restarts when `ecef-permission-file` is set, and `M-x ecef-site-settings` lets you inspect or revoke them. Hidden buffers stop painting and freeze after 5 minutes when idle, but buffers playing audio, playing muted video, or running active calls/downloads are never paused or frozen.
+- **External links and cookies:** Clicking a non-web URL scheme (`mailto:`, `tel:`, etc.) prompts for confirmation in Emacs before handing it to `xdg-open` asynchronously. Cookies flush to disk on shutdown (with opt-in `ecef-persist-session-cookies`).
+- **Developer tools and console:** Run `M-x ecef-devtools` (or choose Inspect from the context menu) to open Chromium DevTools, `M-x ecef-console` (or `ecef-console-log`) to stream page console messages into `*ecef-console*`, or set `ecef-remote-debugging-port` for localhost CDP debugging.
+- **Input methods (IME):** `fcitx5` and `IBus` work on X11, and native Wayland IME (`zwp_text_input_v3`) works under EWM. Switching buffers while a preedit string is open cancels the preedit cleanly. Use `ecef-host-extra-env` to pass IM variables (such as `"XMODIFIERS=@im=fcitx"`) to `ecef-host` without modifying Emacs's own `process-environment`.
 - **Scripting from Emacs Lisp:** Route specific URL patterns to `ecef` using `browse-url-handlers`:
   ```elisp
   (setq browse-url-handlers
@@ -146,8 +148,15 @@ Browse all options interactively with `M-x customize-group RET ecef RET`. The va
 | `ecef-search-engines` | `'(("g" . ...) ...)` | Alist of short keyword prefixes (for example, `g emacs` searches Google). |
 | `ecef-download-directory` | `nil` | Directory for downloaded files; `nil` uses your XDG download directory or `~/Downloads`. |
 | `ecef-pdf-viewer` | `t` | Non-nil opens inline PDFs in Chromium; `nil` downloads all PDFs to Emacs (`DocView` / `pdf-tools`). |
+| `ecef-print-background` | `t` | Include CSS background colors and images when exporting PDFs (`ecef-print-to-pdf` / `window.print()`). |
 | `ecef-hardware-video-decode` | `'auto` | Uses your GPU to decode video and save CPU; set to `nil` to force software decoding if your driver misbehaves. |
 | `ecef-autoplay` | `'allow` | Per-view media autoplay policy: `'allow`, `'muted`, or `'deny`. |
+| `ecef-permission-file` | `ecef-permissions.eld` | File under `user-emacs-directory` for persisting site permission decisions (`0600`), or `nil` for session-only. |
+| `ecef-enable-geolocation` | `nil` | Non-nil allows pages to prompt for geolocation permission (requires host restart). |
+| `ecef-persist-session-cookies` | `nil` | Non-nil persists session cookies across `ecef-host` restarts (requires host restart). |
+| `ecef-remote-debugging-port` | `nil` | TCP port on localhost for Chromium DevTools remote debugging (requires host restart). |
+| `ecef-console-log` | `nil` | Non-nil forwards page console messages to the `*ecef-console*` buffer. |
+| `ecef-host-extra-env` | `nil` | List of `"KEY=VALUE"` strings passed only to `ecef-host` (e.g. X11 IM variables). |
 | `ecef-unfocus-keys` | `'("C-g" "<escape>")` | Keys that leave insert mode and return keyboard focus to Emacs. |
 | `ecef-forward-keys` | `'("M-x" "C-x")` | Keys that always forward to Emacs, even while in insert mode. |
 | `ecef-embed-mode` | `'auto` | Selects X11 child-window embedding, EXWM, or EWM Wayland automatically. |
@@ -204,4 +213,4 @@ To read the full story with diagrams and walkthroughs, start with [docs/how-it-w
 
 ## License and credits
 
-`ecef` is free software licensed under the GNU General Public License v3 or later (GPLv3+). It builds on the [Chromium Embedded Framework (CEF)](https://bitbucket.org/chromiumembedded/cef) (pinned to CEF `158.0.7+g8900448+chromium-158.0.8127.108` / Chromium `158.0.8127.108`) and [Chromium](https://www.chromium.org/). Optional Widevine CDM binaries fetched via `make fetch-widevine` are proprietary software of Google LLC and are never bundled with `ecef`.
+`ecef` is free software licensed under the GNU General Public License v3 or later (GPLv3+). It builds on the [Chromium Embedded Framework (CEF)](https://bitbucket.org/chromiumembedded/cef) (pinned to CEF `160.1.0+g2ac1e63+chromium-160.0.8195.19` / Chromium `160.0.8195.19`) and [Chromium](https://www.chromium.org/). Optional Widevine CDM binaries fetched via `make fetch-widevine` are proprietary software of Google LLC and are never bundled with `ecef`.

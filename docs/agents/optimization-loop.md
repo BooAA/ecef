@@ -39,7 +39,7 @@ Terse operational protocol for measuring, prototyping, validating, and merging p
 ## 3. Active Optimization Baseline (Do Not Regress)
 
 Key optimizations already shipped in `ecef`:
-- **Out-of-process GPU/Network/Zygote** (`ecef-helper`) + official PGO CEF 158 + VA-API (`AcceleratedVideoDecodeLinuxGL`, zero-copy `NV12` on Wayland).
+- **Out-of-process GPU/Network/Zygote** (`ecef-helper`) + official PGO CEF 160 + VA-API (`AcceleratedVideoDecodeLinuxGL`, zero-copy `NV12` on Wayland).
 - **Default `SpareRendererForSitePerProcess`:** `-31.8%` warm first paint (`66.0 -> 45.0 ms`) for `+5.45 MB` PSS and `0.00%` idle CPU.
 - **Upstream `MemoryPurgeInBackground` (1–4 min)** + 5-min CDP freeze + 500 ms debounced `malloc_trim(0)` on view close.
 - **`--disable-component-extensions-with-background-pages`:** avoids idle extension renderer at startup while keeping PDFium lazy.

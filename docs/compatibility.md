@@ -30,7 +30,7 @@ Platform, hardware, and Web API support for `ecef` (Linux `x86_64` with a hardwa
 
 | Capability | `ecef` | Google Chrome |
 |---|---|---|
-| Proprietary codecs (H.264 / HEVC / AAC) | Yes (self-built CEF 158; drop-in compatible with stock CEF for free codecs) | Yes |
+| Proprietary codecs (H.264 / HEVC / AAC) | Yes (self-built CEF 160; drop-in compatible with stock CEF for free codecs) | Yes |
 | Widevine DRM (EME / L3) | Opt-in, never bundled (`make fetch-widevine` or `make WIDEVINE=1` installs to `${XDG_DATA_HOME:-~/.local/share}/ecef/WidevineCdm`; auto-detects `/opt/google/chrome/WidevineCdm`). Linux L3 software decrypt only; no L1/4K HDR guarantee. | Yes (L3 on Linux; bundled) |
 | VA-API hardware video decode | On by default (`ecef-hardware-video-decode` `'auto`, `AcceleratedVideoDecodeLinuxGL`; `nil` escape hatch for software decode) | Yes |
 | 1080p60 / 4K60 playback | 3.8x CPU reduction at 1080p and 7.7x at 4K vs SW decode; 98.6% 60 Hz pacing parity with Chrome X11 | Yes |
@@ -42,7 +42,7 @@ Platform, hardware, and Web API support for `ecef` (Linux `x86_64` with a hardwa
 
 | Feature / Web API | `ecef` | Google Chrome | Notes |
 |---|---|---|---|
-| Modern web (JS, CSS, WASM, WebGL2, WebGPU) | Chromium 158 | Chromium 159 | Near-tip Chromium parity. |
+| Modern web (JS, CSS, WASM, WebGL2, WebGPU) | Chromium 160 | Chromium 159 | Near-tip Chromium parity. |
 | WebRTC (audio, video, DataChannel) | Yes | Yes | Browser-side `PeerConnectionTrackerHostObserver` exempts active calls from hidden freeze. |
 | Camera and microphone (`getUserMedia`) | Yes | Yes | Per-origin Emacs minibuffer prompt; remember/revoke via `ecef-clear-permissions`. |
 | Screen share (`getDisplayMedia`) | Yes (PipeWire / X11) | Yes | Minibuffer confirmation; `C-g` cancels cleanly. |
@@ -75,7 +75,7 @@ Platform, hardware, and Web API support for `ecef` (Linux `x86_64` with a hardwa
 ## 6. Post-v1.0 and explicit scope boundaries
 
 **WebAuthn & Geolocation:**
-- WebAuthn (`navigator.credentials`): CEF 158 Alloy browsers inherit Chromium's `ChromeWebAuthenticationDelegate`, `AuthenticatorRequestScheduler::CreateRequestDelegate`, and `AlloyWebContentsDialogHelper` (`WebContentsModalDialogManager`), so Chromium's built-in modal WebAuthn/CTAP2 dialog and browser-process `/dev/hidraw*` USB FIDO2 discovery work without extra flags or CEF permission callbacks (provided standard OS `udev` permissions on `/dev/hidraw*`). Physical hardware keys remain unverified in automated tests and there is no built-in passkey-manager UI.
+- WebAuthn (`navigator.credentials`): CEF 160 Alloy browsers inherit Chromium's `ChromeWebAuthenticationDelegate`, `AuthenticatorRequestScheduler::CreateRequestDelegate`, and `AlloyWebContentsDialogHelper` (`WebContentsModalDialogManager`), so Chromium's built-in modal WebAuthn/CTAP2 dialog and browser-process `/dev/hidraw*` USB FIDO2 discovery work without extra flags or CEF permission callbacks (provided standard OS `udev` permissions on `/dev/hidraw*`). Physical hardware keys remain unverified in automated tests and there is no built-in passkey-manager UI.
 - Geolocation is off by default (`ecef-enable-geolocation` is `nil`, denying geolocation requests without prompting); set `ecef-enable-geolocation` to `t` (and restart `ecef-host`) to enable geolocation permission prompts.
 
 **Explicitly out of scope** (handled in Emacs if desired):

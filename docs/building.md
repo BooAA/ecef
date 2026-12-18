@@ -1,6 +1,6 @@
 # Building and Packaging
 
-`ecef` ships one unified `Makefile` for both prebuilt release tarballs and from-source builds, pins an exact CEF/Chromium commit with seven audited patches, and validates every build against `BUILD-MANIFEST`.
+`ecef` ships one unified `Makefile` for both prebuilt release tarballs and from-source builds, pins an exact CEF/Chromium commit with eight audited patches, and validates every build against `BUILD-MANIFEST`.
 
 ## How the unified `Makefile` works
 
@@ -11,7 +11,7 @@ The `Makefile` inspects `build/host/ecef-host`, `build/host/libcef.so`, `build/m
 
 ## CEF pin and GN arguments
 
-`ecef` pins an exact CEF branch and commit in `scripts/build-cef.sh` (currently CEF branch `8127`, commit `89004482e7003e635a6178275ac8c294c1512103`, corresponding to CEF `158.0.7+g8900448+chromium-158.0.8127.108` / Chromium `158.0.8127.108`).
+`ecef` pins an exact CEF branch and commit in `scripts/build-cef.sh` (currently CEF branch `8195`, commit `2ac1e63c992fa2987abb5eb247cd9a2c794cd526`, corresponding to CEF `160.1.0+g2ac1e63+chromium-160.0.8195.19` / Chromium `160.0.8195.19`).
 
 The pinned GN configuration lives in `scripts/cef-args.gn`:
 
@@ -33,7 +33,7 @@ Every self-built CEF distribution and every packaged release tarball carries a `
 - `patch_set_sha256_16` (first 16 hex chars of the SHA-256 of sorted per-patch SHA-256s in `scripts/patches/`) and individual patch hashes
 - `gn_args`, `toolchain_clang`, `pgo_profile`, and `build_id`
 
-At configure time, `CMakeLists.txt` checks `${CEF_ROOT}/../BUILD-MANIFEST` against the current tree's `scripts/patches/` hash, `proprietary_codecs=true`, and `ffmpeg_branding="Chrome"`. If you point `CEF_ROOT` at a stock upstream CEF binary distribution or a build with stale patches, CMake exits with a diagnostic error instead of silently producing a broken build. For experiments with stock prebuilt CEF (free codecs only, without the seven patches), pass `-DECEF_ALLOW_STOCK_CEF=ON` explicitly to CMake.
+At configure time, `CMakeLists.txt` checks `${CEF_ROOT}/../BUILD-MANIFEST` against the current tree's `scripts/patches/` hash, `proprietary_codecs=true`, and `ffmpeg_branding="Chrome"`. If you point `CEF_ROOT` at a stock upstream CEF binary distribution or a build with stale patches, CMake exits with a diagnostic error instead of silently producing a broken build. For experiments with stock prebuilt CEF (free codecs only, without the eight patches), pass `-DECEF_ALLOW_STOCK_CEF=ON` explicitly to CMake.
 
 To reproduce any tagged release from source:
 

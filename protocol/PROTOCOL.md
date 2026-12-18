@@ -99,7 +99,7 @@ Message type IDs are partitioned into ranges:
 
 | ID | Name | Essential | Payload JSON (examples) |
 |---|---|---|---|
-| `100` | `ECEF_CMD_CREATE_VIEW` | Yes | `{"url":"...","toplevel":false,"javascript":true,"playback_requires_gesture":false,"audio_muted":false}` (settings fields optional) |
+| `100` | `ECEF_CMD_CREATE_VIEW` | Yes | `{"url":"...","toplevel":false,"javascript":true,"playback_requires_gesture":false,"audio_muted":false,"console_log":false}` (settings fields optional) |
 | `101` | `ECEF_CMD_DESTROY_VIEW` | Yes | `{}` |
 | `102` | `ECEF_CMD_REPARENT` | Yes | `{"parent":12345,"outer":12345}` |
 | `103` | `ECEF_CMD_RESIZE` | No | `{"x":0,"y":0,"w":800,"h":600}` |
@@ -120,9 +120,11 @@ Message type IDs are partitioned into ranges:
 | `136` | `ECEF_CMD_CLICK` | No | `{"x":100.0,"y":200.0}` (trusted left click in CSS viewport pixels) |
 | `137` | `ECEF_CMD_CLEAR_PERMISSIONS` | Yes | `{"origin":"https://..."}` (or `{}` for all origins) |
 | `138` | `ECEF_CMD_SET_AUDIO_MUTED` | No | `{"muted":true}` |
-| `139` | `ECEF_CMD_SET_SETTINGS` | Yes | `{"javascript":true,"playback_requires_gesture":false,"audio_muted":false}` (all fields optional; omitted fields are unchanged) |
+| `139` | `ECEF_CMD_SET_SETTINGS` | Yes | `{"javascript":true,"playback_requires_gesture":false,"audio_muted":false,"console_log":false}` (all fields optional; omitted fields are unchanged) |
 | `140` | `ECEF_CMD_DIAG` | No | `{"request":true,"screenshot_path":"/path/to/screenshot.png"}` (`screenshot_path` optional; if set with a valid `view_id`, grabs `win_->grabWindow()` to PNG); the host answers `ECEF_EVT_DIAG` with the same `serial` |
-| `141` | `ECEF_CMD_WHEEL` | No | `{"x":100.0,"y":200.0,"dx":0,"dy":-120}` (mouse wheel event in CSS viewport pixels; `dx`/`dy` optional Qt `angleDelta` units clamped to `[-12000, 12000]`; negative `dy` scrolls down) |
+| `141` | `ECEF_CMD_WHEEL` | No | `{"x":100.0,"y":200.0,"dx":0,"dy":-120}` (mouse wheel event in CSS viewport pixels; `dx`/`dy` optional `angleDelta` units clamped to `[-12000, 12000]`; negative `dy` scrolls down) |
+| `142` | `ECEF_CMD_PRINT_TO_PDF` | Yes | `{"path":"/path/to/out.pdf","print_background":true,"prefer_css_page_size":true}` (optional `"landscape"`, `"scale"`, `"paper_width"`, `"paper_height"`; `serial` correlates with `ECEF_EVT_PRINT_RESULT`) |
+| `143` | `ECEF_CMD_DEVTOOLS` | Yes | `{"action":"toggle"\|"open"\|"close","x":0,"y":0}` (all fields optional; defaults `"toggle"`, `0`, `0`) |
 
 ### Host → Module Events (`500..899`)
 
@@ -139,7 +141,7 @@ Message type IDs are partitioned into ranges:
 | `508` | `ECEF_EVT_KEY` | No | Yes | `{"unfocus":false,"spec":"M-x"}` |
 | `509` | `ECEF_EVT_JS_RESULT` | No | No | `{"value":...,"error":null}` (`serial` matches `ECEF_CMD_EXEC_JS`) |
 | `510` | `ECEF_EVT_SCRIPT_MSG` | No | No | `{"name":"...","data":...}` |
-| `511` | `ECEF_EVT_UI_REQUEST` | No | Yes | `{"kind":"permission"\|"js_dialog"\|"file_dialog"\|"auth"\|"cert"\|"desktop_media"\|"context_menu", ...}` (`serial` != 0) |
+| `511` | `ECEF_EVT_UI_REQUEST` | No | Yes | `{"kind":"permission"\|"js_dialog"\|"file_dialog"\|"auth"\|"cert"\|"desktop_media"\|"context_menu"\|"print"\|"external_scheme", ...}` (`serial` != 0) |
 | `512` | `ECEF_EVT_NEW_VIEW` | No | Yes | `{"opener":1,"url":"...","disposition":"new_tab"}` (`view_id` = host-allocated ID) |
 | `513` | `ECEF_EVT_DOWNLOAD` | No | Yes | `{"id":1,"state":"requested"\|"progress"\|"completed"\|"cancelled","path":"...","received":0,"total":0}` |
 | `514` | `ECEF_EVT_FULLSCREEN` | No | Yes | `{"enter":true}` |
@@ -149,6 +151,8 @@ Message type IDs are partitioned into ranges:
 | `518` | `ECEF_EVT_AUDIO_STATE` | Yes | No | `{"audible":true,"muted":false}` |
 | `519` | `ECEF_EVT_CLOSE_REQUESTED` | No | Yes | `{}` |
 | `520` | `ECEF_EVT_DIAG` | No | No | `{"gl":{"vendor","renderer","version"},"drm":[{"node","vendor","device","driver",...}],"x11":{"vendor","release","DRI3","XWAYLAND",...},"chromium":{"cef","chromium","patch_set","build_id","flags"},"vaapi":{"status","api","vendor","decode_profiles",...},"widevine":{...}}` (`serial` matches `ECEF_CMD_DIAG`) |
+| `521` | `ECEF_EVT_PRINT_RESULT` | No | Yes | `{"path":"/path/to/out.pdf","ok":true}` (`serial` matches `ECEF_CMD_PRINT_TO_PDF` or `window.print()` reply) |
+| `522` | `ECEF_EVT_CONSOLE` | No | No | `{"level":"debug"\|"info"\|"warning"\|"error","message":"...","source":"...","line":1}` |
 
 ### Module-Synthesized Lifecycle Events (`900..999`)
 
@@ -224,8 +228,7 @@ use `serial` correlation:
    ```json
    {"kind":"permission","permission":"camera","origin":"https://meet.google.com"}
    ```
-2. Host holds the pending Qt request object (`QWebEnginePermission`,
-   `QWebEngineDialogRequest`, etc.) in a map keyed by `serial` without blocking
+2. Host holds the pending CEF callback object in a map keyed by `serial` without blocking
    its event loop.
 3. Module delivers the event to Emacs Lisp via the pipe. Lisp prompts the user
    (outside the process filter, e.g. via a timer) and calls:

@@ -143,7 +143,7 @@ Building Chromium/CEF from source requires 100+ GB of disk and several hours, wh
 **Rejected alternatives:**
 - *A second stripped-down "user Makefile" generated only for tarballs:* Splits build logic and prevents rebuilding a release tarball from source after `make clean-prebuilt`.
 - *A separate prebuilt-SDK release asset:* Creates version-skew traps whenever `main` advances its CEF pin or patches ahead of the last tagged release.
-- *Silently falling back to stock prebuilt CEF:* Silently drops proprietary codecs and all seven required patches.
+- *Silently falling back to stock prebuilt CEF:* Silently drops proprietary codecs and all eight required patches.
 
 **Evidence:** `CMakeLists.txt`, `Makefile`, `scripts/build-cef.sh`, and `scripts/pack-upload.sh` relocation and portability audit.
 
@@ -177,17 +177,17 @@ Loading C++, GLib, or CEF into Emacs risks allocator, symbol, and signal conflic
 
 ---
 
-## ADR-013: Carry only seven minimal CEF/Chromium patches with strict drop conditions
+## ADR-013: Carry only eight minimal CEF/Chromium patches with strict drop conditions
 
-`ecef` applies engine patches only when no Chromium flag, config option, or host-side workaround can solve the problem without observable side effects or regressions. The seven maintained patches (`cef-audible-state.patch`, `cef-autoplay-policy.patch`, `cef-native-browser-apis.patch`, `cef-x11-window-destroy-order.patch`, `chromium-angle-glx-window-check.patch`, `chromium-x11-window-click-isolation.patch`, and `cef-thinlto-optimize-max.patch`) are documented in full with root causes, rejected alternatives, Chrome comparisons, and drop conditions in [patches.md](patches.md).
+`ecef` applies engine patches only when no Chromium flag, config option, or host-side workaround can solve the problem without observable side effects or regressions. The eight maintained patches (`cef-audible-state.patch`, `cef-autoplay-policy.patch`, `cef-native-browser-apis.patch`, `cef-x11-window-destroy-order.patch`, `chromium-angle-glx-window-check.patch`, `chromium-x11-window-click-isolation.patch`, `cef-thinlto-optimize-max.patch`, and `cef-desktop-capture-source.patch`) are documented in full with root causes, rejected alternatives, Chrome comparisons, and drop conditions in [patches.md](patches.md).
 
 ---
 
-## ADR-014: Enable ThinLTO max optimization on `libcef.so` (defer initial-exec TLS to v1.1)
+## ADR-014: Enable ThinLTO max optimization on `libcef.so` (initial-exec TLS resolved in ADR-015)
 
 Official Chromium builds apply `//build/config/compiler:thinlto_optimize_max` (`-Wl,--lto-O2`) to Chrome's four main browser targets, whereas `cef/BUILD.gn` omitted it because upstream CEF builds with `use_thin_lto=false` (0 of 3,749 upstream CEF commits mention `thinlto`).
 
-**Decision:** Add a 2-line `cef/BUILD.gn` patch (`scripts/patches/cef-thinlto-optimize-max.patch`) applying `thinlto_optimize_max` to `libcef.so`. Defer a second experiment combining `-Wl,--lto-O2` with `-ftls-model=initial-exec` and inline Blink/V8 TLS to v1.1 to keep the v1.0.0 patch set minimal and low-risk.
+**Decision:** Add a 2-line `cef/BUILD.gn` patch (`scripts/patches/cef-thinlto-optimize-max.patch`) applying `thinlto_optimize_max` to `libcef.so`. Defer a second experiment combining `-Wl,--lto-O2` with `-ftls-model=initial-exec` and inline Blink/V8 TLS to v1.1 (subsequently evaluated and rejected in [ADR-015](#adr-015-do-not-adopt-cef-native-pgo-or-initial-exec-tls-patches)).
 
 **Evidence:** Quiet interleaved 7+5 round A/B/C comparison:
 - Speedometer 3.1: `16.84 -> 20.18` (+19.8%, 7/7 wins)
@@ -236,3 +236,19 @@ Earlier live YouTube tests under composited `xfwm4` reported 57.0–57.9 Hz rAF 
 - Uncomposited `xfwm4`: `ecef` 60.00 Hz / 60.002 Hz (`adv_p99 = 16.805 ms`, 0 skipped) vs Chrome 159 60.00 Hz / 60.002 Hz (`adv_p99 = 24.924 ms`, 0 skipped).
 - Local 1080p60 H.264 `<video>` (VA-API, software decode, and 4 hidden background views): `ecef` 59.96–60.05 Hz rAF, 0.00%–0.21% dropped, matching Chrome 159 (60.00–60.06 Hz, 0.00% dropped).
 - `GetVSyncParametersIfAvailable() failed` is a harmless 1–3x startup transient from `glXGetSyncValuesOML` (`msc==0`) during initial unmapped surface creation; steady-state pacing is unaffected. The live YouTube 57.x Hz dips came from main-thread Polymer/software-decode CPU slips (~10% frames at 20–23 ms, 0 >34 ms), not a VSync clock bug.
+
+---
+
+## ADR-018: Scope boundaries for bookmarks/desktop-save, theme color-scheme sync, and pinned test Rust
+
+To keep `ecef` focused on being a minimal, reproducible Chromium embedding layer for Emacs, three candidate integrations are intentionally kept out of core scope:
+
+**Decision:**
+- Do not wire `bookmark.el` or `desktop-save-mode` handlers into `ecef-mode` / `ecef-page-mode`.
+- Do not override CSS `prefers-color-scheme` from Emacs frame themes via CDP `Emulation.setEmulatedMedia`.
+- Do not add a system-Rust escape hatch to `tests/env/test-emacs.sh`; always build EWM with the pinned private rustup toolchain (`RUST_TOOLCHAIN` in `tests/env/versions.mk`).
+
+**Rationale:**
+- *Bookmarks & `desktop-save-mode`:* `ecef` keeps browser-chrome and session management minimal and Elisp-controlled; users who want persistent URL bookmarks or session restoration can compose lightweight handlers around `ecef-url` and `ecef-browse-url` without coupling `ecef-mode` to global bookmark or desktop-restore state.
+- *Theme-driven `prefers-color-scheme` sync:* Driving Chromium's DevTools media-emulation override from Emacs `enable-theme-functions` / `background-mode` couples web page rendering to Emacs frame aesthetics (which often differ from a user's preferred web appearance and vary across frames), whereas Chromium already honors the desktop environment's native portal/GTK color-scheme preference.
+- *Pinned Rust in `tests/env/test-emacs.sh`:* Bypassing the private pinned rustup toolchain introduces distro-dependent `rustc` drift and non-reproducible EWM compositor builds; keeping a single pinned toolchain preserves hermetic test-environment reproducibility.

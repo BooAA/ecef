@@ -3,7 +3,7 @@ Emacs process:
     <-- non-blocking pipe -->
   module/ecef-module.so (pure C11, epoll thread, pidfd + timerfd watchdog)
     <-- AF_UNIX socketpair (16-byte LE header + UTF-8 JSON) -->
-ecef-host (C++20, CEF 158 browser process):
+ecef-host (C++20, CEF 160 browser process):
   IPC thread (epoll, framing, priority lanes)
     <-- batched CefPostTask -->
   UI thread (CefRunMessageLoop, views, X11/Wayland windows, focus)

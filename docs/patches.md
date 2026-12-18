@@ -1,6 +1,6 @@
 # Engine Patches
 
-`ecef` carries seven narrowly scoped patches against CEF and Chromium, each added only when no command-line flag, CEF setting, or host-side fix exists. Every patch is hashed into `BUILD-MANIFEST` and carries an explicit upstream drop condition.
+`ecef` carries eight narrowly scoped patches against CEF and Chromium, each added only when no command-line flag, CEF setting, or host-side fix exists. Every patch is hashed into `BUILD-MANIFEST` and carries an explicit upstream drop condition.
 
 ---
 
@@ -8,13 +8,13 @@
 
 **What it fixes:** Hidden buffers playing audio (`<audio>`, `<video>`, Web Audio API, or WebRTC audio) or playing muted video must never be frozen when backgrounded, and the Emacs mode line needs a live audible indicator.
 
-**Root cause:** CEF 158's `AlloyBrowserHostImpl` already observes `content::WebContentsObserver::OnAudioStateChanged(bool audible)` (including Chromium's 2-second `kRecentlyAudibleTimeout` debounce) and `MediaStartedPlaying` / `MediaStoppedPlaying`, but only wires `OnAudioStateChanged` internally to start or stop `CefAudioHandler`. CEF exposes neither passive audible state nor active media-playing state on `CefDisplayHandler`.
+**Root cause:** CEF 160's `AlloyBrowserHostImpl` already observes `content::WebContentsObserver::OnAudioStateChanged(bool audible)` (including Chromium's 2-second `kRecentlyAudibleTimeout` debounce) and `MediaStartedPlaying` / `MediaStoppedPlaying`, but only wires `OnAudioStateChanged` internally to start or stop `CefAudioHandler`. CEF exposes neither passive audible state nor active media-playing state on `CefDisplayHandler`.
 
 **Why non-patch alternatives failed:** `CefAudioHandler` captures and silences speaker output rather than observing it passively. Monkeypatching `AudioContext` or `<video>` in page world 0 is observable to sites, breaks under strict CSP, and misses WebRTC and cross-origin subframes; polling via DevTools adds continuous IPC wakeups.
 
 **Chrome comparison and verification:** Chrome natively tracks both audible state (tab speaker icon) and active media playback to exempt playing tabs from background freezing. Verified by `tests/hidden-resources.el` across `xfwm4`, `exwm`, and EWM (`pwayl` and PGTK).
 
-**Drop condition:** Upstream CEF exposes passive audible and playing-media callbacks on `CefDisplayHandler` (see CEF Issue #4333 / PR #4335, which was not in CEF 158.0.7 and did not cover muted video).
+**Drop condition:** Upstream CEF exposes passive audible and playing-media callbacks on `CefDisplayHandler` (see CEF Issue #4333 / PR #4335, which was not in CEF `160.1.0+g2ac1e63+chromium-160.0.8195.19` and did not cover muted video).
 
 ---
 
@@ -22,7 +22,7 @@
 
 **What it fixes:** Per-view autoplay control (`ecef-autoplay` = `'allow`, `'muted`, `'deny`). `'allow` lets media start without a prior user gesture, while `'deny` blocks unmuted autoplay across `<video autoplay>`, `HTMLMediaElement.prototype.play()`, new realms, and cross-origin iframes.
 
-**Root cause:** CEF 158 does not expose Blink's per-`WebContents` `WebPreferences::autoplay_policy` on `CefBrowserSettings` or `CefBrowserHost`.
+**Root cause:** CEF 160 does not expose Blink's per-`WebContents` `WebPreferences::autoplay_policy` on `CefBrowserSettings` or `CefBrowserHost`.
 
 **Why non-patch alternatives failed:** `--autoplay-policy=no-user-gesture-required` is process-global and breaks per-view `'deny'`. `CefRequestContext::SetContentSetting(CEF_CONTENT_SETTING_TYPE_AUTOPLAY)` is ignored by Blink on desktop Linux. Wrapping `HTMLMediaElement.prototype.play` in page world 0 is observable to websites and bypassable via HTML attributes, new realms, or cross-origin frames.
 
@@ -71,7 +71,7 @@
 
 **Why non-patch alternatives failed:** The GPU process runs `Reshape` asynchronously relative to `CefWindowX11`'s X11 window teardown, independent of `ecef-host`'s container lifecycle.
 
-**Chrome comparison and verification:** Confirmed upstream bug in Chromium 158's ANGLE (`getWindowDimensions()` 25 lines below in the same file already checks `XGetWindowAttributes`'s return status). This 5-line guard returns `egl::Error(EGL_BAD_NATIVE_WINDOW, ...)` cleanly. Verified by `popups@xfwm4` and `qa` teardown stress.
+**Chrome comparison and verification:** Confirmed upstream bug in Chromium 160's ANGLE (`getWindowDimensions()` 25 lines below in the same file already checks `XGetWindowAttributes`'s return status). This 5-line guard returns `egl::Error(EGL_BAD_NATIVE_WINDOW, ...)` cleanly. Verified by `popups@xfwm4` and `qa` teardown stress.
 
 **Drop condition:** Upstream ANGLE checks `XGetWindowAttributes` status and non-null `visual` in `WindowSurfaceGLX::initialize`.
 
@@ -93,7 +93,7 @@
 
 ## 7. `cef-thinlto-optimize-max.patch` — Match Chrome's ThinLTO optimization level on `libcef.so`
 
-**What it fixes:** Official `ecef` builds trailed Google Chrome significantly on CPU- and graphics-bound benchmarks (Speedometer 3.1, MotionMark) and used ~10–16% more CPU during scrolling and animation despite running the same Chromium 158 source with PGO enabled.
+**What it fixes:** Official `ecef` builds trailed Google Chrome significantly on CPU- and graphics-bound benchmarks (Speedometer 3.1, MotionMark) and used ~10–16% more CPU during scrolling and animation despite running the same Chromium 160 source with PGO enabled.
 
 **Root cause:** `chrome/BUILD.gn` applies Chromium's `thinlto_optimize_max` config (`-Wl,--lto-O2`) to all four main browser targets, whereas `cef/BUILD.gn` omitted it because upstream CEF builds with `use_thin_lto=false` (verified across 3,749 upstream CEF commits: zero commits mention `thinlto`). Under `is_official_build=true`, `libcef.so` therefore linked at ThinLTO's default lower optimization level.
 
@@ -102,3 +102,17 @@
 **Chrome comparison and verification:** Matches `chrome/BUILD.gn` directly. A quiet interleaved 7+5 round A/B/C study showed Speedometer 3.1 +19.8% (`16.84 -> 20.18`, 7/7 wins), MotionMark 1.3.2 +31.8% (`2,710.9 -> 3,573.0`, 7/7 wins, ahead of Chrome 159's `3,491`), JetStream 3.0 +2.6% (`606.95 -> 622.48`, 5/7 wins, matching Chrome 159's `625`), warm first paint -16.4% (`43.57 -> 36.44 ms`, ahead of Chrome 159's `37.4 ms`), scroll/animation/720p-video CPU -13.9% / -16.1% / -10.1%, and 1-view/5-view PSS -9.7 / -9.2 MB.
 
 **Drop condition:** Upstream `cef/BUILD.gn` adds `thinlto_optimize_max` to `libcef` when `is_official_build && use_thin_lto`.
+
+---
+
+## 8. `cef-desktop-capture-source.patch` — Select a specific monitor or window for `getDisplayMedia()`
+
+**What it fixes:** When a page calls `navigator.mediaDevices.getDisplayMedia()` and the user chooses a specific window or monitor in Emacs (or chooses Screen vs. Window for the Wayland `xdg-desktop-portal`), CEF ignored the selection and always captured the entire virtual desktop (`"screen:-1:0"`).
+
+**Root cause:** CEF 160's `CefMediaAccessCallback` only exposes `Continue(allowed_permissions)` and `Cancel()`. In `cef/libcef/browser/media_access_query.cc`, `CefMediaAccessQuery::GetRequestedMediaDevices()` has no parameter for a chosen `DesktopMediaID` and unconditionally falls back to `DesktopMediaID(TYPE_SCREEN, -1)` whenever `request_.requested_video_device_ids` is empty (which is always true for `getDisplayMedia()`). It also omits `MediaStreamDevice::display_media_info`, leaving `track.getSettings().displaySurface` unset.
+
+**Why non-patch alternatives failed:** `CefMediaAccessCallback` has no other method to supply a `DesktopMediaID`. Chromium's `--auto-select-desktop-capture-source` flag is startup-only and is not consulted by `media_access_query.cc`. Legacy `getUserMedia({video: {mandatory: {chromeMediaSourceId}}})` does not apply to real sites calling `getDisplayMedia()`, and monkeypatching `navigator.mediaDevices.getDisplayMedia` in page world 0 is observable to websites and cannot pass a `DesktopMediaID` to the browser process.
+
+**Chrome comparison and verification:** Google Chrome natively supports per-request monitor and window selection in `getDisplayMedia()` and populates `MediaStreamDevice::display_media_info` so `MediaStreamTrack.getSettings().displaySurface` matches the chosen source. This patch adds `CefMediaAccessCallback::ContinueWithDesktopSource(allowed_permissions, desktop_media_id)` and sets `display_media_info`. Verified by `tests/screen-share-source.el` (`screen-share-source@xfwm4` and `screen-share-source@exwm`) and Wayland/Xwayland portal capture tests.
+
+**Drop condition:** Upstream CEF exposes per-request `DesktopMediaID` selection on `CefMediaAccessCallback` (or an equivalent `getDisplayMedia` source selector).

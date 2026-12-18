@@ -15,7 +15,7 @@ This manual documents how `ecef` works internally, why it is designed the way it
 - [building.md](building.md) — Pinned CEF/Chromium build, GN flags, unified `Makefile`, `BUILD-MANIFEST` verification, reproducibility, and relocatable release packaging.
 - [testing.md](testing.md) — Unit tests, protocol fuzzing, private GPU X11 and EWM Wayland harnesses, core and extended E2E suites, sanitizers, and the release gate (`functional`, `journeys`, `performance`, `soak`).
 - [performance.md](performance.md) — Quiet-machine measurement rules (CPU%, GPU%, interleaved A/B, PSS vs. RSS), verified benchmark numbers against Google Chrome, and trade-offs.
-- [patches.md](patches.md) — Each of the seven patches in `scripts/patches/`: root cause, rejected workarounds, Chrome comparison, verification, and drop conditions.
+- [patches.md](patches.md) — Each of the eight patches in `scripts/patches/`: root cause, rejected workarounds, Chrome comparison, verification, and drop conditions.
 - [compatibility.md](compatibility.md) — Platform matrix, Web API coverage, media/DRM support, and explicit scope boundaries.
 - [DECISIONS.md](DECISIONS.md) — Architecture decision records covering accepted designs and rejected approaches with evidence.
 - [glossary.md](glossary.md) — Short definitions of Emacs, X11/Wayland, and Chromium terms.
@@ -26,7 +26,7 @@ This manual documents how `ecef` works internally, why it is designed the way it
 |---|---|
 | `lisp/` | Major mode (`ecef.el`), link hints (`ecef-hints.el`, `hints.js`), caret mode (`ecef-caret.el`), scrolling (`ecef-scroll.el`), bug reports (`ecef-report.el`), self-tests. |
 | `module/` | Pure-C11 Emacs dynamic module (`ecef-module.c`) with background `epoll` thread and watchdog. |
-| `host/` | C++20 browser host (`ecef-host`) and subprocess helper (`ecef-helper`) linked against CEF 158. |
+| `host/` | C++20 browser host (`ecef-host`) and subprocess helper (`ecef-helper`) linked against CEF 160. |
 | `protocol/` | Shared C11/C++20 16-byte wire framing header (`ecef_proto.h`) and specification (`PROTOCOL.md`). |
 | `scripts/` | Pinned CEF build (`build-cef.sh`, `cef-args.gn`), engine patches (`patches/`), packaging (`pack-upload.sh`), Widevine fetcher, runtime checks. |
 | `tests/` | Hermetic and GPU E2E suites, private GPU display launcher (`gpu_x.py`), `run-suite.py`, `release-gate.py`, fuzzers, and `tests/env/` Emacs/WM builder. |

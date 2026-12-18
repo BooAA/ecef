@@ -6,6 +6,25 @@ All notable changes to `ecef` are documented in this file.
 
 ---
 
+## [1.1.0] - 2026-12-19
+
+### Engine
+- **CEF `160.1.0+g2ac1e63+chromium-160.0.8195.19` / Chromium `160.0.8195.19`** (branch `8195`, commit `2ac1e63c992fa2987abb5eb247cd9a2c794cd526`), `patch_set 3d62e6240584cb1a`.
+- Eight minimal patches in `scripts/patches/`: added `cef-desktop-capture-source.patch` (`CefMediaAccessCallback::ContinueWithDesktopSource()` for per-request monitor/window selection and `MediaStreamDevice::display_media_info` in `getDisplayMedia()`).
+
+### Highlights
+- **Screen and window sharing:** Per-request monitor (XRandR) and window (`XID`) source selection on X11 plus Screen/Window selection for the Wayland `xdg-desktop-portal`, rejecting `getDisplayMedia()` early with `NotAllowedError` when the ScreenCast portal is absent.
+- **PDF export and `window.print()`:** Added `M-x ecef-print-to-pdf` (`ECEF_CMD_PRINT_TO_PDF` / `ECEF_EVT_PRINT_RESULT`), `ecef-print-background`, and `CefPrintHandler` interception of `window.print()` into an Emacs destination prompt without blocking on GTK/CUPS dialogs.
+- **Developer tools and console:** Added `M-x ecef-devtools` (`ECEF_CMD_DEVTOOLS`), an Inspect context-menu item, opt-in `ecef-remote-debugging-port`, and `M-x ecef-console` / `*ecef-console*` (`ECEF_EVT_CONSOLE`, `ecef-console-log`).
+- **Site permissions & settings UI:** Persisted remembered site permissions across restarts (`ecef-permission-file`, atomic `0600` writes) and added `M-x ecef-site-settings` (`ecef-site-settings-mode`) to inspect and revoke entries.
+- **Cookie persistence:** Flushed the cookie store on shutdown and view close so rapid restarts do not drop buffered SQLite cookies, and added opt-in `ecef-persist-session-cookies`.
+- **External URL schemes and navigation:** Intercepted non-web URL schemes with an Emacs confirmation prompt before launching `xdg-open` asynchronously, added mouse Back/Forward (`Button8`/`Button9`) support on X11 and Wayland, and expanded localhost and RFC 1918 LAN URLs to `http://` instead of `https://`.
+- **Clipboard, certificates, and search:** Preserved rich clipboard formats (`text/html`, `image/png`) across insert-mode transitions, switched paste to native Chromium `Paste()`, fixed context-menu Copy racing, improved TLS certificate error prompts with readable SSL error details and accurate main-frame URL tracking, and fixed incremental `ecef-isearch` jumping across matches per keystroke.
+- **Environment & geolocation options:** Added `ecef-host-extra-env` for passing host-only environment variables (such as X11 IM settings) and opt-in `ecef-enable-geolocation` (off by default).
+- **Responsiveness & idle-wakeup optimizations:** Skipped redundant idle watchdog `PING` ticks on recent socket traffic, lazily formatted `*ecef-event-log*`, coalesced EWM mode-line redisplay, skipped empty-preedit `Input.imeSetComposition` CDP calls on X11 blur, cached X11 focus child and `_NET_WM_STATE_HIDDEN` state, and avoided JSON serialization on fire-and-forget scroll JS.
+
+---
+
 ## [1.0.0] — 2026-12-18
 
 ### Engine
