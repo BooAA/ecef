@@ -179,6 +179,17 @@
                 (let ((v (ecef-test-js vid "document.scrollingElement.scrollLeft" 0)))
                   (and (numberp v) (> v 100) v))
                 5)))
+      ;; Wait for the 3l smooth scroll (+180 px) to settle before sending 2h
+      ;; (-120 px), otherwise reading sx1 mid-flight at ~102 px lets 2h land at
+      ;; 180 - 120 = 60, which fails (< 60 (- 102 50)).
+      (let ((prev sx1))
+        (ecef-test-await
+         (progn
+           (ecef-test-sleep 0.08)
+           (let ((cur (ecef-test-js vid "document.scrollingElement.scrollLeft" 0)))
+             (prog1 (and (numberp cur) (eql cur prev) (> cur 100))
+               (setq prev cur sx1 cur))))
+         5))
       (ecef-test-report "scroll-horiz-right-3l"
                        (and (numberp sx1) (> sx1 100))
                        (format "scrollLeft=%S" sx1))
