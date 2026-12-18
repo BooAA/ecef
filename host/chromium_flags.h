@@ -25,6 +25,9 @@ inline constexpr const char *kNoPdfViewerArg = "--no-pdf-viewer";
 inline constexpr const char *kPdfViewerEnv = "ECEF_PDF_VIEWER";
 inline constexpr const char *kEnableGeolocationArg = "--enable-geolocation";
 inline constexpr const char *kEnableGeolocationEnv = "ECEF_ENABLE_GEOLOCATION";
+inline constexpr const char *kRemoteDebuggingPortArg = "--remote-debugging-port";
+inline constexpr const char *kPersistSessionCookiesArg = "--persist-session-cookies";
+inline constexpr const char *kPersistSessionCookiesEnv = "ECEF_PERSIST_SESSION_COOKIES";
 
 inline bool geolocationRequested(int argc, char *const *argv, const char *envValue)
 {
@@ -33,6 +36,39 @@ inline bool geolocationRequested(int argc, char *const *argv, const char *envVal
             return true;
     }
     return envValue && std::strcmp(envValue, "1") == 0;
+}
+
+inline bool persistSessionCookiesRequested(int argc, char *const *argv, const char *envValue)
+{
+    for (int i = 1; i < argc; ++i) {
+        if (argv[i] && std::strcmp(argv[i], kPersistSessionCookiesArg) == 0)
+            return true;
+    }
+    return envValue && std::strcmp(envValue, "1") == 0;
+}
+
+inline int parseRemoteDebuggingPort(int argc, char *const *argv)
+{
+    auto parsePort = [](const char *s) -> int {
+        if (!s || !*s) return 0;
+        char *end = nullptr;
+        errno = 0;
+        long v = std::strtol(s, &end, 10);
+        if (errno != 0 || end == s || *end != '\0' || v < 1 || v > 65535) return 0;
+        return static_cast<int>(v);
+    };
+    int port = 0;
+    for (int i = 1; i < argc; ++i) {
+        if (!argv[i]) continue;
+        if (std::strcmp(argv[i], kRemoteDebuggingPortArg) == 0 && i + 1 < argc) {
+            int p = parsePort(argv[++i]);
+            if (p > 0) port = p;
+        } else if (std::strncmp(argv[i], "--remote-debugging-port=", 24) == 0) {
+            int p = parsePort(argv[i] + 24);
+            if (p > 0) port = p;
+        }
+    }
+    return port;
 }
 
 // Apply a single "KEY=VALUE" string to the current process environment.

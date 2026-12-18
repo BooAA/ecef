@@ -103,6 +103,31 @@ int main()
         CHECK(ecef::geolocationRequested(2, argvGeo, "0"));
     }
     {
+        char arg0[] = "ecef-host";
+        char argPersist[] = "--persist-session-cookies";
+        char *argvNone[] = {arg0};
+        char *argvPersist[] = {arg0, argPersist};
+        CHECK(!ecef::persistSessionCookiesRequested(1, argvNone, nullptr));
+        CHECK(!ecef::persistSessionCookiesRequested(1, argvNone, "0"));
+        CHECK(ecef::persistSessionCookiesRequested(1, argvNone, "1"));
+        CHECK(ecef::persistSessionCookiesRequested(2, argvPersist, nullptr));
+    }
+    {
+        char arg0[] = "ecef-host";
+        char argSp[] = "--remote-debugging-port";
+        char argVal[] = "9222";
+        char argEq[] = "--remote-debugging-port=9333";
+        char argBad[] = "--remote-debugging-port=99999";
+        char *argvNone[] = {arg0};
+        char *argvSp[] = {arg0, argSp, argVal};
+        char *argvEq[] = {arg0, argEq};
+        char *argvBad[] = {arg0, argBad};
+        CHECK(ecef::parseRemoteDebuggingPort(1, argvNone) == 0);
+        CHECK(ecef::parseRemoteDebuggingPort(3, argvSp) == 9222);
+        CHECK(ecef::parseRemoteDebuggingPort(2, argvEq) == 9333);
+        CHECK(ecef::parseRemoteDebuggingPort(2, argvBad) == 0);
+    }
+    {
         unsetenv("ECEF_TEST_EXTRA_A");
         unsetenv("ECEF_TEST_EXTRA_B");
         CHECK(!ecef::applyEnvAssignment(nullptr));

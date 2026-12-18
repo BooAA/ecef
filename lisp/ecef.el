@@ -183,6 +183,7 @@
 (defconst ecef--cmd-diag              140)
 (defconst ecef--cmd-wheel             141)
 (defconst ecef--cmd-print-to-pdf      142)
+(defconst ecef--cmd-devtools          143)
 
 ;; Host -> Module events (500..899)
 (defconst ecef--evt-title           500)
@@ -207,6 +208,7 @@
 (defconst ecef--evt-close-requested 519)
 (defconst ecef--evt-diag            520)
 (defconst ecef--evt-print-result    521)
+(defconst ecef--evt-console           522)
 
 ;; Module-synthesized lifecycle events (900..999)
 (defconst ecef--evt-host-ready      900)
@@ -1023,6 +1025,15 @@ Optional SERIAL and FLAGS are passed through to `ecef-module-send'."
     ('muted (list :playback_requires_gesture (ecef--json-bool nil) :audio_muted t))
     (_      (list :playback_requires_gesture (ecef--json-bool nil) :audio_muted (ecef--json-bool nil)))))
 
+(defun ecef--sync-console-log ()
+  "Push `ecef-console-log' to all live `ecef' views."
+  (when (and ecef--host-ready (fboundp 'ecef-module-send))
+    (let ((val (ecef--json-bool ecef-console-log)))
+      (maphash (lambda (vid _buf)
+                 (ecef--send vid ecef--cmd-set-settings
+                            (list :console_log val)
+                            0 ecef--flag-essential))
+               ecef--views))))
 (defun ecef-enable-javascript (&optional enable view-id)
   "Enable or disable JavaScript in VIEW-ID (default: current buffer's view).
 When called from Lisp, enable JavaScript if ENABLE is non-nil (or
@@ -1552,6 +1563,7 @@ Optional NOTE appends a status line."
 (defun ecef--rename-for-title (title)
   "Rename the current `ecef' buffer to reflect TITLE."
   (when (and (stringp title) (not (string-empty-p title))
+             (not (equal ecef--disposition "devtools"))
              (not (and ecef--toplevel (not (bound-and-true-p ecef-page-mode))))
              (not (string-prefix-p " *ecef-pending*" (buffer-name))))
     (let* ((short (if (> (length title) 50)
@@ -3232,6 +3244,7 @@ context menu are not repeated.")
     (push '("Forward" . "forward") choices)
     (push (cons "Copy page URL" (lambda () (ecef-copy-url))) choices)
     (push (cons "Copy page title" (lambda () (ecef-copy-title))) choices)
+    (push (cons "Inspect / DevTools" (lambda () (ecef-devtools))) choices)
     (dolist (extra ecef-context-menu-extra-items)
       (when (and (consp extra)
                  (stringp (car extra))
@@ -3626,7 +3639,8 @@ When TARGET-BUF is non-nil, fail only callbacks belonging to TARGET-BUF."
                       (append (list :url (if (string-empty-p ecef--url) "about:blank" ecef--url)
                                     :toplevel (ecef--json-bool ecef--toplevel)
                                     :scale (ecef--frame-scale frame)
-                                    :javascript (ecef--json-bool ecef--javascript-enabled))
+                                    :javascript (ecef--json-bool ecef--javascript-enabled)
+                                    :console_log (ecef--json-bool ecef-console-log))
                               (ecef--autoplay-settings))
                       0 ecef--flag-essential)
            (when (and (numberp ecef--zoom) (/= (float ecef--zoom) 1.0))
@@ -3762,8 +3776,12 @@ Strips HTML tags and uninterpolated `$1'-style placeholders."
         (when (buffer-live-p opener-buf)
           (setq ecef--opener opener-buf)))
       (ecef--send view-id ecef--cmd-set-settings
-                 (ecef--autoplay-settings)
+                 (append (ecef--autoplay-settings)
+                         (list :console_log (ecef--json-bool ecef-console-log)))
                  0 ecef--flag-essential)
+      (when (and (equal disposition "devtools") (not toplevel))
+        (with-current-buffer buf
+          (rename-buffer "*ecef-devtools*" t)))
       (unless toplevel
         (cond
          ((equal disposition "new_background_tab")
@@ -3772,6 +3790,7 @@ Strips HTML tags and uninterpolated `$1'-style placeholders."
                        (buffer-name buf)
                      (ecef--url-summary url))))
          ((or (equal disposition "new_dialog")
+              (equal disposition "devtools")
               (string-empty-p url)
               (equal url "about:blank"))
           (display-buffer buf ecef-popup-display-action)
@@ -3947,6 +3966,8 @@ Strips HTML tags and uninterpolated `$1'-style placeholders."
                 (ecef--exit-fullscreen)))))
            ((= type ecef--evt-close-requested)
             (run-at-time 0 nil #'ecef--handle-close-requested buf))
+           ((= type ecef--evt-console)
+            (ecef--handle-console buf data))
            ((= type ecef--evt-fullscreen)
             (ecef--handle-fullscreen (plist-get data :enter)))
            ((= type ecef--evt-render-crash)
@@ -3963,6 +3984,62 @@ Strips HTML tags and uninterpolated `$1'-style placeholders."
                     (message "ecef: renderer %s, reloading..." status))
                 (ecef--update-placeholder "Renderer crashed (press r to reload).")
                 (message "ecef: renderer %s repeatedly" status)))))))))))
+
+(defun ecef--handle-console (buf data)
+  "Append a formatted console message DATA from BUF to `*ecef-console*'."
+  (let* ((lvl (upcase (or (plist-get data :level) "info")))
+         (msg (or (plist-get data :message) ""))
+         (src (or (plist-get data :source) ""))
+         (line (or (plist-get data :line) 0))
+         (bname (if (buffer-live-p buf) (buffer-name buf) "<ecef>"))
+         (src-label (if (string-empty-p src) "<page>" src))
+         (entry (format "[%s] [%s] %s %s:%d: %s\n"
+                        (format-time-string "%H:%M:%S")
+                        lvl bname src-label line msg))
+         (cbuf (get-buffer-create "*ecef-console*")))
+    (with-current-buffer cbuf
+      (unless (derived-mode-p 'special-mode)
+        (special-mode))
+      (let ((inhibit-read-only t)
+            (at-end (= (point) (point-max))))
+        (save-excursion
+          (goto-char (point-max))
+          (insert entry)
+          (when (and (integerp ecef-console-max-lines) (> ecef-console-max-lines 0))
+            (let ((excess (- (line-number-at-pos (point-max)) 1 ecef-console-max-lines)))
+              (when (> excess 0)
+                (goto-char (point-min))
+                (forward-line excess)
+                (delete-region (point-min) (point))))))
+        (when at-end
+          (goto-char (point-max)))))))
+
+;;;###autoload
+(defun ecef-devtools (&optional action)
+  "Toggle Chromium Developer Tools for the current `ecef' view.
+Optional ACTION may be \"open\", \"close\", or \"toggle\" (default)."
+  (interactive)
+  (unless ecef--id
+    (user-error "No ecef view in this buffer"))
+  (ecef--send ecef--id ecef--cmd-devtools
+             (list :action (or action "toggle"))
+             0 ecef--flag-essential))
+
+;;;###autoload
+(defun ecef-console (&optional arg)
+  "Display `*ecef-console*' and enable browser console forwarding.
+With negative prefix argument ARG, disable console forwarding instead."
+  (interactive "P")
+  (let ((enable (if arg (>= (prefix-numeric-value arg) 0) t)))
+    (setq ecef-console-log enable)
+    (ecef--sync-console-log)
+    (let ((buf (get-buffer-create "*ecef-console*")))
+      (with-current-buffer buf
+        (unless (derived-mode-p 'special-mode)
+          (special-mode)))
+      (when enable
+        (display-buffer buf))
+      buf)))
 
 ;;;; Navigation, Zoom, and Page Commands
 
@@ -5221,7 +5298,8 @@ When TOPLEVEL is non-nil, create a hidden staging buffer until paired."
                (append (list :url target
                              :toplevel (ecef--json-bool toplevel)
                              :scale (ecef--frame-scale)
-                             :javascript t)
+                             :javascript t
+                             :console_log (ecef--json-bool ecef-console-log))
                        placement
                        (ecef--autoplay-settings))
                0 ecef--flag-essential)

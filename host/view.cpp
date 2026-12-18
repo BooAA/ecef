@@ -1231,6 +1231,41 @@ void View::navigate(const std::string &action)
     }
 }
 
+void View::toggleDevTools(const std::string &action, int x, int y)
+{
+    if (destroying_ || !browser_ || !browser_->GetHost()) return;
+    CefRefPtr<CefBrowserHost> host = browser_->GetHost();
+    const bool hasDt = host->HasDevTools();
+    if (action == "close" || (action == "toggle" && hasDt)) {
+        if (hasDt) host->CloseDevTools();
+        return;
+    }
+    if (hasDt && action == "open") return;
+    CefPoint inspectAt(x, y);
+    if (!host_ || host_->isWayland()) {
+        host->ShowDevTools(CefWindowInfo{}, nullptr, CefBrowserSettings{}, inspectAt);
+        return;
+    }
+    CefRefPtr<View> dtView = host_->createPopupView(
+        id_, "devtools://devtools/bundled/inspector.html", "devtools");
+    if (!dtView || dtView->containerXid() == None) {
+        host->ShowDevTools(CefWindowInfo{}, nullptr, CefBrowserSettings{}, inspectAt);
+        return;
+    }
+    dtView->markBrowserCreating();
+    CefWindowInfo windowInfo;
+    windowInfo.runtime_style = CEF_RUNTIME_STYLE_CHROME;
+    double dipScale = 1.0;
+    if (CefRefPtr<CefDisplay> disp = CefDisplay::GetPrimaryDisplay()) {
+        float d = disp->GetDeviceScaleFactor();
+        if (d > 0.05f) dipScale = static_cast<double>(d);
+    }
+    const int dipW = std::max(1, static_cast<int>(std::lround(800.0 / dipScale)));
+    const int dipH = std::max(1, static_cast<int>(std::lround(600.0 / dipScale)));
+    windowInfo.SetAsChild(dtView->containerXid(), CefRect(0, 0, dipW, dipH));
+    host->ShowDevTools(windowInfo, dtView, CefBrowserSettings{}, inspectAt);
+}
+
 double View::effectiveZoom() const
 {
     double nativeDpr = 1.0;
@@ -2286,7 +2321,11 @@ bool View::DoClose(CefRefPtr<CefBrowser> /*browser*/)
 
 void View::OnBeforeClose(CefRefPtr<CefBrowser> /*browser*/)
 {
+    const bool wasDestroying = destroying_;
     destroying_ = true;
+    if (!wasDestroying && host_ && host_->ipc()) {
+        host_->ipc()->sendRaw(ECEF_EVT_CLOSE_REQUESTED, id_, 0, "{}", ECEF_FLAG_ESSENTIAL);
+    }
     rejectAllPending();
     devToolsReg_ = nullptr;
     devToolsCbs_.clear();
@@ -2416,6 +2455,33 @@ void View::OnStatusMessage(CefRefPtr<CefBrowser> /*browser*/, const CefString &v
     auto d = CefDictionaryValue::Create();
     d->SetString("url", s);
     host_->ipc()->sendCoalescedDict(ECEF_EVT_LINK_HOVERED, id_, d);
+}
+
+bool View::OnConsoleMessage(CefRefPtr<CefBrowser> /*browser*/,
+                            cef_log_severity_t level,
+                            const CefString &message,
+                            const CefString &source,
+                            int line)
+{
+    if (!consoleLogEnabled_ || destroying_ || !host_ || !host_->ipc()) {
+        return false;
+    }
+    const char *lvl = "info";
+    switch (level) {
+    case LOGSEVERITY_VERBOSE: lvl = "debug"; break;
+    case LOGSEVERITY_INFO: lvl = "info"; break;
+    case LOGSEVERITY_WARNING: lvl = "warning"; break;
+    case LOGSEVERITY_ERROR:
+    case LOGSEVERITY_FATAL: lvl = "error"; break;
+    default: break;
+    }
+    auto d = CefDictionaryValue::Create();
+    d->SetString("level", lvl);
+    d->SetString("message", message.ToString());
+    d->SetString("source", source.ToString());
+    d->SetInt("line", line);
+    host_->ipc()->sendDict(ECEF_EVT_CONSOLE, id_, 0, d, ECEF_FLAG_NONE);
+    return false;
 }
 
 void View::OnLoadingProgressChange(CefRefPtr<CefBrowser> /*browser*/, double progress)

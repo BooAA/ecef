@@ -80,6 +80,7 @@ enum {
     ECEF_CMD_DIAG            = 140,
     ECEF_CMD_WHEEL           = 141,
     ECEF_CMD_PRINT_TO_PDF    = 142,
+    ECEF_CMD_DEVTOOLS        = 143,
 
     /* Host -> Module events (500..899) */
     ECEF_EVT_TITLE           = 500,
@@ -104,6 +105,7 @@ enum {
     ECEF_EVT_CLOSE_REQUESTED = 519,
     ECEF_EVT_DIAG            = 520,
     ECEF_EVT_PRINT_RESULT    = 521,
+    ECEF_EVT_CONSOLE         = 522,
 
     /* Module-synthesized lifecycle events (900..999, pipe only) */
     ECEF_EVT_HOST_READY      = 900,
@@ -189,6 +191,7 @@ static inline bool ecef_msg_is_essential(uint16_t type, uint16_t flags) {
     case ECEF_CMD_CLEAR_PERMISSIONS:
     case ECEF_CMD_SET_SETTINGS:
     case ECEF_CMD_PRINT_TO_PDF:
+    case ECEF_CMD_DEVTOOLS:
     case ECEF_EVT_XWINDOW:
     case ECEF_EVT_KEY:
     case ECEF_EVT_UI_REQUEST:

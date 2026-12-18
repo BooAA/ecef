@@ -201,5 +201,98 @@ where only `ecef-page-mode-map' is active)."
             (with-current-buffer buf (setq ecef--id nil))
             (kill-buffer buf)))))))
 
+(ert-deftest ecef-test-parity-mouse-back-forward-bindings ()
+  "Verify `[mouse-8]' and `[mouse-9]' bindings in `ecef-page-mode-map'."
+  (should (eq (lookup-key ecef-page-mode-map [mouse-8]) #'ecef-back))
+  (should (eq (lookup-key ecef-page-mode-map [mouse-9]) #'ecef-forward)))
+
+(ert-deftest ecef-test-parity-external-scheme-xdg-open ()
+  "Verify `ecef--open-external-scheme' prompts via `y-or-n-p' and runs `xdg-open'."
+  (let ((prompted nil)
+        (confirm-ans nil)
+        (spawned nil))
+    (cl-letf (((symbol-function 'y-or-n-p)
+               (lambda (p) (setq prompted p) confirm-ans))
+              ((symbol-function 'start-process)
+               (lambda (&rest args) (setq spawned args) nil)))
+      ;; Declined -> xdg-open NOT called
+      (setq confirm-ans nil spawned nil prompted nil)
+      (ecef--open-external-scheme "mailto:user@example.com?subject=Hi" "mailto")
+      (should (equal prompted
+                     "Open mailto link with system handler (mailto:user@example.com?subject=Hi)? "))
+      (should-not spawned)
+      ;; Confirmed -> xdg-open invoked asynchronously with direct argv
+      (setq confirm-ans t spawned nil prompted nil)
+      (ecef--open-external-scheme "mailto:user@example.com?subject=Hi" "mailto")
+      (should (equal prompted
+                     "Open mailto link with system handler (mailto:user@example.com?subject=Hi)? "))
+      (should (equal spawned
+                     '("ecef-xdg-open" nil "xdg-open"
+                       "mailto:user@example.com?subject=Hi"))))))
+
+(ert-deftest ecef-test-parity-cert-prompt-details ()
+  "Verify `ecef--cert-prompt' formats error name, CN, issuer, expiry, and session-only."
+  (with-temp-buffer
+    (rename-buffer "*ecef: badcert*" t)
+    (let ((p (ecef--cert-prompt
+              (current-buffer)
+              "https://127.0.0.1:8443/tls.html"
+              "ERR_CERT_AUTHORITY_INVALID"
+              '(:error_name "ERR_CERT_AUTHORITY_INVALID"
+                :subject_cn "127.0.0.1"
+                :issuer "127.0.0.1"
+                :valid_to "2026-12-20"
+                :self_signed t))))
+      (should (string-match-p "ERR_CERT_AUTHORITY_INVALID" p))
+      (should (string-match-p "CN=127.0.0.1" p))
+      (should (string-match-p "Issuer=127.0.0.1" p))
+      (should (string-match-p "Expires=2026-12-20" p))
+      (should (string-match-p "self-signed" p))
+      (should (string-match-p "this session only" p)))))
+
+(ert-deftest ecef-test-parity-host-start-args-cuj-flags ()
+  "Verify `ecef-remote-debugging-port' and `ecef-persist-session-cookies' CLI args."
+  (let ((ecef-remote-debugging-port 9222)
+        (ecef-persist-session-cookies t)
+        (ecef-allow-no-sandbox nil)
+        (ecef-enable-geolocation nil)
+        (ecef-widevine-cdm-path nil)
+        (ecef-host-log-file nil)
+        (ecef-host-extra-env nil)
+        (ecef-host-args nil))
+    (cl-letf (((symbol-function 'ecef--ewm-p) (lambda () nil)))
+      (let ((args (ecef--host-start-args)))
+        (should (member "--remote-debugging-port=9222" args))
+        (should (member "--persist-session-cookies" args))))))
+
+(ert-deftest ecef-test-parity-console-and-devtools ()
+  "Verify `*ecef-console*' formatting/cap and `ecef-devtools' IPC command."
+  (when (get-buffer "*ecef-console*")
+    (kill-buffer "*ecef-console*"))
+  (unwind-protect
+      (let ((ecef-console-max-lines 2)
+            (sent nil))
+        (with-temp-buffer
+          (rename-buffer "*ecef: dev*" t)
+          (setq ecef--id 12)
+          (ecef--handle-console (current-buffer)
+                                '(:level "warning" :message "first" :source "a.js" :line 1))
+          (ecef--handle-console (current-buffer)
+                                '(:level "error" :message "BOOM_42" :source "b.js" :line 7))
+          (ecef--handle-console (current-buffer)
+                                '(:level "info" :message "third" :source "c.js" :line 9))
+          (with-current-buffer "*ecef-console*"
+            (let ((txt (buffer-string)))
+              (should-not (string-match-p "first" txt))
+              (should (string-match-p "\\[ERROR\\] \\*ecef: dev\\* b\\.js:7: BOOM_42" txt))
+              (should (string-match-p "\\[INFO\\] \\*ecef: dev\\* c\\.js:9: third" txt))))
+          (cl-letf (((symbol-function 'ecef--send)
+                     (lambda (vid type &optional plist _ser _flags)
+                       (push (list vid type plist) sent))))
+            (ecef-devtools)
+            (should (equal sent (list (list 12 ecef--cmd-devtools '(:action "toggle"))))))))
+    (when (get-buffer "*ecef-console*")
+      (kill-buffer "*ecef-console*"))))
+
 (provide 'test-ecef-parity)
 ;;; test-ecef-parity.el ends here

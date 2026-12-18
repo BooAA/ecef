@@ -1901,6 +1901,17 @@ buffer).  Interactively, toggles JavaScript (or enables/disables with a
 positive/non-positive prefix argument).
 @end deffn
 
+@deffn Command ecef-devtools &optional action
+Toggle Chromium Developer Tools for the current @code{ecef} view.
+Optional @var{action} may be @code{"open"}, @code{"close"}, or
+@code{"toggle"} (default).
+@end deffn
+
+@deffn Command ecef-console &optional arg
+Display the @code{*ecef-console*} buffer and enable browser console
+forwarding (or disable with a negative prefix argument @var{arg}).
+@end deffn
+
 @deffn Command ecef-set-user-agent user-agent &optional scope
 Override the User-Agent string for @var{scope} (@code{view} or
 @code{profile}, default @code{view}); an empty string restores the

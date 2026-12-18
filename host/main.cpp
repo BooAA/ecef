@@ -416,6 +416,7 @@ int main(int argc, char **argv)
                  std::strcmp(argv[i], "--log-file") == 0 ||
                  std::strcmp(argv[i], "--profile-dir") == 0 ||
                  std::strcmp(argv[i], "--env") == 0 ||
+                 std::strcmp(argv[i], ecef::kRemoteDebuggingPortArg) == 0 ||
                  std::strcmp(argv[i], ecef::kWidevineCdmPathArg) == 0) &&
                 i + 1 < argc) {
                 ++i;

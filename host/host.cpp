@@ -604,6 +604,9 @@ void Host::handleFrame(const IpcFrame &f)
         if (obj->HasKey("javascript")) {
             view->setJavascriptEnabled(obj->GetBool("javascript"));
         }
+        if (obj->HasKey("console_log")) {
+            view->setConsoleLogEnabled(obj->GetBool("console_log"));
+        }
         InitialPlacement placement;
         auto getWin = [&obj](const char *key) -> Window {
             if (!obj->HasKey(key)) return None;
@@ -920,6 +923,16 @@ void Host::handleFrame(const IpcFrame &f)
         if (obj->HasKey("javascript")) {
             v->setJavascriptEnabled(obj->GetBool("javascript"));
         }
+        if (obj->HasKey("console_log")) {
+            v->setConsoleLogEnabled(obj->GetBool("console_log"));
+        }
+        break;
+    }
+    case ECEF_CMD_DEVTOOLS: {
+        std::string action = obj->HasKey("action") ? obj->GetString("action").ToString() : "toggle";
+        int x = obj->HasKey("x") ? obj->GetInt("x") : 0;
+        int y = obj->HasKey("y") ? obj->GetInt("y") : 0;
+        v->toggleDevTools(action, x, y);
         break;
     }
     case ECEF_CMD_UI_REPLY: {

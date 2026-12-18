@@ -174,6 +174,9 @@ public:
     void setUserAgent(const std::string &ua);
     void refreshUserAgent();
     void setJavascriptEnabled(bool enabled);
+    void setConsoleLogEnabled(bool enabled) { consoleLogEnabled_ = enabled; }
+    void toggleDevTools(const std::string &action, int x = 0, int y = 0);
+    void markBrowserCreating() { browserCreating_ = true; }
     void clipboard(const std::string &text, bool paste);
     void printToPdf(uint32_t serial, const std::string &path,
                     CefRefPtr<CefDictionaryValue> opts = nullptr);
@@ -243,6 +246,11 @@ public:
     void OnAddressChange(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                          const CefString &url) override;
     void OnStatusMessage(CefRefPtr<CefBrowser> browser, const CefString &value) override;
+    bool OnConsoleMessage(CefRefPtr<CefBrowser> browser,
+                          cef_log_severity_t level,
+                          const CefString &message,
+                          const CefString &source,
+                          int line) override;
     void OnLoadingProgressChange(CefRefPtr<CefBrowser> browser, double progress) override;
     void OnFullscreenModeChange(CefRefPtr<CefBrowser> browser, bool fullscreen) override;
     void OnMediaAccessChange(CefRefPtr<CefBrowser> browser,
