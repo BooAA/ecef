@@ -16,6 +16,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'ecef-test-lib)
+(require 'ecef-scroll)
 
 (defvar ecef-test-office-ime-dir
   (expand-file-name "office" (file-name-directory (or load-file-name buffer-file-name)))
@@ -203,6 +204,36 @@
                                 (ecef-test-office-ime--evlog-has log "compositionstart:")
                                 (ecef-test-office-ime--evlog-has log "compositionend:"))
                            (format "text=%S evlog=%S" txt log)))
+        ;; 2b. ecef-yank during active fcitx5-chewing composition must commit
+        ;; yanked text cleanly without losing prior text or duplicating it.
+        (ecef-test-js vid "window.evlog = []; 1" 0)
+        (ecef-test-xdotool "type" "--delay" "100" "su3")
+        (let ((preedit (ecef-test-await
+                        (let ((p (ecef-test-js vid "window.__canvasDoc.preedit" 0)))
+                          (and (stringp p) (not (string-empty-p p)) p))
+                        5)))
+          (kill-new "YANK_MID_IME")
+          (with-current-buffer buf (ecef-yank vid))
+          (let* ((after (ecef-test-await
+                         (let ((s (ecef-test-js vid "window.__canvasDoc.text" 0)))
+                           (and (stringp s) (string-match-p "YANK_MID_IME" s) s))
+                         5))
+                 (pre-after (ecef-test-js vid "window.__canvasDoc.preedit" 0))
+                 (count (if (stringp after)
+                            (let ((n 0) (pos 0))
+                              (while (string-match "YANK_MID_IME" after pos)
+                                (setq n (1+ n) pos (match-end 0)))
+                              n)
+                          0)))
+            (ecef-test-report "ime-docs-canvas-yank-mid-composition"
+                             (and preedit
+                                  (stringp after)
+                                  (string-match-p "你好" after)
+                                  (= count 1)
+                                  (equal pre-after ""))
+                             (format "preedit=%S after=%S count=%d pre-after=%S"
+                                     preedit after count pre-after))))
+        (ecef-test-xdotool "key" "Escape")
         (ecef-test-office-ime--remote "-c")
         (ecef-test-xdotool "key" "ctrl+g")
         (ecef-test-await (not (buffer-local-value 'ecef--insert buf)) 5)

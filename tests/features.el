@@ -3,6 +3,7 @@
 
 (require 'ecef-test-lib)
 (require 'ecef-caret)
+(require 'ecef-scroll)
 (declare-function ecef-module-stats "ecef-module" ())
 
 (defvar ecef-test-feat-dir
@@ -366,6 +367,47 @@ p { margin: 8px 0; }
       (ecef-test-report "clipboard-paste-to-page"
                        (equal pasted "ECEF-CLIP-FROM-EMACS")
                        (format "pasted=%S" pasted)))
+    (with-current-buffer buf
+      (ecef--set-buffer-focus buf nil))
+    (ecef-test-sleep 0.1)
+
+    ;; 3b2. ecef-yank into plain <input type="text"> (no JS paste handler,
+    ;; remote debugging disabled) and single-step Ctrl+Z undo
+    (ecef-test-js vid "(function(){
+      var inp = document.getElementById('clip-in');
+      inp.value = '';
+      inp.focus();
+      return document.activeElement === inp;
+    })()" 0)
+    (with-current-buffer buf
+      (ecef--set-buffer-focus buf t))
+    (ecef-test-await (and (buffer-local-value 'ecef--insert buf)
+                          (or (not (eq window-system 'x))
+                              (ecef-test--x-focus-in-p xid)))
+                     5)
+    (ecef-test-sleep 0.1)
+    (kill-new "YANK_PLAIN_UNDO")
+    (with-current-buffer buf (ecef-yank vid))
+    (let* ((rdp-off (null ecef-remote-debugging-port))
+           (yanked (ecef-test-await
+                    (let ((v (ecef-test-js vid "document.getElementById('clip-in').value" 0)))
+                      (and (equal v "YANK_PLAIN_UNDO") v))
+                    5)))
+      (when (and yanked (eq window-system 'x))
+        (ecef-test-xdotool "key" "ctrl+z"))
+      (let ((after-undo
+             (if (and yanked (eq window-system 'x))
+                 (ecef-test-await
+                  (let ((v (ecef-test-js vid "document.getElementById('clip-in').value" 0)))
+                    (and (equal v "") v))
+                  5)
+               "")))
+        (ecef-test-report "clipboard-yank-plain-input-undo"
+                         (and rdp-off
+                              (equal yanked "YANK_PLAIN_UNDO")
+                              (equal after-undo ""))
+                         (format "rdp-off=%S yanked=%S after-undo=%S"
+                                 rdp-off yanked after-undo))))
     (with-current-buffer buf
       (ecef--set-buffer-focus buf nil))
     (ecef-test-sleep 0.1)

@@ -9,7 +9,7 @@
 ;;   clipboard roundtrips, window.print() & ecef-print-to-pdf, 100-page
 ;;   document scroll/typing latency & post-close PSS.
 ;; - Canvas Docs (hidden-textarea + <canvas>): typing & Emacs ecef-yank via
-;;   ClipboardEvent('paste').
+;;   CDP Input.insertText.
 ;; - Sheets (SheetJS + 100x100 virtualized grid): formulas, keyboard nav,
 ;;   HTML table range copy/paste, .xlsx binary export + OOXML XML verification,
 ;;   10k-cell scroll/edit latency & PSS.
@@ -480,17 +480,17 @@ assert colors is None or len(colors) >= 2
                 5)))
       (ecef-test-report "docs-canvas-type" (equal txt "Canvas Hello")
                        (format "text=%S" txt)))
-    ;; ecef-yank must paste via real ClipboardEvent('paste') into hidden textarea
+    ;; ecef-yank inserts text into the hidden textarea via CDP Input.insertText
+    ;; (native Ctrl+V tests cover ClipboardEvent('paste')).
     (kill-new " EMACS_YANK")
     (with-current-buffer buf (ecef-yank vid))
-    (let* ((txt2 (ecef-test-await
-                  (let ((s (ecef-test-js vid "window.__canvasDoc.text" 0)))
-                    (and (stringp s) (string-match-p "EMACS_YANK" s) s))
-                  5))
-           (pevs (ecef-test-js vid "window.__canvasPasteEvents" 0)))
+    (let ((txt2 (ecef-test-await
+                 (let ((s (ecef-test-js vid "window.__canvasDoc.text" 0)))
+                   (and (equal s "Canvas Hello EMACS_YANK") s))
+                 5)))
       (ecef-test-report "clip-emacs-yank-canvas"
-                       (and txt2 (listp pevs) (> (length pevs) 0))
-                       (format "text=%S paste-events=%S" txt2 pevs)))
+                       (equal txt2 "Canvas Hello EMACS_YANK")
+                       (format "text=%S" txt2)))
     (iter-yield-from (ecef-test-office--exit-insert buf))
     (kill-buffer buf)))
 

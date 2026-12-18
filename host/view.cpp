@@ -3050,13 +3050,28 @@ void View::pushUserScriptsToRenderer()
     browser_->GetMainFrame()->SendProcessMessage(PID_RENDERER, msg);
 }
 
-void View::clipboard(const std::string & /*text*/, bool paste)
+void View::clipboard(const std::string &text, bool paste)
 {
     if (destroying_ || !browser_ || !browser_->GetMainFrame()) return;
     if (paste) {
-        // Host::handleCommand already populated the system clipboard; dispatch a
-        // native ClipboardEvent('paste') so both DOM and canvas editors receive it.
-        browser_->GetMainFrame()->Paste();
+        if (!text.empty()) {
+            // WHY: Calling GetMainFrame()->Paste() right after setClipboardText()
+            // races with Chromium's ClipboardOzone sequence-number guard:
+            // ClipboardCommands::Paste snapshots SequenceNumber() before the
+            // cross-connection XFixesSelectionNotify / wl_data_device.selection
+            // arrives, then silently aborts when the sequence number bumps during
+            // the read.  CDP Input.insertText (in-process via ExecuteDevToolsMethod,
+            // works with remote debugging disabled) inserts the text directly into
+            // the focused editable element with zero sleep and no clipboard race,
+            // behaves identically on X11 and Wayland, fires beforeinput/input, and
+            // pushes onto Blink's UndoStack.
+            auto params = CefDictionaryValue::Create();
+            params->SetString("text", text);
+            sendDevTools("Input.insertText", params, nullptr, false);
+        } else {
+            // Empty-text paste: preserve native rich-format paste (HTML/images).
+            browser_->GetMainFrame()->Paste();
+        }
     }
 }
 
