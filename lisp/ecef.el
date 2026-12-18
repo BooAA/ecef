@@ -120,6 +120,8 @@
 (declare-function notifications-notify "notifications" (&rest params))
 (declare-function browse-url-interactive-arg "browse-url" (prompt))
 (declare-function browse-url-xdg-open "browse-url" (url &optional ignored))
+(defvar ecef-remote-debugging-port)
+(defvar ecef-persist-session-cookies)
 (declare-function mailcap-extension-to-mime "mailcap" (extn))
 
 ;;;; Constants (matching protocol/ecef_proto.h)
@@ -590,6 +592,38 @@ empty/`about:blank' popup dialogs (such as Document Picture-in-Picture).
 When nil, `display-buffer' uses `display-buffer-alist' and defaults."
   :type '(choice (const :tag "Default (`display-buffer-alist')" nil)
                  sexp)
+  :group 'ecef)
+
+(defcustom ecef-remote-debugging-port nil
+  "TCP port for Chromium DevTools remote debugging, or nil to disable.
+When set to an integer in 1..65535, `ecef-host' starts Chromium with
+`--remote-debugging-port=PORT' listening on localhost.  Takes effect on
+the next `ecef-host' start (for example after \\[ecef-stop])."
+  :type '(choice (const :tag "Disabled" nil)
+                 (integer :tag "Port"))
+  :group 'ecef)
+
+(defcustom ecef-console-log nil
+  "Non-nil to forward page console messages to `*ecef-console*'.
+Customizing this variable updates all live `ecef' views."
+  :type 'boolean
+  :set (lambda (sym val)
+         (set-default sym val)
+         (when (fboundp 'ecef--sync-console-log)
+           (ecef--sync-console-log)))
+  :group 'ecef)
+
+(defcustom ecef-console-max-lines 5000
+  "Maximum number of lines retained in `*ecef-console*'."
+  :type 'natnum
+  :group 'ecef)
+
+(defcustom ecef-persist-session-cookies nil
+  "Non-nil to persist session cookies across `ecef-host' restarts.
+When nil (the default), only cookies with an explicit `Expires' or
+`Max-Age' are persisted to disk, matching Chrome.  Takes effect on the
+next `ecef-host' start (for example after \\[ecef-stop])."
+  :type 'boolean
   :group 'ecef)
 
 ;;;; Internal State
@@ -3320,6 +3354,25 @@ pickers (e.g. date/time/color) via `read-string'."
                              :print_background (ecef--json-bool ecef-print-background)
                              :prefer_css_page_size t)))
            (cons nil nil)))))))
+(defun ecef--open-external-scheme (url &optional scheme)
+  "Prompt to open external URL with `xdg-open' asynchronously.
+SCHEME is shown in the confirmation prompt."
+  (when (and (stringp url) (not (string-empty-p url)))
+    (let ((sch (downcase (or scheme
+                             (and (string-match "\\`\\([[:alpha:]][[:alnum:]+.-]*\\):" url)
+                                  (match-string 1 url))
+                             "external"))))
+      (when (y-or-n-p (format "Open %s link with system handler (%s)? "
+                              sch url))
+        (start-process "ecef-xdg-open" nil "xdg-open" url)))))
+
+(defun ecef--handle-external-scheme (view-id serial _buf data)
+  "Handle an `external_scheme' `UI_REQUEST' DATA for VIEW-ID and SERIAL."
+  (ecef--ui-reply view-id serial nil)
+  (let ((url (plist-get data :url))
+        (scheme (plist-get data :scheme)))
+    (when (and (stringp url) (not (string-empty-p url)))
+      (run-at-time 0 nil #'ecef--open-external-scheme url scheme))))
 
 (defun ecef--handle-ui-request (view-id serial data)
   "Dispatch `UI_REQUEST' DATA for VIEW-ID and SERIAL."
@@ -3335,6 +3388,7 @@ pickers (e.g. date/time/color) via `read-string'."
         ("cert" (ecef--handle-cert view-id serial buf data))
         ("desktop_media" (ecef--handle-desktop-media view-id serial buf data))
         ("print" (ecef--handle-print view-id serial buf data))
+        ("external_scheme" (ecef--handle-external-scheme view-id serial buf data))
         ((or "select" "datetime") (ecef--handle-select view-id serial buf data))
         ("context_menu" (ecef--handle-context-menu view-id serial buf data))
         (_ (ecef--ui-reply view-id serial nil))))))

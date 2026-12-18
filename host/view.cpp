@@ -3451,13 +3451,65 @@ bool View::OnBeforePopup(CefRefPtr<CefBrowser> /*browser*/,
 bool View::OnBeforeBrowse(CefRefPtr<CefBrowser> /*browser*/,
                           CefRefPtr<CefFrame> frame,
                           CefRefPtr<CefRequest> request,
-                          bool /*user_gesture*/,
+                          bool user_gesture,
                           bool /*is_redirect*/)
 {
-    if (!destroying_ && frame && frame->IsMain() && request) {
-        applyUserAgentOverride(request->GetURL().ToString());
+    if (!destroying_ && request) {
+        const std::string url = request->GetURL().ToString();
+        const std::string scheme = extractUrlScheme(url);
+        if (!scheme.empty() && !isInternalBrowserScheme(scheme)) {
+            if (host_ && host_->ipc()) {
+                lastExternalSchemeUrl_ = url;
+                lastExternalSchemeUs_ = monotonicUs();
+                auto d = CefDictionaryValue::Create();
+                d->SetString("kind", "external_scheme");
+                d->SetString("url", url);
+                d->SetString("scheme", scheme);
+                d->SetBool("user_gesture", user_gesture);
+                const uint32_t serial = host_->allocSerial();
+                host_->ipc()->sendDict(ECEF_EVT_UI_REQUEST, id_, serial, d, ECEF_FLAG_ESSENTIAL);
+            }
+            return true;
+        }
+        if (frame && frame->IsMain()) {
+            if (request->GetResourceType() == RT_MAIN_FRAME) {
+                lastMainFrameNavUrl_ = url;
+            }
+            applyUserAgentOverride(url);
+        }
     }
     return false;
+}
+
+void View::OnProtocolExecution(CefRefPtr<CefBrowser> /*browser*/,
+                               CefRefPtr<CefFrame> /*frame*/,
+                               CefRefPtr<CefRequest> request,
+                               bool &allow_os_execution)
+{
+    // Runs on TID_IO: never spawn OS handlers silently; delegate to Emacs on TID_UI.
+    allow_os_execution = false;
+    if (!request) return;
+    const std::string url = request->GetURL().ToString();
+    const std::string scheme = extractUrlScheme(url);
+    if (scheme.empty() || isInternalBrowserScheme(scheme)) return;
+    CefRefPtr<View> self(this);
+    postUiTask([self, url, scheme]() {
+        if (!self || self->destroying_ || !self->host_ || !self->host_->ipc()) return;
+        const int64_t nowUs = monotonicUs();
+        if (self->lastExternalSchemeUrl_ == url &&
+            (nowUs - self->lastExternalSchemeUs_) < 1000000LL) {
+            return;
+        }
+        self->lastExternalSchemeUrl_ = url;
+        self->lastExternalSchemeUs_ = nowUs;
+        auto d = CefDictionaryValue::Create();
+        d->SetString("kind", "external_scheme");
+        d->SetString("url", url);
+        d->SetString("scheme", scheme);
+        d->SetBool("user_gesture", false);
+        const uint32_t serial = self->host_->allocSerial();
+        self->host_->ipc()->sendDict(ECEF_EVT_UI_REQUEST, self->id_, serial, d, ECEF_FLAG_ESSENTIAL);
+    });
 }
 
 CefResourceRequestHandler::ReturnValue View::OnBeforeResourceLoad(

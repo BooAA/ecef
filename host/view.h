@@ -319,6 +319,10 @@ public:
                                      CefRefPtr<CefFrame> frame,
                                      CefRefPtr<CefRequest> request,
                                      CefRefPtr<CefCallback> callback) override;
+    void OnProtocolExecution(CefRefPtr<CefBrowser> browser,
+                             CefRefPtr<CefFrame> frame,
+                             CefRefPtr<CefRequest> request,
+                             bool &allow_os_execution) override;
 
     // CefFindHandler
     void OnFindResult(CefRefPtr<CefBrowser> browser,
@@ -574,7 +578,11 @@ private:
     mutable std::mutex viewUaMu_;
     std::atomic<bool> hasViewUa_{false};
     bool jsEnabled_ = true;
+    bool consoleLogEnabled_ = false;
     bool jsSettingInFlight_ = false;
+    std::string lastMainFrameNavUrl_;
+    std::string lastExternalSchemeUrl_;
+    int64_t lastExternalSchemeUs_ = 0;
     std::string pendingReloadAfterJs_;
     std::vector<PendingJs> pendingJs_;
     std::vector<PendingJs> pendingIsoJs_;

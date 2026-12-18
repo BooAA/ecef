@@ -1259,6 +1259,27 @@ Natural number specifying how many trailing lines of
 @code{200}.
 @end defopt
 
+@defopt ecef-remote-debugging-port
+TCP port for Chromium DevTools remote debugging, or @code{nil} (the
+default) to disable.  Changes take effect on the next host start.
+@end defopt
+
+@defopt ecef-console-log
+When non-@code{nil}, forward page console messages to the
+@code{*ecef-console*} buffer.  Default is @code{nil}.
+@end defopt
+
+@defopt ecef-console-max-lines
+Maximum number of lines retained in @code{*ecef-console*}.  Default is
+@code{5000}.
+@end defopt
+
+@defopt ecef-persist-session-cookies
+When non-@code{nil}, persist session cookies (without @code{Expires} or
+@code{Max-Age}) across @command{ecef-host} restarts.  Default is
+@code{nil}.  Changes take effect on the next host start.
+@end defopt
+
 @node Hooks and Public Variables
 @section Hooks and Public Variables
 @cindex hooks
