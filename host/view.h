@@ -408,6 +408,7 @@ private:
     };
 
     void syncBrowserGeometry();
+    unsigned long focusBrowserWindow(bool syncAfter = false);
     void flushPendingWindowTitle();
     void finishMovedDownload(uint32_t dlId);
     void pruneCompletedDownloads();

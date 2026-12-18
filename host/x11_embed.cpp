@@ -271,44 +271,62 @@ void X11Embed::flush()
 void X11Embed::applyHiddenAtom(Window target, bool hidden)
 {
     if (!dpy_ || target == None || netWmState_ == None || netWmStateHidden_ == None) return;
-    Atom actualType = None;
-    int actualFormat = 0;
-    unsigned long nitems = 0;
-    unsigned long bytesAfter = 0;
-    unsigned char *data = nullptr;
-    std::vector<Atom> atoms;
-    bool hasHidden = false;
-    if (XGetWindowProperty(dpy_, target, netWmState_, 0, 64, False, XA_ATOM,
-                           &actualType, &actualFormat, &nitems, &bytesAfter, &data) == Success &&
-        data) {
-        if (actualFormat == 32 && nitems > 0) {
-            const Atom *src = reinterpret_cast<const Atom *>(data);
-            atoms.reserve(nitems + 1);
-            for (unsigned long i = 0; i < nitems; ++i) {
-                if (src[i] == netWmStateHidden_) {
-                    hasHidden = true;
+    // WHY: Browser child windows are not WM-managed, so caching
+    // _NET_WM_STATE_HIDDEN and any other _NET_WM_STATE atoms avoids 2x
+    // synchronous XGetWindowProperty round-trips on every show/hide switch.
+    auto &entry = hiddenStateCache_[target];
+    if (!entry.initialized) {
+        Atom actualType = None;
+        int actualFormat = 0;
+        unsigned long nitems = 0;
+        unsigned long bytesAfter = 0;
+        unsigned char *data = nullptr;
+        entry.hasHidden = false;
+        entry.otherAtoms.clear();
+        if (XGetWindowProperty(dpy_, target, netWmState_, 0, 64, False, XA_ATOM,
+                               &actualType, &actualFormat, &nitems, &bytesAfter, &data) == Success &&
+            data) {
+            if (actualFormat == 32 && nitems > 0) {
+                const Atom *src = reinterpret_cast<const Atom *>(data);
+                entry.otherAtoms.reserve(nitems);
+                for (unsigned long i = 0; i < nitems; ++i) {
+                    if (src[i] == netWmStateHidden_) {
+                        entry.hasHidden = true;
+                    } else {
+                        entry.otherAtoms.push_back(src[i]);
+                    }
                 }
-                atoms.push_back(src[i]);
             }
+            XFree(data);
         }
-        XFree(data);
+        entry.initialized = true;
     }
 
+    if (entry.hasHidden == hidden) return;
+    entry.hasHidden = hidden;
+
     if (hidden) {
-        if (hasHidden) return;
+        std::vector<Atom> atoms = entry.otherAtoms;
         atoms.push_back(netWmStateHidden_);
         XChangeProperty(dpy_, target, netWmState_, XA_ATOM, 32, PropModeReplace,
                         reinterpret_cast<const unsigned char *>(atoms.data()),
                         static_cast<int>(atoms.size()));
+    } else if (entry.otherAtoms.empty()) {
+        XDeleteProperty(dpy_, target, netWmState_);
     } else {
-        if (!hasHidden) return;
-        atoms.erase(std::remove(atoms.begin(), atoms.end(), netWmStateHidden_), atoms.end());
-        if (atoms.empty()) {
-            XDeleteProperty(dpy_, target, netWmState_);
-        } else {
-            XChangeProperty(dpy_, target, netWmState_, XA_ATOM, 32, PropModeReplace,
-                            reinterpret_cast<const unsigned char *>(atoms.data()),
-                            static_cast<int>(atoms.size()));
+        XChangeProperty(dpy_, target, netWmState_, XA_ATOM, 32, PropModeReplace,
+                        reinterpret_cast<const unsigned char *>(entry.otherAtoms.data()),
+                        static_cast<int>(entry.otherAtoms.size()));
+    }
+}
+
+void X11Embed::clearWindowHiddenStateCache(Window win)
+{
+    if (win == None) return;
+    hiddenStateCache_.erase(win);
+    if (auto it = cachedDescendants_.find(win); it != cachedDescendants_.end()) {
+        for (Window desc : it->second) {
+            hiddenStateCache_.erase(desc);
         }
     }
 }
@@ -361,7 +379,7 @@ void X11Embed::setWindowHiddenState(Window win, bool hidden, Window cachedChild)
     XFlush(dpy_);
 }
 
-unsigned long X11Embed::setInputFocus(Window win, bool descend)
+unsigned long X11Embed::setInputFocus(Window win, bool descend, Window *resolvedTargetOut)
 {
     if (!dpy_ || win == None) return 0;
     PostSyncDrain postDrain{descend ? this : nullptr};
@@ -382,6 +400,9 @@ unsigned long X11Embed::setInputFocus(Window win, bool descend)
             if (next == None) break;
             target = next;
         }
+    }
+    if (resolvedTargetOut) {
+        *resolvedTargetOut = target;
     }
     unsigned long seq = NextRequest(dpy_);
     XSetInputFocus(dpy_, target, RevertToParent, CurrentTime);
@@ -615,6 +636,7 @@ void X11Embed::unwatchWindow(Window win)
     if (win == None) return;
     watchedWindows_.erase(win);
     frameHiddenCache_.erase(win);
+    hiddenStateCache_.erase(win);
 }
 
 void X11Embed::onWindowDestroyed(Window win)
@@ -622,6 +644,7 @@ void X11Embed::onWindowDestroyed(Window win)
     if (win == None) return;
     watchedWindows_.erase(win);
     frameHiddenCache_.erase(win);
+    clearWindowHiddenStateCache(win);
     pendingDestroyContainers_.erase(win);
     if (xsettingsOwner_ == win) {
         xsettingsOwner_ = None;
@@ -945,6 +968,10 @@ void X11Embed::drainEvents()
         case PropertyNotify:
             if (ev.xproperty.state == PropertyDelete && !incrTransfers_.empty()) {
                 handleIncrPropertyDelete(ev.xproperty.window, ev.xproperty.atom);
+            }
+            if (auto hIt = hiddenStateCache_.find(ev.xproperty.window);
+                hIt != hiddenStateCache_.end() && ev.xproperty.atom == netWmState_) {
+                hiddenStateCache_.erase(hIt);
             }
             if (auto it = frameHiddenCache_.find(ev.xproperty.window);
                 it != frameHiddenCache_.end()) {

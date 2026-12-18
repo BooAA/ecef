@@ -609,7 +609,11 @@ void View::reparent(Window parentXid, Window outerXid, uint32_t serial)
         visible_ = false;
         hasEffectiveVisible_ = true;
         if (browserXid_ != None) {
+            host_->x11()->clearWindowHiddenStateCache(browserXid_);
             host_->x11()->unmapWindow(browserXid_);
+        }
+        if (browserChildXid_ != None) {
+            host_->x11()->clearWindowHiddenStateCache(browserChildXid_);
         }
         host_->x11()->parkContainer(containerXid_);
         scheduleFreezeIfHidden();
@@ -1029,8 +1033,7 @@ void View::setFocus(bool focused, bool returnFocus, uint32_t serial)
                 // Transfer X11 input focus BEFORE CefBrowserHost::SetFocus(true) so
                 // Emacs's XIM FocusOut reaches fcitx5/IBus before Chromium's D-Bus
                 // FocusIn; otherwise Emacs's delayed FocusOut clobbers the active IC.
-                lastFocusSeq_ = host_->x11()->setInputFocus(browserXid_, true);
-                host_->x11()->sync();
+                lastFocusSeq_ = focusBrowserWindow(true);
                 x11Focused_ = true;
             }
             if (browser_) {
@@ -1296,9 +1299,45 @@ void View::ensureDevToolsObserver()
     }
 }
 
+void View::execJs(uint32_t serial, const std::string &code, uint32_t world)
+{
+    if (destroying_) return;
+    if (!browser_ || !browser_->GetMainFrame()) {
+        pendingJs_.push_back(PendingJs{serial, code, world});
+        return;
+    }
+    // World 0 uses the renderer CefProcessMessage fast path (zero DevTools
+    // overhead, respects javascript=false and CSP sandbox); world 1 uses CDP
+    // Page.createIsolatedWorld + Runtime.evaluate so internal scripts stay
+    // immune to page CSP and page JS tampering (tests/js-world.el,
+    // tests/csp-sandbox.el).
+    if (world != 0) {
+        evalIsolatedJs(serial, code);
+        return;
+    }
+    CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create("ecef_exec_js");
+    CefRefPtr<CefListValue> args = msg->GetArgumentList();
+    args->SetInt(0, static_cast<int>(serial));
+    args->SetString(1, code);
+    args->SetInt(2, static_cast<int>(world));
+    args->SetBool(3, jsEnabled_);
+    browser_->GetMainFrame()->SendProcessMessage(PID_RENDERER, msg);
+}
+
+void View::ensureDevToolsObserver()
+{
+    if (devToolsReg_ || !browser_ || !browser_->GetHost()) return;
+    CefRefPtr<ViewDevToolsObserver> obs = new ViewDevToolsObserver(this);
+    devToolsReg_ = browser_->GetHost()->AddDevToolsMessageObserver(obs);
+    if (devToolsReg_ && !jsEnabled_) {
+        applyJavascriptEnabled();
+    }
+}
+
 int View::sendDevTools(const std::string &method,
                        CefRefPtr<CefDictionaryValue> params,
-                       std::function<void(bool, CefRefPtr<CefDictionaryValue>)> cb)
+                       std::function<void(bool, CefRefPtr<CefDictionaryValue>)> cb,
+                       bool parseResult)
 {
     if (destroying_ || !browser_ || !browser_->GetHost()) {
         if (cb) cb(false, nullptr);
@@ -1311,13 +1350,13 @@ int View::sendDevTools(const std::string &method,
         id = nextDevToolsId_++;
     }
     if (cb) {
-        devToolsCbs_[id] = std::move(cb);
+        devToolsCbs_[id] = DevToolsCb{std::move(cb), parseResult};
     }
     int ret = browser_->GetHost()->ExecuteDevToolsMethod(id, method, params);
     if (ret <= 0) {
         auto it = devToolsCbs_.find(id);
         if (it != devToolsCbs_.end()) {
-            auto fn = std::move(it->second);
+            auto fn = std::move(it->second.cb);
             devToolsCbs_.erase(it);
             if (fn) fn(false, nullptr);
         }
@@ -1326,9 +1365,9 @@ int View::sendDevTools(const std::string &method,
     if (ret != id) {
         auto it = devToolsCbs_.find(id);
         if (it != devToolsCbs_.end()) {
-            auto fn = std::move(it->second);
+            DevToolsCb entry = std::move(it->second);
             devToolsCbs_.erase(it);
-            devToolsCbs_[ret] = std::move(fn);
+            devToolsCbs_[ret] = std::move(entry);
         }
     }
     return ret;
@@ -1338,14 +1377,17 @@ void View::onDevToolsResult(int msgId, bool success, const void *result, size_t 
 {
     auto it = devToolsCbs_.find(msgId);
     if (it == devToolsCbs_.end()) return;
-    auto cb = std::move(it->second);
+    DevToolsCb entry = std::move(it->second);
     devToolsCbs_.erase(it);
     CefRefPtr<CefDictionaryValue> dict;
-    if (result && resultSize > 0) {
+    // WHY: Fire-and-forget calls (e.g. serial == 0 evalIsolatedJs) only inspect
+    // success to detect invalidated contexts; skipping JSON string copy and
+    // CefParseJSON avoids TID_UI parsing overhead on every scroll keypress.
+    if (entry.parseResult && result && resultSize > 0) {
         std::string json(static_cast<const char *>(result), resultSize);
         dict = Ipc::jsonToDict(json);
     }
-    if (cb) cb(success, dict);
+    if (entry.cb) entry.cb(success, dict);
 }
 
 void View::onDevToolsDetached()
@@ -1357,7 +1399,7 @@ void View::onDevToolsDetached()
     auto cbs = std::move(devToolsCbs_);
     devToolsCbs_.clear();
     for (auto &kv : cbs) {
-        if (kv.second) kv.second(false, nullptr);
+        if (kv.second.cb) kv.second.cb(false, nullptr);
     }
 }
 
@@ -1460,10 +1502,14 @@ void View::evalIsolatedJs(uint32_t serial, const std::string &code, bool retried
         ensureIsolatedWorld();
         return;
     }
+    const bool fireAndForget = (serial == 0);
     auto p = CefDictionaryValue::Create();
     p->SetString("expression", code);
     p->SetInt("contextId", isolatedCtxId_);
-    p->SetBool("returnByValue", true);
+    // WHY: When serial == 0 (scroll and other fire-and-forget actions), Emacs
+    // discards the return value; disabling returnByValue and skipping JSON
+    // parsing avoids renderer serialization and TID_UI JSON work per keypress.
+    p->SetBool("returnByValue", !fireAndForget);
     p->SetBool("awaitPromise", false);
     CefRefPtr<View> self(this);
     sendDevTools("Runtime.evaluate", p, [self, serial, code, retried](bool ok, CefRefPtr<CefDictionaryValue> res) {
@@ -1509,7 +1555,7 @@ void View::evalIsolatedJs(uint32_t serial, const std::string &code, bool retried
         }
         std::string payload = "{\"value\":" + valJson + ",\"error\":null}";
         self->host_->ipc()->sendRaw(ECEF_EVT_JS_RESULT, self->id_, serial, payload, ECEF_FLAG_ESSENTIAL);
-    });
+    }, !fireAndForget);
 }
 
 void View::flushPendingJs()
@@ -1692,8 +1738,7 @@ void View::onX11ButtonPress()
             browser_->GetHost()->SetFocus(true);
         }
         if (!host_->isWayland() && host_->x11() && browserXid_ != None && visible_) {
-            lastFocusSeq_ = host_->x11()->setInputFocus(browserXid_, true);
-            host_->x11()->sync();
+            lastFocusSeq_ = focusBrowserWindow(true);
             x11Focused_ = true;
         }
         settingFocus_ = false;
@@ -1716,7 +1761,7 @@ void View::onX11FocusIn(int detail)
         detail != NotifyPointer && detail != NotifyPointerRoot && detail != NotifyDetailNone &&
         host_->x11() && browserXid_ != None && visible_) {
         settingFocus_ = true;
-        lastFocusSeq_ = host_->x11()->setInputFocus(browserXid_, true);
+        lastFocusSeq_ = focusBrowserWindow(false);
         settingFocus_ = false;
         if (browser_) {
             browser_->GetHost()->SetFocus(true);
@@ -1738,15 +1783,33 @@ bool View::shouldSuppressBrowserFocusOut(int mode, int detail) const
            host_->x11() && host_->x11()->isPointerInside(containerXid_);
 }
 
+unsigned long View::focusBrowserWindow(bool syncAfter)
+{
+    if (!host_ || !host_->x11() || browserXid_ == None) return 0;
+    // WHY: Pass cached browserChildXid_ directly with descend=false so
+    // focus-in skips 1-4 synchronous XQueryTree round-trips; only descend
+    // when browserChildXid_ is not yet known, and cache the resolved child.
+    Window target = (browserChildXid_ != None) ? browserChildXid_ : browserXid_;
+    Window resolved = None;
+    const bool descend = (target == browserXid_);
+    unsigned long seq = host_->x11()->setInputFocus(target, descend, descend ? &resolved : nullptr);
+    if (descend && resolved != None && resolved != browserXid_) {
+        setBrowserChildXid(resolved);
+    }
+    if (syncAfter) {
+        host_->x11()->sync();
+    }
+    return seq;
+}
+
 void View::reassertBrowserFocus()
 {
     if (destroying_ || host_->isWayland() || !host_->x11() ||
         browserXid_ == None || !visible_) {
         return;
     }
-    Window target = (browserChildXid_ != None) ? browserChildXid_ : browserXid_;
     settingFocus_ = true;
-    lastFocusSeq_ = host_->x11()->setInputFocus(target, target == browserXid_);
+    lastFocusSeq_ = focusBrowserWindow(false);
     x11Focused_ = true;
     settingFocus_ = false;
     if (browser_) {
@@ -1847,7 +1910,7 @@ void View::onX11FocusOut(int mode, int detail, unsigned long serial)
         }
         if (browserXid_ != None && visible_) {
             settingFocus_ = true;
-            lastFocusSeq_ = host_->x11()->setInputFocus(browserXid_, true);
+            lastFocusSeq_ = focusBrowserWindow(false);
             x11Focused_ = true;
             settingFocus_ = false;
         }
@@ -2053,7 +2116,7 @@ bool View::OnProcessMessageReceived(CefRefPtr<CefBrowser> /*browser*/,
                 if (browser_) browser_->GetHost()->SetFocus(true);
                 if (!host_->isWayland() && host_->x11() && browserXid_ != None && visible_) {
                     settingFocus_ = true;
-                    lastFocusSeq_ = host_->x11()->setInputFocus(browserXid_, true);
+                    lastFocusSeq_ = focusBrowserWindow(false);
                     x11Focused_ = true;
                     settingFocus_ = false;
                 }
@@ -2071,7 +2134,7 @@ bool View::OnProcessMessageReceived(CefRefPtr<CefBrowser> /*browser*/,
                 settingFocus_ = true;
                 if (browser_) browser_->GetHost()->SetFocus(true);
                 if (!toplevel_ && !host_->isWayland() && host_->x11() && browserXid_ != None && visible_) {
-                    lastFocusSeq_ = host_->x11()->setInputFocus(browserXid_, true);
+                    lastFocusSeq_ = focusBrowserWindow(false);
                     x11Focused_ = true;
                 }
                 settingFocus_ = false;
@@ -2191,8 +2254,13 @@ void View::OnBeforeClose(CefRefPtr<CefBrowser> /*browser*/)
     isolatedCtxId_ = 0;
     isoWorldSeededCtxId_ = 0;
     creatingIsoWorld_ = false;
+    if (host_ && host_->x11()) {
+        host_->x11()->clearWindowHiddenStateCache(browserXid_);
+        host_->x11()->clearWindowHiddenStateCache(browserChildXid_);
+    }
     browser_ = nullptr;
     browserXid_ = None;
+    browserChildXid_ = None;
     closed_ = true;
     if (cefWindow_) {
         CefRefPtr<CefWindow> w = cefWindow_;
@@ -2761,7 +2829,7 @@ void View::OnGotFocus(CefRefPtr<CefBrowser> /*browser*/)
             focused_ = true;
             if (browserXid_ != None && visible_ && host_->x11()) {
                 settingFocus_ = true;
-                lastFocusSeq_ = host_->x11()->setInputFocus(browserXid_, true);
+                lastFocusSeq_ = focusBrowserWindow(false);
                 x11Focused_ = true;
                 settingFocus_ = false;
             }
@@ -2973,7 +3041,7 @@ void View::handleUiReply(uint32_t serial, bool accepted, CefRefPtr<CefValue> val
     if (wasFocusPerm && accepted && browser_) {
         if (toplevel_ && host_ && !host_->isWayland() && host_->x11() && browserXid_ != None && visible_) {
             settingFocus_ = true;
-            lastFocusSeq_ = host_->x11()->setInputFocus(browserXid_);
+            lastFocusSeq_ = focusBrowserWindow(false);
             x11Focused_ = true;
             settingFocus_ = false;
         }

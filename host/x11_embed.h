@@ -55,7 +55,8 @@ public:
     void raiseWindow(Window win);
     void flush();
     void setWindowHiddenState(Window win, bool hidden, Window cachedChild = None);
-    unsigned long setInputFocus(Window win, bool descend = false);
+    void clearWindowHiddenStateCache(Window win);
+    unsigned long setInputFocus(Window win, bool descend = false, Window *resolvedTargetOut = nullptr);
     void sendKeyPress(Window target, unsigned int keycode, unsigned int state);
     bool translateKeyEvent(unsigned int keycode, unsigned int x11State,
                            int *vkeyOut, uint32_t *cefModsOut, bool *isModOut = nullptr) const;
@@ -134,9 +135,15 @@ private:
         bool hasNetWmState = false;
         bool netHidden = false;
     };
+    struct NetWmStateCache {
+        bool initialized = false;
+        bool hasHidden = false;
+        std::vector<Atom> otherAtoms;
+    };
 
     std::unordered_set<Window> watchedWindows_;
     mutable std::unordered_map<Window, FrameHiddenCache> frameHiddenCache_;
+    std::unordered_map<Window, NetWmStateCache> hiddenStateCache_;
     std::unordered_set<Window> pendingDestroyContainers_;
     std::unordered_map<Window, std::vector<Window>> cachedDescendants_;
     int xiOpcode_ = -1;
