@@ -62,6 +62,20 @@ ECEF_EWM_EMACS="${ECEF_EWM_EMACS_DIR:-$HOME/.cache/ecef-test-emacs}/pwayl/bin/em
 - Live-network suites (`cuj`, `gpu`, `youtube-ui`, `youtube-human`, `yt-nav`, `qa`): max 2 retries (`FLAKY` logged in `tests/flake-history.jsonl`); quarantine in `tests/quarantine.txt` requires a written reason.
 - Sanitizers (`ASan+UBSan`, `TSan`): 0 errors, 0 races in our code. `tests/tsan.supp` is strictly for documented uninstrumented third-party libraries.
 - Never loosen test assertions or gate thresholds without data and an ADR.
+- **End-to-end outcome verification:** Every test must assert the observable end-to-end outcome, not merely that a page opened or an API resolved:
+  - typing: exact text read back from the document model; IME: committed characters;
+  - clipboard: exact payload received on the other side (with HTML formatting preserved where expected);
+  - shortcuts: formatting or undo/redo state actually changed;
+  - upload: server received the file with a matching hash;
+  - export/download: file exists, has the expected type, opens/parses, and matches expected content;
+  - print: PDF exists and contains the expected text;
+  - presentation fullscreen: actual fullscreen window geometry and clean exit;
+  - popup/OAuth: `postMessage` delivered and opener state updated;
+  - notifications: displayed/delivered;
+  - screen/window share: received pixels match the chosen source;
+  - camera/mic: frames or tones received;
+  - calendar: event appears at the expected time after create/drag/resize.
+- **Per-app feature inventory:** For multi-feature application suites, maintain a feature inventory marking each main feature covered or not covered (with a reason) so coverage gaps remain visible.
 
 ---
 
