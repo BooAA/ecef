@@ -80,13 +80,47 @@
                                (format "dpr1=%S dpr2=%S" dpr1 dpr2)))))
 
         ;; 3. Fresh restart at XSETTINGS scale=2 with auto (`ecef-scale-factor' nil) picks up DPR=2
+        ;;    without double-dividing window.outerWidth/outerHeight (so <input type="file"> works).
+        (set-frame-size (selected-frame) 1000 720 t)
+        (redisplay t)
         (ecef-stop t)
         (setq ecef-scale-factor nil)
-        (let* ((buf (ecef-test-open "data:text/html,<title>xs</title><body>xsettings</body>" 25))
+        (let* ((buf (ecef-test-open "data:text/html,<title>xs</title><body style='margin:0'><input id='f1' type='file' style='width:220px;height:40px'></body>" 25))
                (vid (buffer-local-value 'ecef--id buf))
-               (dpr (ecef-test-js vid "window.devicePixelRatio" 0)))
+               (xid (buffer-local-value 'ecef--xid buf))
+               (dpr (ecef-test-js vid "window.devicePixelRatio" 0))
+               (iw (ecef-test-js vid "window.innerWidth" 0))
+               (ih (ecef-test-js vid "window.innerHeight" 0))
+               (ow (ecef-test-js vid "window.outerWidth" 0))
+               (oh (ecef-test-js vid "window.outerHeight" 0)))
           (ecef-test-report "xsettings-qt-auto-dpr-2"
                            (and (numberp dpr) (< (abs (- dpr 2.0)) 0.05))
-                           (format "dpr=%S" dpr)))))))
+                           (format "dpr=%S" dpr))
+          (ecef-test-report "xsettings-2x-outer-bounds-not-double-divided"
+                           (and (numberp iw) (numberp ih) (numberp ow) (numberp oh)
+                                (>= ow (- iw 2)) (>= oh (- ih 2)))
+                           (format "inner=%Sx%S outer=%Sx%S" iw ih ow oh))
+          (ecef-test-await-geom xid (selected-window) 6)
+          (let ((saw-file-dlg nil)
+                (t-fc (float-time)))
+            (cl-letf (((symbol-function 'read-file-name)
+                       (lambda (&rest _)
+                         (setq saw-file-dlg t)
+                         (signal 'quit nil))))
+              (let* ((info (ecef-test-x-info xid))
+                     (cx (+ (or (plist-get info :abs-x) 0) 60))
+                     (cy (+ (or (plist-get info :abs-y) 0) 40)))
+                (ecef-test-xdotool "mousemove" "--sync"
+                                  (number-to-string cx) (number-to-string cy)
+                                  "click" "1")
+                (let ((ev (ecef-test-await
+                           (ecef-test-find-event
+                            ecef--evt-ui-request t-fc vid
+                            (lambda (d) (equal (plist-get d :kind) "file_dialog")))
+                           6)))
+                  (ecef-test-report "xsettings-2x-file-input-not-suppressed"
+                                   (and ev saw-file-dlg)
+                                   (format "ev=%S prompted=%S outer=%Sx%S"
+                                           (and ev t) saw-file-dlg ow oh)))))))))))
 
 ;;; xsettings-scale.el ends here

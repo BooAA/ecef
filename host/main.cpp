@@ -4,6 +4,7 @@
 #include "host.h"
 #include "hostlog.h"
 #include "widevine.h"
+#include "x11_embed.h"
 
 #include "include/cef_app.h"
 #include "include/cef_command_line.h"
@@ -523,6 +524,21 @@ int main(int argc, char **argv)
             std::fprintf(stderr,
                          "ecef-host: WARNING: failed to write Widevine CDM hint file under '%s'\n",
                          cacheBase.c_str());
+        }
+    }
+
+    // WHY: XSETTINGS daemons that publish both Gdk/WindowScalingFactor=N and
+    // pre-scaled Xft/DPI=96*N*1024 without Gdk/UnscaledDPI cause GTK3/Chromium
+    // (GtkUi::GetDisplayConfig) to multiply monitor_scale * font_scale = N*N
+    // (e.g. 4.0 at 2x).  That double-divides Aura's DIP bounds (window.outerWidth,
+    // window.screen, WebContents::GetSize) and trips Chromium's 400x300
+    // file-chooser minimum window-size guard.  Pinning GDK_SCALE=1 when
+    // Gdk/UnscaledDPI is absent keeps monitor_scale=1 while letting Chromium
+    // track live Xft/DPI changes directly.
+    if (!wayland && !std::getenv("GDK_SCALE") && !std::getenv("GDK_DPI_SCALE")) {
+        const ecef::XSettingsScale xs = ecef::X11Embed::probeXSettingsScale();
+        if (xs.gdkScale > 0 && xs.xftDpiScale > 0.05 && !xs.hasUnscaledDpi) {
+            setenv("GDK_SCALE", "1", 0);
         }
     }
 

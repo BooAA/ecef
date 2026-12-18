@@ -1306,8 +1306,13 @@ double View::effectiveZoom() const
     if (host_ && host_->x11()) {
         const auto &xs = host_->x11()->xsettings();
         if (xs.gdkScale > 0 && xs.xftDpiScale > 0.05) {
-            if (nativeDpr <= 1.05 && xs.gdkScale * xs.xftDpiScale > 1.05) {
-                nativeDpr = static_cast<double>(xs.gdkScale) * xs.xftDpiScale;
+            const char *gdkScaleEnv = std::getenv("GDK_SCALE");
+            const bool gdkPinnedOne = (gdkScaleEnv && std::strcmp(gdkScaleEnv, "1") == 0);
+            const double expectedNative = (xs.hasUnscaledDpi || gdkPinnedOne)
+                ? xs.xftDpiScale
+                : static_cast<double>(xs.gdkScale) * xs.xftDpiScale;
+            if (nativeDpr <= 1.05 && expectedNative > 1.05) {
+                nativeDpr = expectedNative;
             }
             if (targetScale <= 0.0) {
                 targetScale = xs.xftDpiScale;

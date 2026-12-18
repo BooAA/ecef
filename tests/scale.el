@@ -129,13 +129,18 @@ POINTS are (DX . DY) device-pixel offsets from (ABS-X, ABS-Y)."
               (ax (plist-get info :abs-x))
               (ay (plist-get info :abs-y))
               (iw (ecef-test-js id "window.innerWidth" 0))
-              (ih (ecef-test-js id "window.innerHeight" 0)))
+              (ih (ecef-test-js id "window.innerHeight" 0))
+              (ow (ecef-test-js id "window.outerWidth" 0))
+              (oh (ecef-test-js id "window.outerHeight" 0)))
          (ecef-test-report (format "%s-css-viewport" pfx)
                           (and (numberp iw) (numberp ih)
+                               (numberp ow) (numberp oh)
                                (<= (abs (- iw (/ (float pw) s))) 2.0)
-                               (<= (abs (- ih (/ (float ph) s))) 2.0))
-                          (format "phys=%dx%d css=%Sx%S want=%.1fx%.1f"
-                                  pw ph iw ih (/ (float pw) s) (/ (float ph) s)))
+                               (<= (abs (- ih (/ (float ph) s))) 2.0)
+                               (>= ow (- iw 2))
+                               (>= oh (- ih 2)))
+                          (format "phys=%dx%d css=%Sx%S outer=%Sx%S want=%.1fx%.1f"
+                                  pw ph iw ih ow oh (/ (float pw) s) (/ (float ph) s)))
 
          ;; 3. Device-resolution rendering: red box + 1 CSS px blue line + crisp text
          (let* ((y (round (* 170 s)))

@@ -22,6 +22,8 @@ struct DesktopSource {
 struct XSettingsScale {
     int gdkScale = 0;
     double xftDpiScale = 0.0;
+    bool hasUnscaledDpi = false;
+    double unscaledDpiScale = 0.0;
 };
 
 struct X11Callbacks {
@@ -82,6 +84,7 @@ public:
     const XSettingsScale &xsettings() const { return xsettings_; }
     bool hasXSettingsOwner() const { return xsettingsOwner_ != None; }
     bool refreshXSettings();
+    static XSettingsScale probeXSettingsScale();
     void sync();
 
     void drainEvents();

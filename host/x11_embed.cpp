@@ -995,6 +995,95 @@ void X11Embed::sync()
     XSync(dpy_, False);
 }
 
+static XSettingsScale parseXSettingsProperty(Display *dpy, Window owner, Atom prop)
+{
+    XSettingsScale next{};
+    if (!dpy || owner == None || prop == None) return next;
+    Atom actualType = None;
+    int actualFormat = 0;
+    unsigned long nitems = 0;
+    unsigned long bytesAfter = 0;
+    unsigned char *data = nullptr;
+    if (XGetWindowProperty(dpy, owner, prop, 0, 4096, False, AnyPropertyType,
+                           &actualType, &actualFormat, &nitems, &bytesAfter, &data) == Success &&
+        data) {
+        const unsigned long len = (actualFormat == 8) ? nitems : 0;
+        if (len >= 12) {
+            const bool be = (data[0] != 0);
+            auto rd16 = [data, be](size_t off) -> uint16_t {
+                return be ? static_cast<uint16_t>((data[off] << 8) | data[off + 1])
+                          : static_cast<uint16_t>(data[off] | (data[off + 1] << 8));
+            };
+            auto rd32 = [data, be](size_t off) -> uint32_t {
+                return be ? ((static_cast<uint32_t>(data[off]) << 24) |
+                             (static_cast<uint32_t>(data[off + 1]) << 16) |
+                             (static_cast<uint32_t>(data[off + 2]) << 8) |
+                             static_cast<uint32_t>(data[off + 3]))
+                          : (static_cast<uint32_t>(data[off]) |
+                             (static_cast<uint32_t>(data[off + 1]) << 8) |
+                             (static_cast<uint32_t>(data[off + 2]) << 16) |
+                             (static_cast<uint32_t>(data[off + 3]) << 24));
+            };
+            uint32_t count = rd32(8);
+            size_t p = 12;
+            for (uint32_t i = 0; i < count && p + 4 <= len; ++i) {
+                uint8_t type = data[p];
+                uint16_t nameLen = rd16(p + 2);
+                p += 4;
+                if (p + nameLen > len) break;
+                std::string name(reinterpret_cast<const char *>(data + p), nameLen);
+                p += (nameLen + 3) & ~size_t(3);
+                if (p + 4 > len) break;
+                p += 4;  // serial
+                if (type == 0) {
+                    if (p + 4 > len) break;
+                    int32_t val = static_cast<int32_t>(rd32(p));
+                    p += 4;
+                    if (name == "Gdk/WindowScalingFactor" && val > 0) {
+                        next.gdkScale = val;
+                    } else if (name == "Xft/DPI" && val > 0) {
+                        next.xftDpiScale = static_cast<double>(val) / (96.0 * 1024.0);
+                    } else if (name == "Gdk/UnscaledDPI" && val > 0) {
+                        next.hasUnscaledDpi = true;
+                        next.unscaledDpiScale = static_cast<double>(val) / (96.0 * 1024.0);
+                    }
+                } else if (type == 1) {
+                    if (p + 4 > len) break;
+                    uint32_t slen = rd32(p);
+                    p += 4;
+                    size_t adv = (static_cast<size_t>(slen) + 3) & ~size_t(3);
+                    if (p + adv > len) break;
+                    p += adv;
+                } else if (type == 2) {
+                    if (p + 8 > len) break;
+                    p += 8;
+                } else {
+                    break;
+                }
+            }
+        }
+        XFree(data);
+    }
+    return next;
+}
+
+XSettingsScale X11Embed::probeXSettingsScale()
+{
+    XSettingsScale out{};
+    Display *dpy = XOpenDisplay(nullptr);
+    if (!dpy) return out;
+    int screen = DefaultScreen(dpy);
+    std::string selName = "_XSETTINGS_S" + std::to_string(screen);
+    Atom selAtom = XInternAtom(dpy, selName.c_str(), False);
+    Atom propAtom = XInternAtom(dpy, "_XSETTINGS_SETTINGS", False);
+    Window owner = (selAtom != None) ? XGetSelectionOwner(dpy, selAtom) : None;
+    if (owner != None && propAtom != None) {
+        out = parseXSettingsProperty(dpy, owner, propAtom);
+    }
+    XCloseDisplay(dpy);
+    return out;
+}
+
 bool X11Embed::refreshXSettings()
 {
     if (!dpy_ || xsettingsSel_ == None || xsettingsProp_ == None) return false;
@@ -1009,72 +1098,9 @@ bool X11Embed::refreshXSettings()
             watchFrameProperties(owner);
         }
     }
-    XSettingsScale next{};
-    if (owner != None) {
-        Atom actualType = None;
-        int actualFormat = 0;
-        unsigned long nitems = 0;
-        unsigned long bytesAfter = 0;
-        unsigned char *data = nullptr;
-        if (XGetWindowProperty(dpy_, owner, xsettingsProp_, 0, 4096, False, AnyPropertyType,
-                               &actualType, &actualFormat, &nitems, &bytesAfter, &data) == Success &&
-            data) {
-            const unsigned long len = (actualFormat == 8) ? nitems : 0;
-            if (len >= 12) {
-                const bool be = (data[0] != 0);
-                auto rd16 = [data, be](size_t off) -> uint16_t {
-                    return be ? static_cast<uint16_t>((data[off] << 8) | data[off + 1])
-                              : static_cast<uint16_t>(data[off] | (data[off + 1] << 8));
-                };
-                auto rd32 = [data, be](size_t off) -> uint32_t {
-                    return be ? ((static_cast<uint32_t>(data[off]) << 24) |
-                                 (static_cast<uint32_t>(data[off + 1]) << 16) |
-                                 (static_cast<uint32_t>(data[off + 2]) << 8) |
-                                 static_cast<uint32_t>(data[off + 3]))
-                              : (static_cast<uint32_t>(data[off]) |
-                                 (static_cast<uint32_t>(data[off + 1]) << 8) |
-                                 (static_cast<uint32_t>(data[off + 2]) << 16) |
-                                 (static_cast<uint32_t>(data[off + 3]) << 24));
-                };
-                uint32_t count = rd32(8);
-                size_t p = 12;
-                for (uint32_t i = 0; i < count && p + 4 <= len; ++i) {
-                    uint8_t type = data[p];
-                    uint16_t nameLen = rd16(p + 2);
-                    p += 4;
-                    if (p + nameLen > len) break;
-                    std::string name(reinterpret_cast<const char *>(data + p), nameLen);
-                    p += (nameLen + 3) & ~size_t(3);
-                    if (p + 4 > len) break;
-                    p += 4;  // serial
-                    if (type == 0) {
-                        if (p + 4 > len) break;
-                        int32_t val = static_cast<int32_t>(rd32(p));
-                        p += 4;
-                        if (name == "Gdk/WindowScalingFactor" && val > 0) {
-                            next.gdkScale = val;
-                        } else if (name == "Xft/DPI" && val > 0) {
-                            next.xftDpiScale = static_cast<double>(val) / (96.0 * 1024.0);
-                        }
-                    } else if (type == 1) {
-                        if (p + 4 > len) break;
-                        uint32_t slen = rd32(p);
-                        p += 4;
-                        size_t adv = (static_cast<size_t>(slen) + 3) & ~size_t(3);
-                        if (p + adv > len) break;
-                        p += adv;
-                    } else if (type == 2) {
-                        if (p + 8 > len) break;
-                        p += 8;
-                    } else {
-                        break;
-                    }
-                }
-            }
-            XFree(data);
-        }
-    }
+    XSettingsScale next = parseXSettingsProperty(dpy_, owner, xsettingsProp_);
     bool changed = (next.gdkScale != xsettings_.gdkScale ||
+                    next.hasUnscaledDpi != xsettings_.hasUnscaledDpi ||
                     std::abs(next.xftDpiScale - xsettings_.xftDpiScale) > 0.01);
     xsettings_ = next;
     return changed;
