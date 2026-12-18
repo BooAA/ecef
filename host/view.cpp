@@ -1898,7 +1898,8 @@ bool View::hasPendingUiRequests() const
            !pendingContextMenus_.empty() || !pendingMediaPerms_.empty() ||
            !pendingPerms_.empty() ||
            !pendingAuths_.empty() || !pendingCerts_.empty() ||
-           !pendingPickers_.empty() || !deferredUiRequests_.empty();
+           !pendingPickers_.empty() || !pendingPrintSerials_.empty() ||
+           !deferredUiRequests_.empty();
 }
 
 bool View::hasActiveDownloads() const
@@ -2947,6 +2948,7 @@ void View::rejectAllPending()
     }
     pendingCerts_.clear();
     pendingPickers_.clear();
+    pendingPrintSerials_.clear();
     pendingFocusPermSerials_.clear();
     pendingNotifPermSerials_.clear();
 }
@@ -3000,6 +3002,19 @@ void View::handleUiReply(uint32_t serial, bool accepted, CefRefPtr<CefValue> val
             settingFocus_ = false;
         }
         browser_->GetHost()->SetFocus(true);
+    }
+    if (pendingPrintSerials_.erase(serial) > 0) {
+        if (accepted && value) {
+            if (value->GetType() == VTYPE_STRING) {
+                std::string path = value->GetString().ToString();
+                if (!path.empty()) printToPdf(serial, path);
+            } else if (value->GetType() == VTYPE_DICTIONARY) {
+                auto opts = value->GetDictionary();
+                std::string path = opts->HasKey("path") ? opts->GetString("path").ToString() : "";
+                if (!path.empty()) printToPdf(serial, path, opts);
+            }
+        }
+        return;
     }
     if (auto it = pendingPickers_.find(serial); it != pendingPickers_.end()) {
         PendingPicker p = it->second;
@@ -3821,6 +3836,140 @@ bool View::OnShowPermissionPrompt(CefRefPtr<CefBrowser> /*browser*/,
     host_->recordPermissionOrigin(requesting_origin.ToString());
     host_->ipc()->sendDict(ECEF_EVT_UI_REQUEST, id_, serial, d, ECEF_FLAG_ESSENTIAL);
     return true;
+}
+
+namespace {
+
+class PdfPrintCb : public CefPdfPrintCallback {
+public:
+    PdfPrintCb(CefRefPtr<View> view, uint32_t serial)
+        : view_(std::move(view)), serial_(serial) {}
+
+    void OnPdfPrintFinished(const CefString &path, bool ok) override {
+        if (view_) {
+            view_->onPdfPrintFinished(serial_, path.ToString(), ok);
+        }
+    }
+
+private:
+    CefRefPtr<View> view_;
+    uint32_t serial_ = 0;
+    IMPLEMENT_REFCOUNTING(PdfPrintCb);
+};
+
+std::string sanitizePdfFilename(const std::string &title)
+{
+    std::string out;
+    out.reserve(title.size() + 4);
+    for (unsigned char ch : title) {
+        if (ch < 0x20 || ch == '/' || ch == '\\' || ch == ':') {
+            out.push_back('_');
+        } else {
+            out.push_back(static_cast<char>(ch));
+        }
+    }
+    while (!out.empty() && (out.front() == ' ' || out.front() == '\t' || out.front() == '.')) {
+        out.erase(out.begin());
+    }
+    while (!out.empty() && (out.back() == ' ' || out.back() == '\t')) {
+        out.pop_back();
+    }
+    if (out.empty()) {
+        out = "page";
+    }
+    if (out.size() < 4 || asciiToLower(out.substr(out.size() - 4)) != ".pdf") {
+        out += ".pdf";
+    }
+    return out;
+}
+
+} // namespace
+
+void View::printToPdf(uint32_t serial, const std::string &path, CefRefPtr<CefDictionaryValue> opts)
+{
+    if (path.empty() || !alive() || !browser_ || !browser_->GetHost()) {
+        onPdfPrintFinished(serial, path, false);
+        return;
+    }
+    CefPdfPrintSettings settings;
+    settings.size = sizeof(cef_pdf_print_settings_t);
+    settings.landscape = (opts && opts->HasKey("landscape") && opts->GetBool("landscape")) ? 1 : 0;
+    settings.print_background =
+        (!opts || !opts->HasKey("print_background") || opts->GetBool("print_background")) ? 1 : 0;
+    settings.scale = (opts && opts->HasKey("scale") && opts->GetDouble("scale") > 0.0)
+        ? opts->GetDouble("scale") : 0.0;
+    settings.paper_width =
+        (opts && opts->HasKey("paper_width") && opts->GetDouble("paper_width") > 0.0)
+        ? opts->GetDouble("paper_width") : 0.0;
+    settings.paper_height =
+        (opts && opts->HasKey("paper_height") && opts->GetDouble("paper_height") > 0.0)
+        ? opts->GetDouble("paper_height") : 0.0;
+    settings.prefer_css_page_size =
+        (!opts || !opts->HasKey("prefer_css_page_size") || opts->GetBool("prefer_css_page_size"))
+        ? 1 : 0;
+    settings.margin_type = PDF_PRINT_MARGIN_DEFAULT;
+    browser_->GetHost()->PrintToPDF(path, settings, new PdfPrintCb(this, serial));
+}
+
+void View::onPdfPrintFinished(uint32_t serial, const std::string &path, bool ok)
+{
+    if (destroying_ || !host_ || !host_->ipc()) return;
+    auto d = CefDictionaryValue::Create();
+    d->SetString("path", path);
+    d->SetBool("ok", ok);
+    host_->ipc()->sendDict(ECEF_EVT_PRINT_RESULT, id_, serial, d, ECEF_FLAG_ESSENTIAL);
+}
+
+void View::OnPrintStart(CefRefPtr<CefBrowser> /*browser*/)
+{
+}
+
+void View::OnPrintSettings(CefRefPtr<CefBrowser> /*browser*/,
+                           CefRefPtr<CefPrintSettings> settings,
+                           bool get_defaults)
+{
+    if (get_defaults && settings && settings->IsValid() && !settings->IsReadOnly()) {
+        settings->SetDPI(300);
+        settings->SetPrinterPrintableArea(CefSize(2550, 3300), CefRect(0, 0, 2550, 3300), false);
+    }
+}
+
+bool View::OnPrintDialog(CefRefPtr<CefBrowser> /*browser*/,
+                         bool has_selection,
+                         CefRefPtr<CefPrintDialogCallback> /*callback*/)
+{
+    if (destroying_ || !host_ || !host_->ipc()) return false;
+    uint32_t serial = host_->allocSerial();
+    pendingPrintSerials_.insert(serial);
+    auto d = CefDictionaryValue::Create();
+    d->SetString("kind", "print");
+    d->SetString("suggested_filename", sanitizePdfFilename(lastTitle_));
+    d->SetBool("has_selection", has_selection);
+    d->SetString("url", lastUrl_);
+    d->SetString("title", lastTitle_);
+    host_->ipc()->sendDict(ECEF_EVT_UI_REQUEST, id_, serial, d, ECEF_FLAG_ESSENTIAL);
+    // Cancel the native GTK/CUPS dialog immediately so window.print() never hangs
+    // or pulls in CUPS; Emacs prompts and calls PrintToPDF on acceptance.
+    return false;
+}
+
+bool View::OnPrintJob(CefRefPtr<CefBrowser> /*browser*/,
+                      const CefString & /*document_name*/,
+                      const CefString & /*pdf_file_path*/,
+                      CefRefPtr<CefPrintJobCallback> /*callback*/)
+{
+    return false;
+}
+
+void View::OnPrintReset(CefRefPtr<CefBrowser> /*browser*/)
+{
+}
+
+CefSize View::GetPdfPaperSize(CefRefPtr<CefBrowser> /*browser*/, int device_units_per_inch)
+{
+    const int dpi = (device_units_per_inch > 0) ? device_units_per_inch : 300;
+    return CefSize(static_cast<int>(std::lround(dpi * 8.5)),
+                   static_cast<int>(std::lround(dpi * 11.0)));
 }
 
 } // namespace ecef

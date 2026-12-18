@@ -13,6 +13,7 @@
 #include "include/cef_life_span_handler.h"
 #include "include/cef_load_handler.h"
 #include "include/cef_permission_handler.h"
+#include "include/cef_print_handler.h"
 #include "include/cef_request_handler.h"
 #include "include/cef_resource_request_handler.h"
 #include "include/views/cef_browser_view.h"
@@ -113,7 +114,8 @@ class View : public CefClient,
              public CefDialogHandler,
              public CefContextMenuHandler,
              public CefDownloadHandler,
-             public CefPermissionHandler {
+             public CefPermissionHandler,
+             public CefPrintHandler {
 public:
     View(uint32_t id, Host *host, bool toplevel);
     ~View() override;
@@ -173,6 +175,9 @@ public:
     void refreshUserAgent();
     void setJavascriptEnabled(bool enabled);
     void clipboard(const std::string &text, bool paste);
+    void printToPdf(uint32_t serial, const std::string &path,
+                    CefRefPtr<CefDictionaryValue> opts = nullptr);
+    void onPdfPrintFinished(uint32_t serial, const std::string &path, bool ok);
     void handleUiReply(uint32_t serial, bool accepted, CefRefPtr<CefValue> value, bool reset = false);
     bool handleDownloadAction(uint32_t dlId, const std::string &action, const std::string &path);
     void captureScreenshot(const std::string &path, std::function<void(bool)> done);
@@ -209,6 +214,7 @@ public:
     CefRefPtr<CefContextMenuHandler> GetContextMenuHandler() override { return this; }
     CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
     CefRefPtr<CefPermissionHandler> GetPermissionHandler() override { return this; }
+    CefRefPtr<CefPrintHandler> GetPrintHandler() override { return this; }
     bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser,
                                   CefRefPtr<CefFrame> frame,
                                   CefProcessId source_process,
@@ -373,6 +379,22 @@ public:
                                 const CefString &requesting_origin,
                                 uint32_t requested_permissions,
                                 CefRefPtr<CefPermissionPromptCallback> callback) override;
+
+    // CefPrintHandler
+    void OnPrintStart(CefRefPtr<CefBrowser> browser) override;
+    void OnPrintSettings(CefRefPtr<CefBrowser> browser,
+                         CefRefPtr<CefPrintSettings> settings,
+                         bool get_defaults) override;
+    bool OnPrintDialog(CefRefPtr<CefBrowser> browser,
+                       bool has_selection,
+                       CefRefPtr<CefPrintDialogCallback> callback) override;
+    bool OnPrintJob(CefRefPtr<CefBrowser> browser,
+                    const CefString &document_name,
+                    const CefString &pdf_file_path,
+                    CefRefPtr<CefPrintJobCallback> callback) override;
+    void OnPrintReset(CefRefPtr<CefBrowser> browser) override;
+    CefSize GetPdfPaperSize(CefRefPtr<CefBrowser> browser,
+                            int device_units_per_inch) override;
 
     void onDevToolsResult(int msgId, bool success, const void *result, size_t resultSize);
     void onDevToolsDetached();
@@ -602,6 +624,7 @@ private:
     std::unordered_map<uint32_t, CefRefPtr<CefAuthCallback>> pendingAuths_;
     std::unordered_map<uint32_t, CefRefPtr<CefCallback>> pendingCerts_;
     std::unordered_map<uint32_t, PendingPicker> pendingPickers_;
+    std::unordered_set<uint32_t> pendingPrintSerials_;
 
     // Downloads keyed by our dlId, plus cef download ID -> dlId
     std::unordered_map<uint32_t, PendingDownload> downloads_;

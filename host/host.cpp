@@ -902,6 +902,11 @@ void Host::handleFrame(const IpcFrame &f)
         v->wheel(x, y, dx, dy);
         break;
     }
+    case ECEF_CMD_PRINT_TO_PDF: {
+        std::string path = obj->HasKey("path") ? obj->GetString("path").ToString() : "";
+        v->printToPdf(f.serial, path, obj);
+        break;
+    }
     case ECEF_CMD_SET_AUDIO_MUTED:
         v->setAudioMuted(obj->HasKey("muted") && obj->GetBool("muted"));
         break;

@@ -97,9 +97,11 @@ inline std::vector<std::pair<std::string, std::string>> defaultChromiumSwitches(
     // Strict site isolation with Chromium's default spare renderer (~5.5 MB PSS,
     // cuts warm first paint by ~32% from 66 ms to 45 ms).
     sw.emplace_back("site-per-process", "");
+    // Disable EnableOopPrintDrivers (CEF #3729) so CefPrintHandler fires on
+    // Linux instead of routing print requests past our handler.
     std::string disableFeatures =
         "SuppressFullscreenFromUnfocusedView,"
-        "MediaRouter,OptimizationHints,Translate";
+        "MediaRouter,OptimizationHints,Translate,EnableOopPrintDrivers";
     sw.emplace_back("no-first-run", "");
     sw.emplace_back("no-default-browser-check", "");
     sw.emplace_back("disable-background-networking", "");

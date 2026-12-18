@@ -179,6 +179,7 @@
 (defconst ecef--cmd-set-settings      139)
 (defconst ecef--cmd-diag              140)
 (defconst ecef--cmd-wheel             141)
+(defconst ecef--cmd-print-to-pdf      142)
 
 ;; Host -> Module events (500..899)
 (defconst ecef--evt-title           500)
@@ -202,6 +203,7 @@
 (defconst ecef--evt-audio-state     518)
 (defconst ecef--evt-close-requested 519)
 (defconst ecef--evt-diag            520)
+(defconst ecef--evt-print-result    521)
 
 ;; Module-synthesized lifecycle events (900..999)
 (defconst ecef--evt-host-ready      900)
@@ -311,6 +313,11 @@ DocView or `pdf-tools' via `ecef-download-action-alist') can handle them.
 Takes effect when `ecef-host' (re)starts, e.g. after \\[ecef-stop]."
   :type '(choice (const :tag "Built-in Chromium PDF viewer (inline)" t)
                  (const :tag "Download PDFs externally (DocView / pdf-tools)" nil))
+  :group 'ecef)
+
+(defcustom ecef-print-background t
+  "Non-nil to include CSS background colors and images when printing to PDF."
+  :type 'boolean
   :group 'ecef)
 
 (defcustom ecef-host-log-file
@@ -635,6 +642,12 @@ Each function is called with the progress integer (0 to 100).")
 
 (defvar ecef--js-callbacks (make-hash-table :test 'eql)
   "Map from `EXEC_JS' serial to (BUFFER . CALLBACK).")
+
+(defvar ecef--print-callbacks (make-hash-table :test 'eql)
+  "Map from `PRINT_TO_PDF' serial to (BUFFER . CALLBACK).")
+
+(defvar ecef-print-finished-hook nil
+  "Hook run after `PrintToPDF' completes with arguments (PATH OK).")
 
 (defvar ecef--focused-buffer nil
   "The `ecef' buffer currently holding insert-mode focus, or nil.")
@@ -2955,12 +2968,7 @@ context menu are not repeated.")
                   (lambda () (ecef-new link-url)))
             choices))
     (when (and (stringp selected) (not (string-empty-p selected)))
-      (push (cons "Copy selection"
-                  (lambda ()
-                    (kill-new selected)
-                    (ecef--send view-id ecef--cmd-clipboard
-                                (list :text selected :paste (ecef--json-bool nil)))))
-            choices))
+      (push '("Copy selection" . copy-selection) choices))
     (push '("Reload" . "reload") choices)
     (push '("Back" . "back") choices)
     (push '("Forward" . "forward") choices)
@@ -3058,6 +3066,37 @@ pickers (e.g. date/time/color) via `read-string'."
             (message-log-max nil))
         (ignore-errors (notifications-notify :title title :body body))))))
 
+(defun ecef--default-pdf-name (&optional title)
+  "Return a sanitized default PDF filename for TITLE or the current page."
+  (let* ((raw (or title (bound-and-true-p ecef--title) ""))
+         (clean (replace-regexp-in-string "[/\\:\000-\037]+" "_" (string-trim raw)))
+         (clean (replace-regexp-in-string "\\`[.\t ]+" "" clean)))
+    (when (string-empty-p clean)
+      (setq clean "page"))
+    (if (let ((case-fold-search t))
+          (string-match-p "\\.pdf\\'" clean))
+        clean
+      (concat clean ".pdf"))))
+
+(defun ecef--handle-print (view-id serial buf data)
+  "Handle a `print' `UI_REQUEST' DATA for VIEW-ID and SERIAL in BUF."
+  (let* ((suggested (or (let ((s (plist-get data :suggested_filename)))
+                          (and (stringp s) (not (string-empty-p s)) s))
+                        (ecef--default-pdf-name (plist-get data :title))))
+         (dir (ecef--download-directory)))
+    (ecef--ui-ask
+     view-id serial buf
+     (lambda ()
+       (let ((file (read-file-name "Save printed PDF to: " dir nil nil suggested)))
+         (if (and (stringp file) (not (string-empty-p file)))
+             (let ((expanded (expand-file-name file)))
+               (when-let* ((parent (file-name-directory expanded)))
+                 (ignore-errors (make-directory parent t)))
+               (cons t (list :path expanded
+                             :print_background (ecef--json-bool ecef-print-background)
+                             :prefer_css_page_size t)))
+           (cons nil nil)))))))
+
 (defun ecef--handle-ui-request (view-id serial data)
   "Dispatch `UI_REQUEST' DATA for VIEW-ID and SERIAL."
   (let ((buf (gethash view-id ecef--views))
@@ -3071,6 +3110,7 @@ pickers (e.g. date/time/color) via `read-string'."
         ("auth" (ecef--handle-auth view-id serial buf data))
         ("cert" (ecef--handle-cert view-id serial buf data))
         ("desktop_media" (ecef--handle-desktop-media view-id serial buf data))
+        ("print" (ecef--handle-print view-id serial buf data))
         ((or "select" "datetime") (ecef--handle-select view-id serial buf data))
         ("context_menu" (ecef--handle-context-menu view-id serial buf data))
         (_ (ecef--ui-reply view-id serial nil))))))
@@ -3392,6 +3432,28 @@ Strips HTML tags and uninterpolated `$1'-style placeholders."
       (when cb
         (remhash serial ecef--diag-callbacks)
         (funcall cb data))))
+
+   ;; PRINT_RESULT (correlated by serial)
+   ((= type ecef--evt-print-result)
+    (let* ((path (or (plist-get data :path) ""))
+           (ok (and (plist-get data :ok)
+                    (not (eq (plist-get data :ok) :false))))
+           (entry (gethash serial ecef--print-callbacks))
+           (buf (or (car-safe entry) (gethash view-id ecef--views)))
+           (cb (cdr-safe entry)))
+      (when entry
+        (remhash serial ecef--print-callbacks))
+      (if ok
+          (message "Saved PDF: %s" path)
+        (message "ecef: PDF print failed%s"
+                 (if (string-empty-p path) "" (format " (%s)" path))))
+      (when (functionp cb)
+        (if (buffer-live-p buf)
+            (with-current-buffer buf (funcall cb path ok))
+          (funcall cb path ok)))
+      (when (buffer-live-p buf)
+        (with-current-buffer buf
+          (run-hook-with-args 'ecef-print-finished-hook path ok)))))
 
    ;; JS_RESULT (correlated by serial)
    ((= type ecef--evt-js-result)
@@ -3872,6 +3934,38 @@ With prefix argument INSERT, insert the version string at point."
                  ""))))
     (message "%s" msg)
     msg))
+
+(defun ecef-print-to-pdf (&optional file callback)
+  "Print the current `ecef' view to a PDF FILE.
+When FILE is nil or empty, prompt for an output path defaulting to
+`ecef-download-directory'.  Optional CALLBACK is called with (PATH OK)
+when printing finishes."
+  (interactive
+   (let ((dir (ecef--download-directory))
+         (init (ecef--default-pdf-name)))
+     (list (read-file-name "Print to PDF: " dir nil nil init))))
+  (unless ecef--id
+    (user-error "No ecef view in this buffer"))
+  (let* ((chosen (if (and (stringp file) (not (string-empty-p file)))
+                     file
+                   (read-file-name "Print to PDF: "
+                                   (ecef--download-directory)
+                                   nil nil
+                                   (ecef--default-pdf-name))))
+         (expanded (expand-file-name chosen))
+         (serial ecef--next-serial)
+         (buf (current-buffer)))
+    (when-let* ((parent (file-name-directory expanded)))
+      (ignore-errors (make-directory parent t)))
+    (setq ecef--next-serial (1+ ecef--next-serial))
+    (when callback
+      (puthash serial (cons buf callback) ecef--print-callbacks))
+    (ecef--send ecef--id ecef--cmd-print-to-pdf
+               (list :path expanded
+                     :print_background (ecef--json-bool ecef-print-background)
+                     :prefer_css_page_size t)
+               serial ecef--flag-essential)
+    serial))
 
 (defun ecef-reload ()
   "Reload the current view."

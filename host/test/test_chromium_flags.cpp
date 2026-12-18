@@ -38,7 +38,8 @@ int main()
         CHECK(hasSwitch(sw, "no-pings"));
         CHECK(hasSwitch(sw, "disable-features",
                         "SuppressFullscreenFromUnfocusedView,"
-                        "MediaRouter,OptimizationHints,Translate,AcceleratedVideoDecodeLinuxGL"));
+                        "MediaRouter,OptimizationHints,Translate,"
+                        "EnableOopPrintDrivers,AcceleratedVideoDecodeLinuxGL"));
         CHECK(hasSwitch(sw, "ozone-platform", "x11"));
         CHECK(hasSwitch(sw, "password-store", "basic"));
         CHECK(!hasSwitch(sw, "autoplay-policy", "no-user-gesture-required"));
@@ -53,7 +54,7 @@ int main()
         CHECK(!hasSwitch(sw, "disable-accelerated-video-decode"));
         CHECK(hasSwitch(sw, "disable-features",
                         "SuppressFullscreenFromUnfocusedView,"
-                        "MediaRouter,OptimizationHints,Translate"));
+                        "MediaRouter,OptimizationHints,Translate,EnableOopPrintDrivers"));
         CHECK(hasSwitch(sw, "ozone-platform", "wayland"));
         CHECK(hasSwitch(sw, "class", "org.gnu.emacs.ecef"));
         CHECK(hasSwitch(sw, "enable-wayland-ime"));

@@ -1135,6 +1135,12 @@ to download all PDFs so Emacs (@code{DocView} or @code{pdf-tools}) can
 open them.  Takes effect when @command{ecef-host} (re)starts.
 @end defopt
 
+@defopt ecef-print-background
+Whether printing to PDF via @code{ecef-print-to-pdf} or
+@code{window.print()} includes CSS background colors and images.  The
+default is @code{t}.
+@end defopt
+
 @node Media and DRM Options
 @section Media and DRM Options
 
@@ -1840,6 +1846,13 @@ activates only while fullscreen is active.
 
 @deffn Command ecef-download-cancel id
 Prompt for and cancel the active download with numeric @var{id}.
+@end deffn
+
+@deffn Command ecef-print-to-pdf &optional file callback
+Print the current @code{ecef} view to @var{file} as a PDF.
+Interactively, prompts for an output path defaulting to
+@code{ecef-download-directory}.  Optional @var{callback} is invoked
+with @code{(@var{path} @var{ok})} when printing completes.
 @end deffn
 
 @deffn Command ecef-toggle-mute
