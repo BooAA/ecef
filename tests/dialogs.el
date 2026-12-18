@@ -43,6 +43,15 @@ window.armBeforeUnload = function() {
 (defvar ecef-test--dlg-yesno-ans t)
 (defvar ecef-test--dlg-yesno-called nil)
 (defvar ecef-test--dlg-cr-ans nil)
+(defvar ecef-test--dlg-alert-prompt nil)
+
+(advice-add 'read-from-minibuffer :around
+            (lambda (orig prompt &rest args)
+              (if (and (stringp prompt) (string-prefix-p "Page says: " prompt))
+                  (progn
+                    (setq ecef-test--dlg-alert-prompt prompt)
+                    "")
+                (apply orig prompt args))))
 
 (advice-add 'y-or-n-p :override
             (lambda (_p) (if ecef-test--dlg-yn-quit (signal 'quit nil) ecef-test--dlg-yn-ans)))
@@ -63,13 +72,18 @@ window.armBeforeUnload = function() {
          (vid (buffer-local-value 'ecef--id buf))
          (xid (buffer-local-value 'ecef--xid buf)))
 
-    ;; 1. alert() is auto-accepted and does not block JS
+    ;; 1. alert() prompts in minibuffer and waits for dismissal before JS resumes
+    (setq ecef-test--dlg-alert-prompt nil)
     (ecef-test-js vid "window.doAlert(); 1" 0)
     (let ((r (ecef-test-await
               (let ((v (ecef-test-js vid "window.__res" 0)))
                 (and (equal v "alert-done") v))
               8)))
-      (ecef-test-report "dialog-alert" (equal r "alert-done") (format "res=%S" r)))
+      (ecef-test-report "dialog-alert"
+                       (and (equal r "alert-done")
+                            (stringp ecef-test--dlg-alert-prompt)
+                            (string-match-p "Hello from alert" ecef-test--dlg-alert-prompt))
+                       (format "res=%S prompt=%S" r ecef-test--dlg-alert-prompt)))
 
     ;; 2. confirm() accept -> true
     (setq ecef-test--dlg-yn-ans t ecef-test--dlg-yn-quit nil)

@@ -2957,24 +2957,23 @@ Return the number of revoked entries."
         (default (or (plist-get data :default_text)
                      (plist-get data :default)
                      "")))
-    (if (equal dtype "alert")
-        (progn
-          (message "Page says: %s" msg)
-          (ecef--ui-reply view-id serial t))
-      (ecef--ui-ask
-       view-id serial buf
-       (lambda ()
-         (pcase dtype
-           ("confirm"
-            (let ((q (string-trim-right msg)))
-              (cons (y-or-n-p (concat "Page asks: " q
-                                      (unless (string-suffix-p "?" q) "?") " "))
-                    nil)))
-           ((or "beforeunload" "before_unload")
-            (cons (yes-or-no-p "Leave this page? ") nil))
-           ("prompt"
-            (cons t (read-string (format "Page asks: %s " msg) default)))
-           (_ (cons nil nil))))))))
+    (ecef--ui-ask
+     view-id serial buf
+     (lambda ()
+       (pcase dtype
+         ("alert"
+          (read-from-minibuffer (format "Page says: %s [RET to dismiss] " msg))
+          (cons t nil))
+         ("confirm"
+          (let ((q (string-trim-right msg)))
+            (cons (y-or-n-p (concat "Page asks: " q
+                                    (unless (string-suffix-p "?" q) "?") " "))
+                  nil)))
+         ((or "beforeunload" "before_unload")
+          (cons (yes-or-no-p "Leave this page? ") nil))
+         ("prompt"
+          (cons t (read-string (format "Page asks: %s " msg) default)))
+         (_ (cons nil nil)))))))
 
 (defun ecef--handle-file-dialog (view-id serial buf data)
   "Handle a `file_dialog' `UI_REQUEST' DATA for VIEW-ID and SERIAL in BUF."
