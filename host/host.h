@@ -109,5 +109,6 @@ private:
 // Implemented in xcb_filter.cpp: sync Chromium's GtkIMContext focus state on X11.
 void notifyGtkImFocusIn(uint32_t viewId);
 void notifyGtkImFocusOut(uint32_t viewId);
+bool hasActiveGtkImPreedit(uint32_t viewId);
 
 } // namespace ecef

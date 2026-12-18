@@ -1075,7 +1075,15 @@ void View::setFocus(bool focused, bool returnFocus, uint32_t serial)
             }
             return;
         }
-        if (wasFocused && browser_ && !closed_) {
+        // WHY: Only run the async CDP Input.imeSetComposition + 40 ms blur
+        // barrier when Wayland (text-input-v3) or a non-empty X11 GtkIMContext
+        // preedit actually needs clearing before Blink's FocusController blur;
+        // when X11 preedit is empty (>99% of blurs), blurring synchronously
+        // avoids 18-40 ms busy-renderer stalls and avoids attaching DevTools.
+        const bool needImeClear =
+            wasFocused && browser_ && !closed_ &&
+            (host_->isWayland() || hasActiveGtkImPreedit(id_));
+        if (needImeClear) {
             // Clear Blink's composition text BEFORE SetFocus(false) so Blink's
             // FocusController blur does not auto-commit preedit, and defer
             // unmap/XSetInputFocus until SetFocus(false) detaches

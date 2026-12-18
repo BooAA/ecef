@@ -54,6 +54,9 @@ std::vector<ImCtxEntry> &imContexts()
 }
 
 using GtkImFocusFn = void (*)(void *);
+using GtkImGetPreeditFn = void (*)(void *, char **, void **, int *);
+using GFreeFn = void (*)(void *);
+using PangoAttrListUnrefFn = void (*)(void *);
 using GtkImGetTypeFn = unsigned long (*)();
 using GTypeCheckIsAFn = int (*)(void *, unsigned long);
 
@@ -90,6 +93,48 @@ GtkImFocusFn resolveGtkImFocusOut()
         }
         if (!fn) {
             fn = reinterpret_cast<GtkImFocusFn>(dlsym(RTLD_DEFAULT, "gtk_im_context_focus_out"));
+        }
+    }
+    return fn;
+}
+
+GtkImGetPreeditFn resolveGtkImGetPreedit()
+{
+    static GtkImGetPreeditFn fn = nullptr;
+    if (!fn) {
+        if (void *h = gtkHandle()) {
+            fn = reinterpret_cast<GtkImGetPreeditFn>(dlsym(h, "gtk_im_context_get_preedit_string"));
+        }
+        if (!fn) {
+            fn = reinterpret_cast<GtkImGetPreeditFn>(dlsym(RTLD_DEFAULT, "gtk_im_context_get_preedit_string"));
+        }
+    }
+    return fn;
+}
+
+GFreeFn resolveGFree()
+{
+    static GFreeFn fn = nullptr;
+    if (!fn) {
+        if (void *h = dlopen("libglib-2.0.so.0", RTLD_LAZY | RTLD_NOLOAD)) {
+            fn = reinterpret_cast<GFreeFn>(dlsym(h, "g_free"));
+        }
+        if (!fn) {
+            fn = reinterpret_cast<GFreeFn>(dlsym(RTLD_DEFAULT, "g_free"));
+        }
+    }
+    return fn;
+}
+
+PangoAttrListUnrefFn resolvePangoAttrListUnref()
+{
+    static PangoAttrListUnrefFn fn = nullptr;
+    if (!fn) {
+        if (void *h = dlopen("libpango-1.0.so.0", RTLD_LAZY | RTLD_NOLOAD)) {
+            fn = reinterpret_cast<PangoAttrListUnrefFn>(dlsym(h, "pango_attr_list_unref"));
+        }
+        if (!fn) {
+            fn = reinterpret_cast<PangoAttrListUnrefFn>(dlsym(RTLD_DEFAULT, "pango_attr_list_unref"));
         }
     }
     return fn;
@@ -345,6 +390,46 @@ void notifyGtkImFocusIn(uint32_t viewId)
     if (!matched && !v.empty()) {
         fn(v.back().ctx);
     }
+}
+
+// WHY: Querying the tracked GtkIMContext lets View::setFocus(false) skip the
+// async CDP Input.imeSetComposition + 40 ms blur barrier when no X11 preedit
+// string is active, while preserving preedit discard whenever composition is
+// in flight (fail-safe true if GTK/GLib/Pango symbols cannot be resolved).
+bool hasActiveGtkImPreedit(uint32_t viewId)
+{
+    if (!Host::isCefReady() || !CefCurrentlyOn(TID_UI)) return true;
+    const auto &v = imContexts();
+    if (v.empty()) return false;
+    GtkImGetPreeditFn getPreedit = resolveGtkImGetPreedit();
+    GFreeFn gFreeFn = resolveGFree();
+    PangoAttrListUnrefFn pangoUnrefFn = resolvePangoAttrListUnref();
+    if (!getPreedit || !gFreeFn || !pangoUnrefFn) return true;
+
+    auto ctxHasPreedit = [&](void *ctx) -> bool {
+        char *str = nullptr;
+        void *attrs = nullptr;
+        int cursorPos = 0;
+        getPreedit(ctx, &str, &attrs, &cursorPos);
+        const bool active = (str != nullptr && str[0] != '\0');
+        if (str) gFreeFn(str);
+        if (attrs) pangoUnrefFn(attrs);
+        return active;
+    };
+
+    bool matched = false;
+    for (const auto &e : v) {
+        if (viewId != 0 && e.viewId == viewId) {
+            matched = true;
+            if (ctxHasPreedit(e.ctx)) return true;
+        }
+    }
+    if (!matched) {
+        for (const auto &e : v) {
+            if (ctxHasPreedit(e.ctx)) return true;
+        }
+    }
+    return false;
 }
 
 } // namespace ecef
