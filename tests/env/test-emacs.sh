@@ -259,13 +259,13 @@ status_pgtk()  { status_emacs pgtk; }
 status_pwayl() { status_emacs pwayl; }
 
 status_ewm() {
-  local src="$ELPA_DIR/ewm/src" so stamp
+  local src="$ELPA_DIR/ewm/src" so stamp feats="${EWM_CARGO_FEATURES:-none}"
   so="$src/compositor/target/$EWM_CARGO_PROFILE/libewm_core.so"
-  stamp="$ELPA_DIR/ewm/.built-$EWM_COMMIT-$(ewm_patch_sha)"
+  stamp="$ELPA_DIR/ewm/.built-$EWM_COMMIT-$(ewm_patch_sha)-${feats//,/+}"
   [ -f "$so" ] && [ -d "$src/lisp" ] || { echo "MISSING $so not found"; return; }
   [ "$(git -C "$src" rev-parse HEAD 2>/dev/null)" = "$EWM_COMMIT" ] || { echo "STALE $src is not at $EWM_COMMIT"; return; }
-  [ -f "$stamp" ] || { echo "STALE no build stamp for $EWM_COMMIT + current patch set"; return; }
-  echo "OK $so ($EWM_COMMIT, patches $(ewm_patch_sha | cut -c1-12))"
+  [ -f "$stamp" ] || { echo "STALE no build stamp for $EWM_COMMIT + current patch set (features: $feats)"; return; }
+  echo "OK $so ($EWM_COMMIT, patches $(ewm_patch_sha | cut -c1-12), features $feats)"
 }
 
 status_exwm() {
@@ -426,9 +426,10 @@ build_pwayl() {
 
 build_ewm() {
   local base="$ELPA_DIR/ewm" src="$ELPA_DIR/ewm/src" deps="$ELPA_DIR/ewm/deps"
-  local log="$EMACS_DIR/logs/ewm.log" p
+  local log="$EMACS_DIR/logs/ewm.log" p feats="${EWM_CARGO_FEATURES:-none}"
   local -a cargo_args=(build --lib --locked -j"$JOBS")
   [ "$EWM_CARGO_PROFILE" = debug ] || cargo_args+=(--profile "$EWM_CARGO_PROFILE")
+  [ -z "${EWM_CARGO_FEATURES:-}" ] || cargo_args+=(--features "$EWM_CARGO_FEATURES")
   need_cmds git curl pkg-config cc
   mkdir -p "$base" "$deps"
   say "ewm: fetching $EWM_COMMIT"
@@ -442,21 +443,31 @@ build_ewm() {
 
   # C libraries: use the system ones when installed (`make deps`); else unpack
   # the distro's -dev packages into a private sysroot (no root needed).
-  local extra_pc="" extra_lib="" need=""
-  for p in libseat libinput libdisplay-info; do
-    pkg-config --exists "$p" 2>/dev/null || need="$need $p"
+  local -a req_pcs=(libseat libinput libdisplay-info)
+  local -a req_debs=(libseat-dev libseat1 libinput-dev libdisplay-info-dev)
+  if [[ ",${EWM_CARGO_FEATURES:-}," == *,screencast,* ]]; then
+    req_pcs+=(libpipewire-0.3 libspa-0.2)
+    req_debs+=(libpipewire-0.3-dev libspa-0.2-dev)
+  fi
+  local extra_pc="" extra_lib="" need="" sysroot_miss=0
+  local sysroot="$deps/sysroot" pc_dir="$deps/sysroot/usr/lib/x86_64-linux-gnu/pkgconfig" pc
+  for p in "${req_pcs[@]}"; do
+    if ! pkg-config --exists "$p" 2>/dev/null; then
+      need="$need $p"
+      [ -f "$pc_dir/$p.pc" ] || sysroot_miss=1
+    fi
   done
   if [ -n "$need" ]; then
-    local sysroot="$deps/sysroot" pc
-    if [ ! -f "$sysroot/usr/lib/x86_64-linux-gnu/pkgconfig/libseat.pc" ]; then
+    if [ "$sysroot_miss" = 1 ]; then
       command -v apt-get >/dev/null 2>&1 || die "ewm: missing C libraries:$need (install their -dev packages)"
       say "ewm: missing$need; unpacking -dev packages into $sysroot (or run 'make deps')"
       need_deb_extractor
       mkdir -p "$deps/debs" "$sysroot"
-      (cd "$deps/debs" && apt-get download libseat-dev libseat1 libinput-dev libdisplay-info-dev) >>"$log" 2>&1 \
+      (cd "$deps/debs" && apt-get download "${req_debs[@]}") >>"$log" 2>&1 \
         || die "ewm: apt-get download failed; run 'make deps'"
       for p in "$deps/debs"/*.deb; do extract_deb "$p" "$sysroot"; done
-      for pc in "$sysroot"/usr/lib/x86_64-linux-gnu/pkgconfig/*.pc; do
+      for pc in "$pc_dir"/*.pc; do
+        [ -f "$pc" ] || continue
         sed -i "s|^prefix=/usr\$|prefix=$sysroot/usr|" "$pc"
       done
       # WHY: only the -dev packages are unpacked here; point their unversioned
@@ -465,10 +476,12 @@ build_ewm() {
         ln -sf /usr/lib/x86_64-linux-gnu/libdisplay-info.so.3 "$sysroot/usr/lib/x86_64-linux-gnu/libdisplay-info.so"
       [ -e /usr/lib/x86_64-linux-gnu/libinput.so.10 ] && \
         ln -sf /usr/lib/x86_64-linux-gnu/libinput.so.10 "$sysroot/usr/lib/x86_64-linux-gnu/libinput.so"
+      [ -e /usr/lib/x86_64-linux-gnu/libpipewire-0.3.so.0 ] && \
+        ln -sf /usr/lib/x86_64-linux-gnu/libpipewire-0.3.so.0 "$sysroot/usr/lib/x86_64-linux-gnu/libpipewire-0.3.so"
       [ ! -e /usr/lib/x86_64-linux-gnu/libgbm.so ] && [ -e /usr/lib/x86_64-linux-gnu/libgbm.so.1 ] && \
         ln -sf /usr/lib/x86_64-linux-gnu/libgbm.so.1 "$sysroot/usr/lib/x86_64-linux-gnu/libgbm.so"
     fi
-    extra_pc="$sysroot/usr/lib/x86_64-linux-gnu/pkgconfig"
+    extra_pc="$pc_dir"
     extra_lib="$sysroot/usr/lib/x86_64-linux-gnu"
   fi
 
@@ -507,7 +520,7 @@ build_ewm() {
     cd "$src/compositor" && cargo "${cargo_args[@]}"
   ) >>"$log" 2>&1 || die "ewm: cargo build failed (see $log)"
   [ -f "$src/compositor/target/$EWM_CARGO_PROFILE/libewm_core.so" ] || die "ewm: libewm_core.so not produced"
-  touch "$base/.built-$EWM_COMMIT-$(ewm_patch_sha)"
+  touch "$base/.built-$EWM_COMMIT-$(ewm_patch_sha)-${feats//,/+}"
 }
 
 manifest_ewm() {  # ACTION SECONDS
@@ -518,6 +531,7 @@ manifest_ewm() {  # ACTION SECONDS
   done
   write_manifest "$base/BUILD-MANIFEST" ewm "action=$1" "build_seconds=$2" \
     "git=$EWM_GIT" "commit=$EWM_COMMIT" "cargo_profile=$EWM_CARGO_PROFILE" \
+    "cargo_features=${EWM_CARGO_FEATURES:-none}" \
     "rustc=${rustc:-system}" \
     "patches=$(ewm_patches | xargs -r -n1 basename | tr '\n' ' ')" \
     "patch_set_sha256=$(ewm_patch_sha)" \
@@ -693,6 +707,7 @@ DEPS_PKGS=(
   libdrm-dev g++
   # EWM compositor (Rust toolchain is installed privately at the pinned version)
   libseat-dev libinput-dev libdisplay-info-dev libudev-dev libpixman-1-dev
+  libpipewire-0.3-dev libspa-0.2-dev libclang-dev
 )
 
 cmd_deps() {

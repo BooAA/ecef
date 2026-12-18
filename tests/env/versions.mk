@@ -80,6 +80,10 @@ EWM_COMMIT := 0b8bb747d7ce37638c4ca14df6a6a35a32faa0f4
 # compositor/target/debug/); debug keeps Rust assertions on, which catches
 # protocol misuse by the browser early.
 EWM_CARGO_PROFILE := debug
+# WHY: EWM's PipeWire/org.gnome.Mutter.ScreenCast backend is behind the
+# optional `screencast` Cargo feature; enable it so EWM Wayland screen
+# sharing works in tests and matches upstream EWM's release builds.
+EWM_CARGO_FEATURES := screencast
 # WHY: EWM needs Rust >= 1.88; 1.100.1 is the toolchain the gate's EWM was
 # built with. Installed privately (never touches ~/.rustup or ~/.cargo).
 RUST_TOOLCHAIN := 1.100.1
