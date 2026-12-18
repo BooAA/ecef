@@ -106,8 +106,8 @@ bool Host::start()
         cbs.onConfigure = [this](Window w, int width, int height) {
             if (View *v = findViewByContainer(w)) v->onX11Configure(width, height);
         };
-        cbs.onButtonPress = [this](Window w) {
-            if (View *v = findViewByContainer(w)) v->onX11ButtonPress();
+        cbs.onButtonPress = [this](Window w, unsigned int button) {
+            if (View *v = findViewByContainer(w)) v->onX11ButtonPress(button);
         };
         cbs.onFocusIn = [this](Window w, int detail) {
             if (View *v = findViewByContainer(w)) v->onX11FocusIn(detail);

@@ -420,6 +420,12 @@ public:
     }
   }, true);
 
+  document.addEventListener('mousedown', function(e) {
+    if (e.isTrusted && !e.defaultPrevented && (e.button === 3 || e.button === 4)) {
+      post('__ecef_mouse_nav', {action: e.button === 3 ? 'back' : 'forward'});
+    }
+  }, false);
+
   document.addEventListener('click', function(e) {
     if (e.button !== 0) return;
     if (findSelect(e.target) || findDatetime(e.target)) {

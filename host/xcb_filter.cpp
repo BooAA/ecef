@@ -248,6 +248,17 @@ bool handleKeyRelease(ecef::Host *host, Window win)
     return v && v->handleBrowserX11KeyRelease();
 }
 
+bool handleMouseBackForward(ecef::Host *host, Window win, uint32_t button, bool isPress)
+{
+    if (button != 8u && button != 9u) return false;
+    ecef::View *v = host->findViewByBrowserWindow(win);
+    if (!v) return false;
+    if (isPress) {
+        v->navigate(button == 8u ? "back" : "forward");
+    }
+    return true;
+}
+
 bool filterBrowserXcbEvent(xcb_connection_t *c, xcb_generic_event_t *ev)
 {
     if (!ev) return false;
@@ -286,6 +297,15 @@ bool filterBrowserXcbEvent(xcb_connection_t *c, xcb_generic_event_t *ev)
                 auto *kr = reinterpret_cast<xcb_input_key_release_event_t *>(ev);
                 return handleKeyRelease(host, static_cast<Window>(kr->event));
             }
+            if (ge->event_type == XCB_INPUT_BUTTON_PRESS ||
+                ge->event_type == XCB_INPUT_BUTTON_RELEASE) {
+                auto *bp = reinterpret_cast<xcb_input_button_press_event_t *>(ev);
+                if (handleMouseBackForward(host, static_cast<Window>(bp->event),
+                                           static_cast<uint32_t>(bp->detail),
+                                           ge->event_type == XCB_INPUT_BUTTON_PRESS)) {
+                    return true;
+                }
+            }
             if (ge->event_type == XCB_INPUT_FOCUS_OUT) {
                 auto *fo = reinterpret_cast<xcb_input_focus_out_event_t *>(ev);
                 return handleFocusOut(host, static_cast<Window>(fo->event),
@@ -315,6 +335,14 @@ bool filterBrowserXcbEvent(xcb_connection_t *c, xcb_generic_event_t *ev)
     if (type == XCB_KEY_RELEASE) {
         auto *kr = reinterpret_cast<xcb_key_release_event_t *>(ev);
         return handleKeyRelease(host, static_cast<Window>(kr->event));
+    }
+    if (type == XCB_BUTTON_PRESS || type == XCB_BUTTON_RELEASE) {
+        auto *bp = reinterpret_cast<xcb_button_press_event_t *>(ev);
+        if (handleMouseBackForward(host, static_cast<Window>(bp->event),
+                                   static_cast<uint32_t>(bp->detail),
+                                   type == XCB_BUTTON_PRESS)) {
+            return true;
+        }
     }
     if (type == XCB_FOCUS_OUT) {
         auto *fo = reinterpret_cast<xcb_focus_out_event_t *>(ev);

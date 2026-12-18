@@ -1102,7 +1102,7 @@ void X11Embed::drainEvents()
             }
             break;
         case ButtonPress:
-            if (cbs_.onButtonPress) cbs_.onButtonPress(ev.xbutton.window);
+            if (cbs_.onButtonPress) cbs_.onButtonPress(ev.xbutton.window, ev.xbutton.button);
             break;
         case ButtonRelease:
             if (cbs_.onButtonRelease) cbs_.onButtonRelease(ev.xbutton.window);

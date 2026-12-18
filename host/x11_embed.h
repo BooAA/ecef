@@ -26,7 +26,7 @@ struct XSettingsScale {
 
 struct X11Callbacks {
     std::function<void(Window win, int w, int h)> onConfigure;
-    std::function<void(Window win)> onButtonPress;
+    std::function<void(Window win, unsigned int button)> onButtonPress;
     std::function<void(Window win, int detail)> onFocusIn;
     std::function<void(Window win, int mode, int detail, unsigned long serial)> onFocusOut;
     std::function<void(Window win)> onMap;

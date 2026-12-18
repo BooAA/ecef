@@ -1677,9 +1677,17 @@ void View::onX11Configure(int w, int h)
     }
 }
 
-void View::onX11ButtonPress()
+void View::onX11ButtonPress(unsigned int button)
 {
     if (destroying_) return;
+    if (button == 8) {
+        navigate("back");
+        return;
+    }
+    if (button == 9) {
+        navigate("forward");
+        return;
+    }
     if (!focused_) {
         ++blurToken_;
         pendingBlur_ = false;
@@ -2058,6 +2066,17 @@ bool View::OnProcessMessageReceived(CefRefPtr<CefBrowser> /*browser*/,
         const std::string msgName = args->GetString(0).ToString();
         const std::string dataJson = args->GetString(1).ToString();
         const std::string frameOrigin = frame ? originFromUrl(frame->GetURL().ToString()) : std::string();
+        if (msgName == "__ecef_mouse_nav") {
+            if (host_ && host_->isWayland()) {
+                auto parsed = Ipc::jsonToDict(dataJson);
+                const std::string action = (parsed && parsed->HasKey("action"))
+                    ? parsed->GetString("action").ToString() : "";
+                if (action == "back" || action == "forward") {
+                    navigate(action);
+                }
+            }
+            return true;
+        }
         if (msgName == "__ecef_focus_click") {
             if (host_->debug()) {
                 std::fprintf(stderr, "ecef-host: view %u __ecef_focus_click focused=%d supp=%d\n",

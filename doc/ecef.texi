@@ -1446,6 +1446,7 @@ Navigate to the root path (@file{/}) of the current page's origin.
 @kindex b
 @kindex C-c C-b
 @kindex M-<left>
+@kindex <mouse-8>
 Go back one step in the current view's session history.
 @end deffn
 
@@ -1453,6 +1454,7 @@ Go back one step in the current view's session history.
 @kindex L
 @kindex C-c C-f
 @kindex M-<right>
+@kindex <mouse-9>
 Go forward one step in the current view's session history.
 @end deffn
 

@@ -184,7 +184,7 @@ public:
 
     // X11 / Wayland events forwarded from Host / WindowDelegate
     void onX11Configure(int w, int h);
-    void onX11ButtonPress();
+    void onX11ButtonPress(unsigned int button);
     void onX11FocusIn(int detail);
     void onX11FocusOut(int mode, int detail, unsigned long serial);
     void onX11Mapped();
