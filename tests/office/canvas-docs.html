@@ -1,0 +1,236 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ECEF Canvas Docs</title>
+<style>
+  body { font-family: sans-serif; margin: 16px; background: #f8f9fa; color: #202124; }
+  #canvas-wrap {
+    position: relative; width: 760px; height: 320px; background: #fff;
+    border: 1px solid #dadce0; box-shadow: 0 1px 3px rgba(0,0,0,.08);
+  }
+  #doc-canvas { display: block; width: 760px; height: 320px; cursor: text; }
+  #ime-sink {
+    position: absolute; left: 24px; top: 36px; width: 2px; height: 24px;
+    opacity: 0; border: 0; padding: 0; margin: 0; resize: none; outline: none;
+    background: transparent; font: 22px/28px sans-serif; overflow: hidden;
+  }
+  #toolbar { margin-bottom: 10px; display: flex; gap: 8px; align-items: center; }
+  #doc-readback { margin-top: 10px; font-family: monospace; font-size: 13px; color: #444; }
+</style>
+</head>
+<body>
+<h2>ECEF Canvas-Rendered Editor</h2>
+<div id="toolbar">
+  <button id="clear-btn" type="button">Clear</button>
+  <button id="move-caret-btn" type="button">Move Caret Line 2</button>
+  <span id="status">idle</span>
+</div>
+<div id="canvas-wrap">
+  <canvas id="doc-canvas" width="760" height="320"></canvas>
+  <textarea id="ime-sink" aria-label="Document editor"></textarea>
+</div>
+<div id="doc-readback"></div>
+
+<script>
+(function () {
+  var canvas = document.getElementById('doc-canvas');
+  var ctx = canvas.getContext('2d');
+  var sink = document.getElementById('ime-sink');
+  var wrap = document.getElementById('canvas-wrap');
+
+  var state = {
+    lines: [''],
+    row: 0,
+    preedit: '',
+    focused: false,
+    caretX: 24,
+    caretY: 36
+  };
+
+  window.evlog = [];
+  window.__canvasPasteEvents = [];
+  window.__canvasDoc = {
+    get text() { return state.lines.join('\n'); },
+    get lines() { return state.lines.slice(); },
+    get preedit() { return state.preedit; },
+    get caretRect() {
+      var r = wrap.getBoundingClientRect();
+      return { x: state.caretX, y: state.caretY, absLeft: r.left + state.caretX, absTop: r.top + state.caretY };
+    }
+  };
+
+  function render() {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.font = '22px sans-serif';
+    ctx.textBaseline = 'top';
+    var padX = 24;
+    var padY = 32;
+    var lineH = 36;
+
+    for (var i = 0; i < state.lines.length; i++) {
+      var y = padY + i * lineH;
+      var line = state.lines[i];
+      ctx.fillStyle = '#202124';
+      ctx.fillText(line, padX, y);
+      if (i === state.row) {
+        var baseW = ctx.measureText(line).width;
+        if (state.preedit) {
+          var preW = ctx.measureText(state.preedit).width;
+          ctx.fillStyle = '#e8f0fe';
+          ctx.fillRect(padX + baseW, y, preW, 26);
+          ctx.fillStyle = '#1967d2';
+          ctx.fillText(state.preedit, padX + baseW, y);
+          ctx.fillRect(padX + baseW, y + 25, preW, 2);
+          state.caretX = Math.round(padX + baseW + preW);
+        } else {
+          state.caretX = Math.round(padX + baseW);
+        }
+        state.caretY = y;
+      }
+    }
+
+    if (state.focused) {
+      ctx.fillStyle = '#1a73e8';
+      ctx.fillRect(state.caretX + 1, state.caretY, 2, 26);
+    }
+
+    // Reposition hidden textarea at live caret coordinates so XIM/Chromium
+    // tracks the moving candidate spot accurately.
+    sink.style.left = state.caretX + 'px';
+    sink.style.top = state.caretY + 'px';
+    document.getElementById('doc-readback').textContent =
+      'text=' + JSON.stringify(state.lines.join('\n')) + ' caret=(' + state.caretX + ',' + state.caretY + ')';
+  }
+
+  function appendText(s) {
+    if (!s) return;
+    var parts = String(s).split('\n');
+    state.lines[state.row] += parts[0];
+    for (var i = 1; i < parts.length; i++) {
+      state.row++;
+      state.lines.splice(state.row, 0, parts[i]);
+    }
+    render();
+  }
+
+  function focusSink() {
+    state.focused = true;
+    sink.focus();
+    render();
+  }
+
+  canvas.addEventListener('mousedown', function (e) {
+    e.preventDefault();
+    var rect = canvas.getBoundingClientRect();
+    var relY = e.clientY - rect.top;
+    if (relY > 90 && state.lines.length < 2) {
+      state.lines.push('');
+      state.row = 1;
+    } else if (relY <= 90) {
+      state.row = 0;
+    }
+    focusSink();
+  });
+
+  document.getElementById('clear-btn').addEventListener('click', function () {
+    state.lines = [''];
+    state.row = 0;
+    state.preedit = '';
+    sink.value = '';
+    render();
+  });
+
+  document.getElementById('move-caret-btn').addEventListener('click', function () {
+    if (state.lines.length < 2) state.lines.push('Line2: ');
+    state.row = 1;
+    focusSink();
+  });
+
+  sink.addEventListener('focus', function () { state.focused = true; render(); });
+  sink.addEventListener('blur', function () { state.focused = false; render(); });
+
+  var composing = false;
+  sink.addEventListener('compositionstart', function (e) {
+    composing = true;
+    state.preedit = e.data || '';
+    window.evlog.push('compositionstart:' + (e.data || ''));
+    render();
+  });
+  sink.addEventListener('compositionupdate', function (e) {
+    state.preedit = e.data || '';
+    window.evlog.push('compositionupdate:' + (e.data || ''));
+    render();
+  });
+  sink.addEventListener('compositionend', function (e) {
+    composing = false;
+    state.preedit = '';
+    var committed = e.data || '';
+    window.evlog.push('compositionend:' + committed);
+    if (committed) {
+      appendText(committed);
+    }
+    sink.value = '';
+    render();
+  });
+
+  sink.addEventListener('input', function () {
+    if (composing) return;
+    if (sink.value) {
+      var val = sink.value;
+      sink.value = '';
+      window.evlog.push('input:' + val);
+      appendText(val);
+    }
+  });
+
+  sink.addEventListener('keydown', function (e) {
+    window.evlog.push('keydown:' + e.key);
+    if (composing) return;
+    if (e.key === 'Backspace') {
+      e.preventDefault();
+      var cur = state.lines[state.row];
+      if (cur.length > 0) {
+        state.lines[state.row] = cur.slice(0, -1);
+      } else if (state.row > 0) {
+        state.lines.splice(state.row, 1);
+        state.row--;
+      }
+      render();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      state.row++;
+      state.lines.splice(state.row, 0, '');
+      render();
+    }
+  });
+
+  // Real ClipboardEvent paste/copy handlers (Google Docs pattern)
+  sink.addEventListener('paste', function (e) {
+    e.preventDefault();
+    var cd = e.clipboardData;
+    var plain = cd ? (cd.getData('text/plain') || '') : '';
+    var html = cd ? (cd.getData('text/html') || '') : '';
+    window.__canvasPasteEvents.push({ plain: plain, html: html });
+    document.getElementById('status').textContent = 'pasted:' + plain;
+    appendText(plain);
+  });
+
+  sink.addEventListener('copy', function (e) {
+    e.preventDefault();
+    var txt = state.lines.join('\n');
+    if (e.clipboardData) {
+      e.clipboardData.setData('text/plain', txt);
+      e.clipboardData.setData('text/html', '<span>' + txt.replace(/</g, '&lt;') + '</span>');
+    }
+    document.getElementById('status').textContent = 'copied:' + txt;
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

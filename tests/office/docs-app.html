@@ -1,0 +1,295 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ECEF Office Docs</title>
+<link rel="stylesheet" href="/vendor/quill/quill.snow.css">
+<style>
+  body { font-family: sans-serif; margin: 16px; background: #f8f9fa; color: #202124; }
+  #toolbar-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; align-items: center; }
+  button { padding: 6px 12px; font-size: 13px; cursor: pointer; }
+  #doc-shell { max-width: 840px; background: #fff; border: 1px solid #dadce0; padding: 12px; }
+  #editor { min-height: 220px; font-size: 16px; }
+  #rich-sample { margin-top: 10px; padding: 8px; border: 1px dashed #9aa0a6; user-select: text; }
+  #paste-preview { margin-top: 10px; display: flex; gap: 12px; align-items: center; }
+  #custom-ctx-menu {
+    display: none; position: fixed; z-index: 9999; background: #fff;
+    border: 1px solid #888; box-shadow: 0 2px 8px rgba(0,0,0,.2); padding: 4px;
+  }
+  #custom-ctx-menu button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 6px 12px; }
+  #custom-ctx-menu button:hover { background: #e8f0fe; }
+  #large-doc-container { display: none; max-width: 840px; }
+  .doc-page {
+    background: #fff; border: 1px solid #dadce0; padding: 20px; margin-bottom: 14px;
+  }
+  .doc-page table { border-collapse: collapse; width: 100%; margin: 8px 0; font-size: 12px; }
+  .doc-page th, .doc-page td { border: 1px solid #ccc; padding: 3px 6px; text-align: left; }
+  #p50-edit { border: 1px solid #1a73e8; padding: 6px; min-height: 28px; background: #f1f8ff; }
+  @media print {
+    #toolbar-actions, #rich-sample, #paste-preview, #custom-ctx-menu, .ql-toolbar { display: none !important; }
+    body { background: #fff; margin: 0; }
+    #doc-shell { border: 0; padding: 0; }
+  }
+</style>
+</head>
+<body>
+<h1 id="doc-heading">ECEF Office Rich Document</h1>
+<div id="toolbar-actions">
+  <button id="copy-rich-btn" type="button">Copy Rich HTML</button>
+  <button id="copy-png-btn" type="button">Copy PNG Image</button>
+  <button id="print-btn" type="button">Print</button>
+  <span id="status-msg">ready</span>
+</div>
+
+<div id="doc-shell">
+  <div id="editor"></div>
+  <div id="rich-sample"><b><i>styled</i></b> plain-tail</div>
+  <div id="paste-preview">
+    <img id="pasted-img" alt="pasted" style="max-width:96px;border:1px solid #ccc;display:none">
+    <canvas id="pasted-canvas" width="32" height="32" style="border:1px solid #ccc"></canvas>
+    <span id="png-status">no-png</span>
+  </div>
+</div>
+
+<div id="large-doc-container"></div>
+
+<div id="custom-ctx-menu" role="menu">
+  <button id="ctx-bold" type="button">Bold Selection</button>
+  <button id="ctx-italic" type="button">Italic Selection</button>
+</div>
+
+<script src="/vendor/quill/quill.js"></script>
+<script>
+(function () {
+  var params = new URLSearchParams(window.location.search);
+  var isLarge = params.get('mode') === 'large';
+
+  window.evlog = [];
+  window.__lastPaste = null;
+  window.__lastPastedPng = null;
+  window.__ctxMenuOpened = 0;
+
+  var quill = new Quill('#editor', {
+    theme: 'snow',
+    modules: {
+      toolbar: [['bold', 'italic', 'underline'], ['clean']],
+      history: { delay: 50, maxStack: 200, userOnly: false }
+    }
+  });
+  window.__quill = quill;
+  window.__quillDelta = function () { return quill.getContents(); };
+  window.__quillText = function () { return quill.getText(); };
+  window.__quillHtml = function () { return quill.root.innerHTML; };
+
+  var qlEditor = quill.root;
+  ['compositionstart', 'compositionupdate', 'compositionend', 'keydown', 'input'].forEach(function (ev) {
+    qlEditor.addEventListener(ev, function (e) {
+      var detail = e.data !== undefined ? e.data : (e.key || '');
+      window.evlog.push(ev + ':' + detail);
+    });
+  });
+
+  // Custom context menu on the Quill editor
+  var ctxMenu = document.getElementById('custom-ctx-menu');
+  var savedRange = null;
+  qlEditor.addEventListener('contextmenu', function (e) {
+    e.preventDefault();
+    savedRange = quill.getSelection() || { index: 0, length: Math.max(0, quill.getLength() - 1) };
+    ctxMenu.style.left = Math.max(8, Math.min(window.innerWidth - 160, e.clientX)) + 'px';
+    ctxMenu.style.top = Math.max(8, Math.min(window.innerHeight - 90, e.clientY)) + 'px';
+    ctxMenu.style.display = 'block';
+    window.__ctxMenuOpened++;
+  });
+  document.addEventListener('click', function (e) {
+    if (!ctxMenu.contains(e.target)) {
+      ctxMenu.style.display = 'none';
+    }
+  });
+  document.getElementById('ctx-bold').addEventListener('click', function () {
+    var r = savedRange || quill.getSelection() || { index: 0, length: Math.max(0, quill.getLength() - 1) };
+    if (r.length > 0) quill.formatText(r.index, r.length, 'bold', true);
+    ctxMenu.style.display = 'none';
+  });
+  document.getElementById('ctx-italic').addEventListener('click', function () {
+    var r = savedRange || quill.getSelection() || { index: 0, length: Math.max(0, quill.getLength() - 1) };
+    if (r.length > 0) quill.formatText(r.index, r.length, 'italic', true);
+    ctxMenu.style.display = 'none';
+  });
+
+  // Copy rich HTML + plain text via Clipboard API
+  document.getElementById('copy-rich-btn').addEventListener('click', async function () {
+    var html = '<b><i>styled</i></b>';
+    var text = 'styled';
+    try {
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          'text/html': new Blob([html], { type: 'text/html' }),
+          'text/plain': new Blob([text], { type: 'text/plain' })
+        })
+      ]);
+      document.getElementById('status-msg').textContent = 'rich-copied';
+    } catch (err) {
+      document.getElementById('status-msg').textContent = 'rich-err:' + err.message;
+    }
+  });
+
+  // Copy deterministic 32x32 PNG (left red #ff0000, right blue #0000ff)
+  document.getElementById('copy-png-btn').addEventListener('click', async function () {
+    var c = document.createElement('canvas');
+    c.width = 32;
+    c.height = 32;
+    var ctx = c.getContext('2d');
+    ctx.fillStyle = '#ff0000';
+    ctx.fillRect(0, 0, 16, 32);
+    ctx.fillStyle = '#0000ff';
+    ctx.fillRect(16, 0, 16, 32);
+    c.toBlob(async function (blob) {
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        document.getElementById('status-msg').textContent = 'png-copied';
+      } catch (err) {
+        document.getElementById('status-msg').textContent = 'png-err:' + err.message;
+      }
+    }, 'image/png');
+  });
+
+  document.getElementById('print-btn').addEventListener('click', function () {
+    window.print();
+  });
+
+  // Record pasted HTML / PNG payloads
+  document.addEventListener('paste', function (e) {
+    var cd = e.clipboardData;
+    if (!cd) return;
+    var types = Array.prototype.slice.call(cd.types || []);
+    window.__lastPaste = {
+      types: types,
+      plain: cd.getData('text/plain') || '',
+      html: cd.getData('text/html') || ''
+    };
+    var items = cd.items ? Array.prototype.slice.call(cd.items) : [];
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].type === 'image/png') {
+        var f = items[i].getAsFile();
+        if (f) {
+          var url = URL.createObjectURL(f);
+          var img = document.getElementById('pasted-img');
+          img.onload = function () {
+            var pc = document.getElementById('pasted-canvas');
+            pc.width = img.naturalWidth || 32;
+            pc.height = img.naturalHeight || 32;
+            var pctx = pc.getContext('2d');
+            pctx.drawImage(img, 0, 0);
+            var left = Array.prototype.slice.call(pctx.getImageData(4, 16, 1, 1).data);
+            var right = Array.prototype.slice.call(pctx.getImageData(24, 16, 1, 1).data);
+            window.__lastPastedPng = {
+              width: pc.width,
+              height: pc.height,
+              leftRgb: left.slice(0, 3),
+              rightRgb: right.slice(0, 3)
+            };
+            document.getElementById('png-status').textContent =
+              'png:' + pc.width + 'x' + pc.height;
+          };
+          img.style.display = 'inline-block';
+          img.src = url;
+        }
+      }
+    }
+  }, true);
+
+  // Large 100-page document mode
+  if (isLarge) {
+    document.getElementById('doc-shell').style.display = 'none';
+    var box = document.getElementById('large-doc-container');
+    box.style.display = 'block';
+    var words = ('lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor ' +
+      'incididunt ut labore et dolore magna aliqua ut enim ad minim veniam quis nostrud ').repeat(30);
+    var frag = document.createDocumentFragment();
+    for (var p = 1; p <= 100; p++) {
+      var sec = document.createElement('section');
+      sec.className = 'doc-page';
+      sec.id = 'page-' + p;
+      var h = document.createElement('h2');
+      h.textContent = 'Page ' + p + ' — Quarterly Engineering Report';
+      sec.appendChild(h);
+
+      if (p === 50) {
+        var ed = document.createElement('p');
+        ed.id = 'p50-edit';
+        ed.contentEditable = 'true';
+        ed.textContent = 'Page 50 editable target: ';
+        sec.appendChild(ed);
+      }
+
+      var para = document.createElement('p');
+      para.textContent = words;
+      sec.appendChild(para);
+
+      if (p % 10 === 0) {
+        sec.insertAdjacentHTML(
+          'beforeend',
+          '<table><tr><th>Metric</th><th>Value</th></tr><tr><td>Latency</td><td>12ms</td></tr></table>' +
+          '<svg width="240" height="36" viewBox="0 0 240 36">' +
+          '<rect x="2" y="6" width="80" height="22" fill="#1a73e8"/>' +
+          '<rect x="88" y="10" width="60" height="18" fill="#34a853"/>' +
+          '<rect x="154" y="14" width="70" height="14" fill="#fbbc04"/></svg>'
+        );
+      }
+      frag.appendChild(sec);
+    }
+    box.appendChild(frag);
+  }
+
+  // rAF scroll & typing latency measurement helpers
+  window.__rafDeltas = [];
+  window.__rafRunning = false;
+  window.__startScrollMeasure = function () {
+    window.__rafDeltas = [];
+    window.__rafRunning = true;
+    var last = performance.now();
+    function tick(now) {
+      if (!window.__rafRunning) return;
+      window.__rafDeltas.push(now - last);
+      last = now;
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+    return true;
+  };
+  window.__stopScrollMeasure = function () {
+    window.__rafRunning = false;
+    var s = window.__rafDeltas.slice().sort(function (a, b) { return a - b; });
+    if (!s.length) return { count: 0, p95: 0, max: 0 };
+    var p95 = s[Math.min(s.length - 1, Math.floor(0.95 * s.length))];
+    return { count: s.length, p95: Math.round(p95 * 100) / 100, max: Math.round(s[s.length - 1] * 100) / 100 };
+  };
+
+  window.__typeLatencies = [];
+  var p50 = document.getElementById('p50-edit');
+  if (p50) {
+    var pendingKeyDown = null;
+    p50.addEventListener('keydown', function (e) {
+      if (e.key && e.key.length === 1) pendingKeyDown = performance.now();
+    });
+    p50.addEventListener('input', function () {
+      if (pendingKeyDown !== null) {
+        var t0 = pendingKeyDown;
+        pendingKeyDown = null;
+        requestAnimationFrame(function () {
+          window.__typeLatencies.push(performance.now() - t0);
+        });
+      }
+    });
+  }
+  window.__typeLatencyStats = function () {
+    var s = window.__typeLatencies.slice().sort(function (a, b) { return a - b; });
+    if (!s.length) return { count: 0, p95: 0, max: 0 };
+    var p95 = s[Math.min(s.length - 1, Math.floor(0.95 * s.length))];
+    return { count: s.length, p95: Math.round(p95 * 100) / 100, max: Math.round(s[s.length - 1] * 100) / 100 };
+  };
+})();
+</script>
+</body>
+</html>

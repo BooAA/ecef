@@ -1,0 +1,129 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ECEF Calendar</title>
+<style>
+  body { font-family: sans-serif; margin: 12px; background: #fff; color: #202124; }
+  #top-bar { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+  #calendar { max-width: 960px; }
+  #event-modal {
+    display: none; position: fixed; left: 50%; top: 30%; transform: translate(-50%, -30%);
+    z-index: 9999; background: #fff; border: 2px solid #1a73e8; padding: 14px;
+    box-shadow: 0 4px 16px rgba(0,0,0,.22);
+  }
+</style>
+</head>
+<body>
+<div id="top-bar">
+  <button id="view-month-btn" type="button">Month</button>
+  <button id="view-week-btn" type="button">Week</button>
+  <button id="view-day-btn" type="button">Day</button>
+  <button id="remind-btn" type="button">Notify Reminder</button>
+  <span id="cal-status">ready</span>
+</div>
+<div id="calendar"></div>
+
+<div id="event-modal" role="dialog" aria-modal="true">
+  <div><label>Title: <input id="ev-title" type="text" value=""></label></div>
+  <div style="margin-top:8px">
+    <button id="ev-save" type="button">Save Event</button>
+    <button id="ev-cancel" type="button">Cancel</button>
+  </div>
+</div>
+
+<script src="/vendor/fullcalendar/index.global.min.js"></script>
+<script>
+(function () {
+  var pendingSlot = null;
+  var modal = document.getElementById('event-modal');
+  var titleInput = document.getElementById('ev-title');
+
+  var calendar = new FullCalendar.Calendar(document.getElementById('calendar'), {
+    initialView: 'timeGridWeek',
+    initialDate: '2026-06-15',
+    headerToolbar: false,
+    allDaySlot: false,
+    slotDuration: '01:00:00',
+    slotMinTime: '08:00:00',
+    slotMaxTime: '14:00:00',
+    height: 440,
+    editable: true,
+    eventDurationEditable: true,
+    selectable: false,
+    dateClick: function (info) {
+      var start = new Date(info.date.getTime());
+      var end = new Date(start.getTime() + 3600 * 1000);
+      pendingSlot = { start: start, end: end };
+      titleInput.value = '';
+      modal.style.display = 'block';
+      titleInput.focus();
+    },
+    eventDrop: function () {
+      document.getElementById('cal-status').textContent = 'dropped';
+    },
+    eventResize: function () {
+      document.getElementById('cal-status').textContent = 'resized';
+    }
+  });
+  calendar.render();
+
+  document.getElementById('ev-save').addEventListener('click', function () {
+    var title = titleInput.value.trim() || 'Untitled';
+    if (pendingSlot) {
+      calendar.addEvent({
+        id: 'ev-' + (calendar.getEvents().length + 1),
+        title: title,
+        start: pendingSlot.start.toISOString(),
+        end: pendingSlot.end.toISOString()
+      });
+      pendingSlot = null;
+    }
+    modal.style.display = 'none';
+    document.getElementById('cal-status').textContent = 'saved:' + title;
+  });
+
+  document.getElementById('ev-cancel').addEventListener('click', function () {
+    pendingSlot = null;
+    modal.style.display = 'none';
+  });
+
+  document.getElementById('view-month-btn').addEventListener('click', function () {
+    calendar.changeView('dayGridMonth');
+  });
+  document.getElementById('view-week-btn').addEventListener('click', function () {
+    calendar.changeView('timeGridWeek');
+  });
+  document.getElementById('view-day-btn').addEventListener('click', function () {
+    calendar.changeView('timeGridDay');
+  });
+
+  document.getElementById('remind-btn').addEventListener('click', function () {
+    Notification.requestPermission().then(function (perm) {
+      document.getElementById('cal-status').textContent = 'notif:' + perm;
+      if (perm === 'granted') {
+        new Notification('Meeting in 5m', {
+          body: 'Design Review starts soon',
+          tag: 'cal-remind'
+        });
+      }
+    });
+  });
+
+  window.__calendar = calendar;
+  window.__calViewType = function () { return calendar.view.type; };
+  window.__calEvents = function () {
+    return calendar.getEvents().map(function (e) {
+      return {
+        id: e.id,
+        title: e.title,
+        start: e.start ? e.start.toISOString() : null,
+        end: e.end ? e.end.toISOString() : null
+      };
+    });
+  };
+})();
+</script>
+</body>
+</html>

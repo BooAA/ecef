@@ -1,0 +1,116 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ECEF Drive</title>
+<style>
+  body { font-family: sans-serif; margin: 16px; background: #f8f9fa; color: #202124; }
+  section { background: #fff; border: 1px solid #dadce0; padding: 12px; margin-bottom: 12px; max-width: 760px; }
+  #drop-zone {
+    border: 2px dashed #1a73e8; background: #e8f0fe; padding: 18px;
+    text-align: center; margin-top: 8px;
+  }
+  .dl-row { display: flex; gap: 10px; flex-wrap: wrap; }
+  .dl-row a { padding: 6px 12px; background: #1a73e8; color: #fff; text-decoration: none; border-radius: 4px; }
+</style>
+</head>
+<body>
+<h1>ECEF Drive</h1>
+
+<section>
+  <h2>Upload</h2>
+  <input id="file-input" type="file">
+  <div id="upload-status">none</div>
+  <div id="drop-zone">Drop file here to upload</div>
+  <div id="dnd-status">none</div>
+</section>
+
+<section>
+  <h2>Download</h2>
+  <div class="dl-row">
+    <a id="dl-pdf" href="/download/pdf">Download PDF</a>
+    <a id="dl-xlsx" href="/download/xlsx">Download XLSX</a>
+    <a id="dl-docx" href="/download/docx">Download DOCX</a>
+    <a id="dl-png" href="/download/png">Download PNG</a>
+  </div>
+</section>
+
+<section>
+  <h2>OAuth &amp; Notifications</h2>
+  <button id="oauth-btn" type="button">Connect Account</button>
+  <span id="auth-status">signed-out</span>
+  <button id="notif-btn" type="button">Send Notification</button>
+  <span id="notif-status">idle</span>
+</section>
+
+<script>
+(function () {
+  window.__uploadResult = null;
+  window.__dndResult = null;
+
+  async function doUpload(file) {
+    var fd = new FormData();
+    fd.append('file', file, file.name);
+    var resp = await fetch('/upload', { method: 'POST', body: fd });
+    return await resp.json();
+  }
+
+  document.getElementById('file-input').addEventListener('change', async function (e) {
+    var f = e.target.files && e.target.files[0];
+    if (!f) return;
+    var res = await doUpload(f);
+    window.__uploadResult = res;
+    document.getElementById('upload-status').textContent = res.name + ':' + res.sha256;
+  });
+
+  var dz = document.getElementById('drop-zone');
+  dz.addEventListener('dragover', function (e) {
+    e.preventDefault();
+  });
+  dz.addEventListener('drop', async function (e) {
+    e.preventDefault();
+    var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (!f) return;
+    var res = await doUpload(f);
+    window.__dndResult = res;
+    document.getElementById('dnd-status').textContent = res.name + ':' + res.sha256;
+  });
+
+  window.addEventListener('message', function (e) {
+    if (e.data && e.data.type === 'oauth-token') {
+      document.getElementById('auth-status').textContent = e.data.token;
+    }
+  });
+
+  document.getElementById('oauth-btn').addEventListener('click', function () {
+    var url = '/oauth-popup?token=tok-123&origin=' + encodeURIComponent(window.location.origin);
+    window.open(url, '_blank', 'width=420,height=320');
+  });
+
+  document.getElementById('notif-btn').addEventListener('click', function () {
+    Notification.requestPermission().then(function (perm) {
+      document.getElementById('notif-status').textContent = perm;
+      if (perm === 'granted') {
+        new Notification('Drive Sync Complete', {
+          body: 'All files uploaded',
+          tag: 'drive-sync'
+        });
+      }
+    });
+  });
+
+  // Helper to dispatch a DataTransfer drop onto #drop-zone for hermetic DND tests
+  window.__simulateDropFile = function (name, b64) {
+    var raw = atob(b64);
+    var bytes = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    var dt = new DataTransfer();
+    dt.items.add(new File([bytes], name, { type: 'application/octet-stream' }));
+    dz.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    return true;
+  };
+})();
+</script>
+</body>
+</html>

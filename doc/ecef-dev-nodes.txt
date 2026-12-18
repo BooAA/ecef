@@ -8,6 +8,7 @@ input-and-focus.md | Input and Focus | chapter | Input, Focus, and IME
 lifecycle-and-resources.md | Lifecycle and Resources | chapter | Lifecycle and Resources
 building.md | Building | chapter | Building and Packaging
 testing.md | Testing | chapter | Testing
+productivity-checklist.md | Productivity Checklist | chapter | Productivity Checklist
 performance.md | Performance | chapter | Performance
 patches.md | Engine Patches | chapter | Engine Patches
 compatibility.md | Compatibility | chapter | Compatibility Matrix

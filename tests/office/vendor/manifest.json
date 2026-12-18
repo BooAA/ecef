@@ -1,0 +1,57 @@
+{
+  "packages": [
+    {
+      "name": "quill",
+      "version": "2.0.3",
+      "license": "BSD-3-Clause",
+      "files": {
+        "quill/quill.js": {
+          "bytes": 209274,
+          "sha256": "f6157c72ac9b3f51cdead426335688a027b12405d9d6a4daadd38a676b2d7ff2"
+        },
+        "quill/quill.snow.css": {
+          "bytes": 24606,
+          "sha256": "1c7948cd13aa92fac6390319bc1e5e461823da171519d3a768db56164f871636"
+        },
+        "quill/LICENSE": {
+          "bytes": 1561,
+          "sha256": "395c12b616d6f58238b4be39284d4d9221b58dd6e1f1e34d9ab537e34abbb022"
+        },
+        "quill/quill.js.LICENSE.txt": {
+          "bytes": 159,
+          "sha256": "7b1938804d68d96764233d0a148a7501f39e547e6ae2dead4b16836e9b8d123c"
+        }
+      }
+    },
+    {
+      "name": "xlsx",
+      "version": "0.16.6",
+      "license": "Apache-2.0",
+      "files": {
+        "xlsx/xlsx.full.min.js": {
+          "bytes": 934850,
+          "sha256": "e6cbe3a9fa08aca662e8ecac821c7d6c4c11cbab836bf5921e9b6f298054ef54"
+        },
+        "xlsx/LICENSE": {
+          "bytes": 11355,
+          "sha256": "4d2a38ac35cda06a555c84074a819d413339cd3691b822cae50f8f322fe01f64"
+        }
+      }
+    },
+    {
+      "name": "fullcalendar",
+      "version": "6.1.18",
+      "license": "MIT",
+      "files": {
+        "fullcalendar/index.global.min.js": {
+          "bytes": 283745,
+          "sha256": "b70949f1ce12dcc4ffe7017d48c6e91f99a5fbeed76381e64a4759771fec729c"
+        },
+        "fullcalendar/LICENSE.md": {
+          "bytes": 1066,
+          "sha256": "4c0b0dae26c99e3b11be70b990a703be4deb75e21884104582e0e217786d3209"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ECEF Cross-Origin Partitioned Cookie Embed</title>
+</head>
+<body>
+<h1>Cross-Origin Partitioned Cookie Test</h1>
+<div id="embed-status">waiting</div>
+<iframe id="tp-frame" style="width:400px;height:120px;border:1px solid #999"></iframe>
+<script>
+(function () {
+  var params = new URLSearchParams(window.location.search);
+  var childBase = params.get('child') || '';
+  window.__tpMessages = [];
+
+  window.addEventListener('message', function (e) {
+    if (e.data && e.data.type === 'tp-cookie') {
+      window.__tpMessages.push(e.data);
+      document.getElementById('embed-status').textContent =
+        'count=' + window.__tpMessages.length +
+        ' server=' + e.data.serverCookie +
+        ' doc=' + e.data.documentCookie;
+    }
+  });
+
+  if (childBase) {
+    document.getElementById('tp-frame').src = childBase + '/thirdparty-iframe?set=chips_ok_42';
+  }
+  window.__reloadChild = function () {
+    document.getElementById('tp-frame').src = childBase + '/thirdparty-iframe';
+    return true;
+  };
+})();
+</script>
+</body>
+</html>
