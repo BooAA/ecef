@@ -104,15 +104,20 @@
         (should-not popup-called)))))
 
 (ert-deftest ecef-test-ewm-flush-mode-line-pgtk-and-pwayl ()
-  "`ecef--ewm-flush-mode-line' flushes redisplay on both `pgtk' and `pwayl' frames."
+  "`ecef--ewm-flush-mode-line' coalesces redisplay on `pgtk' and `pwayl' frames."
   (let ((ecef-embed-mode 'ewm)
-        (inhibit-redisplay nil))
+        (inhibit-redisplay nil)
+        (ecef--ewm-redisplay-frames nil)
+        (ecef--ewm-redisplay-timer nil))
     (dolist (ws '(pgtk pwayl))
       (let ((flushed 0))
         (cl-letf (((symbol-function 'get-buffer-window) (lambda (&rest _) (selected-window)))
                   ((symbol-function 'frame-live-p) (lambda (_) ws))
                   ((symbol-function 'redisplay) (lambda (&optional _) (setq flushed (1+ flushed)))))
-          (ecef--ewm-flush-mode-line (current-buffer))
+          (dotimes (_ 5)
+            (ecef--ewm-flush-mode-line (current-buffer)))
+          (should (= flushed 0))
+          (sleep-for 0.02)
           (should (= flushed 1)))))
     ;; Non-Wayland (e.g. x) does not call redisplay via EWM flusher
     (let ((flushed 0))
@@ -120,6 +125,7 @@
                 ((symbol-function 'frame-live-p) (lambda (_) 'x))
                 ((symbol-function 'redisplay) (lambda (&optional _) (setq flushed (1+ flushed)))))
         (ecef--ewm-flush-mode-line (current-buffer))
+        (sleep-for 0.02)
         (should (= flushed 0))))))
 
 (provide 'test-ecef-pwayl)

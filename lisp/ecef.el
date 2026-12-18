@@ -685,7 +685,7 @@ Each function is called with the progress integer (0 to 100).")
   "Maximum number of terminal entries retained in `ecef--downloads'.")
 
 (defvar ecef--event-log nil
-  "Newest-first list of recent IPC event strings for `ecef-bug-report'.")
+  "Newest-first list of recent IPC event entries for `ecef-bug-report'.")
 
 (defvar ecef--event-log-len 0
   "Tracked length of `ecef--event-log' to avoid O(N) `length' on every message.")
@@ -847,25 +847,39 @@ in top-level mode, the symbol `toplevel'.")
   (if val t :false))
 
 (defun ecef--log-event (dir type view-id serial &optional detail)
-  "Record a compact IPC event line in `ecef--event-log'.
+  "Record a compact IPC event tuple in `ecef--event-log'.
 DIR is \"rx\" or \"tx\"; TYPE, VIEW-ID, SERIAL and optional DETAIL
-describe the event."
+describe the event.  Formatted lazily by `ecef--format-event-log-entry'."
   (when (null ecef--event-log)
     (setq ecef--event-log-len 0))
-  (let ((entry (format "%s %s type=%d view=%d serial=%d%s"
-                       (format-time-string "%H:%M:%S.%3N")
-                       dir type view-id serial
-                       (if (and (stringp detail) (not (string-empty-p detail)))
-                           (concat " " (if (> (length detail) 160)
-                                           (substring detail 0 160)
-                                         detail))
-                         ""))))
+  ;; WHY: Defer format-time-string and string formatting off the hot IPC
+  ;; tx/rx path; only ecef-bug-report renders the buffered tuples to text.
+  (let ((entry (vector (float-time) dir type view-id serial detail)))
     (push entry ecef--event-log)
     (setq ecef--event-log-len (1+ ecef--event-log-len))
     (when (>= ecef--event-log-len (* 2 ecef--event-log-max))
       (let ((tail (nthcdr (1- ecef--event-log-max) ecef--event-log)))
         (when tail (setcdr tail nil)))
       (setq ecef--event-log-len ecef--event-log-max))))
+
+(defun ecef--format-event-log-entry (entry)
+  "Format an IPC event ENTRY from `ecef--event-log' as a log line string."
+  (if (stringp entry)
+      entry
+    (let ((ts (aref entry 0))
+          (dir (aref entry 1))
+          (type (aref entry 2))
+          (view-id (aref entry 3))
+          (serial (aref entry 4))
+          (detail (aref entry 5)))
+      (format "%s %s type=%d view=%d serial=%d%s"
+              (format-time-string "%H:%M:%S.%3N" ts)
+              dir type view-id serial
+              (if (and (stringp detail) (not (string-empty-p detail)))
+                  (concat " " (if (> (length detail) 160)
+                                  (substring detail 0 160)
+                                detail))
+                "")))))
 
 (defun ecef--send (view-id type &optional plist serial flags)
   "Send command TYPE for VIEW-ID with JSON-encoded PLIST.
@@ -4649,8 +4663,25 @@ are never dropped on `wl_keyboard::enter' or external IM grabs."
         (list (vconcat extra (car args)))
       args)))
 
+(defvar ecef--ewm-redisplay-frames nil
+  "EWM frames awaiting a coalesced `redisplay'.")
+
+(defvar ecef--ewm-redisplay-timer nil
+  "Pending 0-delay timer for coalesced EWM mode-line `redisplay'.")
+
+(defun ecef--ewm-run-redisplay ()
+  "Flush pending coalesced `redisplay' calls for EWM frames."
+  (setq ecef--ewm-redisplay-timer nil)
+  (let ((frames (nreverse ecef--ewm-redisplay-frames)))
+    (setq ecef--ewm-redisplay-frames nil)
+    (unless inhibit-redisplay
+      (dolist (frame frames)
+        (when (memq (frame-live-p frame) '(pgtk pwayl))
+          (with-selected-frame frame
+            (redisplay)))))))
+
 (defun ecef--ewm-flush-mode-line (&optional buf)
-  "Force mode-line update and flush redisplay for visible EWM BUF.
+  "Force mode-line update and schedule a coalesced redisplay for EWM BUF.
 EWM frames are PGTK or native Wayland (`pwayl')."
   (let ((b (or buf (current-buffer))))
     (when (buffer-live-p b)
@@ -4660,8 +4691,14 @@ EWM frames are PGTK or native Wayland (`pwayl')."
         (when-let* ((win (get-buffer-window b 'visible))
                     (frame (window-frame win)))
           (when (memq (frame-live-p frame) '(pgtk pwayl))
-            (with-selected-frame frame
-              (redisplay))))))))
+            ;; WHY: Coalesce redisplay on a 0-delay timer so rapid title
+            ;; updates inside the IPC filter trigger one redisplay per turn
+            ;; instead of stalling Emacs synchronously per OnTitleChange.
+            (unless (memq frame ecef--ewm-redisplay-frames)
+              (push frame ecef--ewm-redisplay-frames))
+            (unless (timerp ecef--ewm-redisplay-timer)
+              (setq ecef--ewm-redisplay-timer
+                    (run-at-time 0 nil #'ecef--ewm-run-redisplay)))))))))
 
 (defun ecef--ewm-after-place (buffer &rest _)
   "Sync visibility and flush mode-line redisplay after EWM places BUFFER."

@@ -1745,6 +1745,25 @@
     (should (equal (ecef-version)
                    (format "ecef %s (host not started)" ecef-version)))))
 
+(ert-deftest ecef-test-lazy-event-log-formatting ()
+  "Test `ecef--log-event' stores raw tuples and `ecef--format-event-log-entry' formats lazily."
+  (let ((ecef--event-log nil)
+        (ecef--event-log-len 0))
+    (ecef--log-event "tx" 10 2 3 (make-string 200 ?x))
+    (ecef--log-event "rx" 11 2 0)
+    (should (= (length ecef--event-log) 2))
+    (should (vectorp (car ecef--event-log)))
+    (let ((rx-line (ecef--format-event-log-entry (nth 0 ecef--event-log)))
+          (tx-line (ecef--format-event-log-entry (nth 1 ecef--event-log))))
+      (should (string-match-p
+               "^[0-9][0-9]:[0-9][0-9]:[0-9][0-9]\\.[0-9][0-9][0-9] rx type=11 view=2 serial=0$"
+               rx-line))
+      (should (string-match-p
+               (format "^[0-9][0-9]:[0-9][0-9]:[0-9][0-9]\\.[0-9][0-9][0-9] tx type=10 view=2 serial=3 %s$"
+                       (make-string 160 ?x))
+               tx-line)))
+    (should (equal (ecef--format-event-log-entry "legacy-line") "legacy-line"))))
+
 (load (expand-file-name "test-ecef-polish.el" ecef-test--dir) nil t)
 
 (provide 'test-ecef)
