@@ -1,4 +1,6 @@
 ;;; test-ecef-module.el --- Hermetic batch tests for ecef-module.so -*- lexical-binding: t; -*-
+;; Copyright (C) 2026 ecef contributors
+;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'cl-lib)
 
