@@ -1,0 +1,144 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Wiki Dense - Wikipedia Lookalike</title>
+<style>
+  :root { --bg: #ffffff; --fg: #202122; --card: #f8f9fa; --border: #a2a9b1; --link: #0645ad; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #101418; --fg: #eaecf0; --card: #202122; --border: #54595d; --link: #6b9eff; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 8px 16px; font: 13px/1.4 Georgia, serif; background: var(--bg); color: var(--fg); }
+  header.wiki-hdr { display: flex; align-items: center; gap: 12px; padding-bottom: 6px; border-bottom: 1px solid var(--border); position: relative; }
+  #wiki-search { width: 260px; padding: 4px 8px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); }
+  #wiki-autocomplete {
+    position: absolute; top: 32px; left: 160px; width: 260px; margin: 0; padding: 0; list-style: none;
+    background: var(--card); border: 1px solid var(--border); z-index: 300; display: none;
+  }
+  #wiki-autocomplete li { padding: 4px 8px; border-bottom: 1px solid var(--border); }
+  #wiki-top-row { display: flex; gap: 14px; align-items: flex-start; margin: 8px 0; }
+  #wiki-intro-links { flex: 1; background: var(--card); border: 1px solid var(--border); padding: 6px; }
+  .wlink { display: inline-block; width: 42px; margin: 1px 2px; font: 11px/1.25 sans-serif; color: var(--link); text-decoration: none; }
+  .infobox { width: 170px; background: var(--card); border: 1px solid var(--border); padding: 6px; font-family: sans-serif; font-size: 12px; }
+  .wiki-section { margin: 10px 0; border-top: 1px solid var(--border); padding-top: 6px; }
+  .section-toggle { font-size: 12px; cursor: pointer; margin-left: 8px; }
+  #wiki-lightbox {
+    display: none; position: fixed; inset: 0; z-index: 1000;
+    background: rgba(0,0,0,0.82); align-items: center; justify-content: center;
+  }
+  .lb-card { background: var(--card); color: var(--fg); padding: 16px; border-radius: 6px; text-align: center; }
+</style>
+</head>
+<body>
+<header class="wiki-hdr">
+  <strong>Encyclopedia Sim</strong>
+  <input id="wiki-search" type="search" placeholder="Search articles" autocomplete="off">
+  <ul id="wiki-autocomplete" role="listbox"></ul>
+  <a id="open-lightbox" href="#media/thumb.png" style="margin-left:auto;display:inline-flex;align-items:center;gap:6px">
+    <img src="/media/thumb.png" width="48" height="36" alt="Diagram thumb">
+    <span>Open Image Viewer</span>
+  </a>
+</header>
+
+<div id="wiki-top-row">
+  <div id="wiki-intro-links" aria-label="520 Dense Inline Citation Links"></div>
+  <aside class="infobox">
+    <strong>Infobox</strong>
+    <div>Links: 520+</div>
+    <button id="sec-toggle-1" class="section-toggle" type="button" aria-expanded="true">Collapse Section 1</button>
+  </aside>
+</div>
+
+<section class="wiki-section" id="sec-1">
+  <h2 style="font-size:15px;margin:4px 0">1. Architecture Overview</h2>
+  <div id="sec-body-1">
+    <p>Encyclopedic long-form article containing dense cross-references, collapsible sections, search autocomplete, and an interactive media lightbox modal.</p>
+  </div>
+</section>
+
+<section class="wiki-section" id="sec-2">
+  <h2 style="font-size:15px;margin:4px 0">2. References &amp; Notes</h2>
+  <div id="sec-body-2"></div>
+</section>
+
+<div id="wiki-lightbox" role="dialog" aria-modal="true" aria-label="Image Lightbox">
+  <div class="lb-card">
+    <img src="/media/thumb.png" width="256" height="192" alt="Full diagram">
+    <p>High-resolution figure preview (press Esc to close)</p>
+    <input id="lightbox-note" type="text" placeholder="Filter caption" style="margin-right:8px;padding:4px">
+    <button id="lightbox-close" type="button">Close</button>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  const box = document.getElementById('wiki-intro-links');
+  const frag = document.createDocumentFragment();
+  for (let i = 1; i <= 520; i++) {
+    const a = document.createElement('a');
+    a.className = 'wlink';
+    a.id = 'wlink-' + i;
+    a.href = '#sec-2';
+    a.textContent = '[' + i + ']';
+    frag.appendChild(a);
+  }
+  box.appendChild(frag);
+
+  const refs = document.getElementById('sec-body-2');
+  for (let j = 1; j <= 10; j++) {
+    const p = document.createElement('p');
+    p.id = 'ref-item-' + j;
+    p.textContent = j + '. Reference entry documenting dense link layout and section folding.';
+    refs.appendChild(p);
+  }
+
+  const secBtn = document.getElementById('sec-toggle-1');
+  const secBody = document.getElementById('sec-body-1');
+  secBtn.addEventListener('click', function () {
+    const exp = secBtn.getAttribute('aria-expanded') === 'true';
+    secBtn.setAttribute('aria-expanded', exp ? 'false' : 'true');
+    secBtn.textContent = exp ? 'Expand Section 1' : 'Collapse Section 1';
+    secBody.style.display = exp ? 'none' : 'block';
+  });
+
+  const searchInp = document.getElementById('wiki-search');
+  const ac = document.getElementById('wiki-autocomplete');
+  const topics = ['Emacs', 'Chromium', 'Shadow DOM', 'Wayland', 'X11', 'Wikipedia'];
+  searchInp.addEventListener('input', function () {
+    const q = searchInp.value.trim().toLowerCase();
+    ac.innerHTML = '';
+    if (!q) { ac.style.display = 'none'; return; }
+    const hits = topics.filter(function (t) { return t.toLowerCase().includes(q); });
+    hits.forEach(function (t) {
+      const li = document.createElement('li');
+      li.setAttribute('role', 'option');
+      li.textContent = t;
+      ac.appendChild(li);
+    });
+    ac.style.display = hits.length ? 'block' : 'none';
+  });
+
+  const opener = document.getElementById('open-lightbox');
+  const lb = document.getElementById('wiki-lightbox');
+  function closeLightbox() {
+    lb.style.display = 'none';
+    opener.focus();
+  }
+  opener.addEventListener('click', function (e) {
+    e.preventDefault();
+    lb.style.display = 'flex';
+    document.getElementById('lightbox-note').focus();
+  });
+  document.getElementById('lightbox-close').addEventListener('click', closeLightbox);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && lb.style.display !== 'none') {
+      closeLightbox();
+    }
+  });
+})();
+</script>
+</body>
+</html>

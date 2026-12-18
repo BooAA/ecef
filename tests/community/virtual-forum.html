@@ -1,0 +1,175 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Virtual Forum - Discourse / Mastodon / YT Lookalike</title>
+<style>
+  :root { --bg: #f4f5f7; --fg: #1c1e21; --card: #ffffff; --border: #dadde1; --accent: #595aff; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #121417; --fg: #e4e6eb; --card: #1c1f24; --border: #2f333a; --accent: #7b7cff; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 10px 16px; font: 13px/1.4 system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+  #forum-hdr { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  #virtual-scroller {
+    height: 600px; overflow-y: auto; position: relative;
+    border: 1px solid var(--border); border-radius: 6px; background: var(--bg);
+  }
+  #virtual-spacer { position: relative; width: 100%; }
+  .vpost {
+    position: absolute; left: 8px; right: 8px; height: 102px; padding: 8px 12px;
+    background: var(--card); border: 1px solid var(--border); border-radius: 6px;
+    overflow: hidden;
+  }
+  .vpost-hdr { display: flex; align-items: center; gap: 10px; font-size: 12px; margin-bottom: 4px; }
+  .vpost-actions { display: flex; gap: 8px; margin-top: 4px; }
+  .cw-hidden { margin-top: 4px; padding: 3px 6px; background: var(--bg); border-left: 3px solid var(--accent); font-size: 12px; }
+  .replies-box { font-size: 11px; color: #666; margin-top: 2px; }
+  button { cursor: pointer; padding: 2px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--fg); font-size: 12px; }
+  #forum-login-modal {
+    display: none; position: fixed; inset: 0; z-index: 1000;
+    background: rgba(0,0,0,0.6); align-items: center; justify-content: center;
+  }
+  .modal-card { background: var(--card); color: var(--fg); padding: 16px; border-radius: 8px; border: 1px solid var(--border); width: 300px; }
+</style>
+</head>
+<body>
+<div id="forum-hdr">
+  <strong>Virtualized Forum Timeline (200 Posts, Recycled DOM Pool)</strong>
+  <span id="virtual-status">Index 0..11 / 200 (DOM nodes: 12)</span>
+</div>
+
+<div id="virtual-scroller" tabindex="0" aria-label="Virtualized Post Stream">
+  <div id="virtual-spacer"></div>
+</div>
+
+<div id="forum-login-modal" role="dialog" aria-modal="true" aria-label="Sign in required">
+  <div class="modal-card">
+    <p id="forum-login-msg">Sign in to favourite or reply.</p>
+    <input id="forum-login-inp" type="text" placeholder="Handle" style="width:100%;margin-bottom:8px;padding:4px">
+    <button id="forum-login-close" type="button">Close</button>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  const TOTAL = 200;
+  const ROW_H = 110;
+  const POOL = 12;
+  const scroller = document.getElementById('virtual-scroller');
+  const spacer = document.getElementById('virtual-spacer');
+  spacer.style.height = (TOTAL * ROW_H) + 'px';
+
+  const state = {};
+  window.__virtualFirstIndex = 0;
+  window.__virtualLastIndex = POOL - 1;
+  window.__virtualMaxIndex = POOL - 1;
+
+  function openPrompt(msg) {
+    document.getElementById('forum-login-msg').textContent = msg;
+    document.getElementById('forum-login-modal').style.display = 'flex';
+    document.getElementById('forum-login-inp').focus();
+  }
+  document.getElementById('forum-login-close').addEventListener('click', function () {
+    document.getElementById('forum-login-modal').style.display = 'none';
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') {
+      document.getElementById('forum-login-modal').style.display = 'none';
+    }
+  });
+
+  const nodes = [];
+  for (let i = 0; i < POOL; i++) {
+    const el = document.createElement('article');
+    el.className = 'vpost';
+    el.innerHTML =
+      '<div class="vpost-hdr"><strong class="idx"></strong><span class="author"></span></div>' +
+      '<div class="vpost-body"></div>' +
+      '<div class="cw-box">' +
+      '  <button class="cw-toggle" type="button" aria-expanded="false">Show more</button>' +
+      '  <div class="cw-hidden" style="display:none"></div>' +
+      '</div>' +
+      '<div class="vpost-actions">' +
+      '  <button class="load-replies-btn" type="button">Load 3 replies</button>' +
+      '  <button class="fav-btn" type="button">&#9733; Favourite</button>' +
+      '</div>' +
+      '<div class="replies-box"></div>';
+
+    el.querySelector('.cw-toggle').addEventListener('click', function () {
+      const idx = Number(el.getAttribute('data-post-index'));
+      const st = state[idx] || (state[idx] = {});
+      st.cwOpen = !st.cwOpen;
+      renderNode(el, idx);
+    });
+
+    el.querySelector('.load-replies-btn').addEventListener('click', function () {
+      const idx = Number(el.getAttribute('data-post-index'));
+      fetch('/api/replies?post=' + idx)
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+          const st = state[idx] || (state[idx] = {});
+          st.replies = data.items || [];
+          renderNode(el, idx);
+        });
+    });
+
+    el.querySelector('.fav-btn').addEventListener('click', function () {
+      const idx = Number(el.getAttribute('data-post-index'));
+      openPrompt('Log in to favourite post #' + idx);
+    });
+
+    spacer.appendChild(el);
+    nodes.push(el);
+  }
+
+  function renderNode(el, idx) {
+    if (idx < 0 || idx >= TOTAL) {
+      el.style.display = 'none';
+      return;
+    }
+    const st = state[idx] || {};
+    el.style.display = 'block';
+    el.style.top = (idx * ROW_H + 4) + 'px';
+    el.setAttribute('data-post-index', String(idx));
+    el.querySelector('.idx').textContent = 'Post #' + idx;
+    el.querySelector('.author').textContent = '@member_' + idx;
+    el.querySelector('.vpost-body').textContent = 'Virtualized timeline item #' + idx + ' recycled cleanly without DOM bloat.';
+    const cwBox = el.querySelector('.cw-box');
+    const hasCw = (idx % 2 === 0);
+    cwBox.style.display = hasCw ? 'block' : 'none';
+    if (hasCw) {
+      const cwBtn = el.querySelector('.cw-toggle');
+      const cwHidden = el.querySelector('.cw-hidden');
+      cwBtn.setAttribute('aria-expanded', st.cwOpen ? 'true' : 'false');
+      cwBtn.textContent = st.cwOpen ? 'Show less' : 'Show more';
+      cwHidden.style.display = st.cwOpen ? 'block' : 'none';
+      cwHidden.textContent = 'Hidden CW payload for post #' + idx + ' now revealed.';
+    }
+    const rbox = el.querySelector('.replies-box');
+    rbox.textContent = st.replies ? ('Replies (' + st.replies.length + '): ' + st.replies.map(function (r) { return r.author; }).join(', ')) : '';
+  }
+
+  function updatePool() {
+    const top = scroller.scrollTop;
+    const first = Math.max(0, Math.min(TOTAL - POOL, Math.floor(top / ROW_H)));
+    window.__virtualFirstIndex = first;
+    window.__virtualLastIndex = first + POOL - 1;
+    if (window.__virtualLastIndex > window.__virtualMaxIndex) {
+      window.__virtualMaxIndex = window.__virtualLastIndex;
+    }
+    for (let i = 0; i < POOL; i++) {
+      renderNode(nodes[i], first + i);
+    }
+    document.getElementById('virtual-status').textContent =
+      'Index ' + first + '..' + (first + POOL - 1) + ' / ' + TOTAL + ' (DOM nodes: ' + nodes.length + ')';
+  }
+
+  scroller.addEventListener('scroll', updatePool);
+  updatePool();
+})();
+</script>
+</body>
+</html>

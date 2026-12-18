@@ -1,0 +1,270 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Shadow Feed - Community Lookalike</title>
+<style>
+  :root {
+    --bg: #f6f7f8; --fg: #1a1a1b; --card: #ffffff; --border: #d7dadc;
+    --muted: #6e7681; --accent: #ff4500; --modal-bg: rgba(0,0,0,0.55);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0b1416; --fg: #d7dadc; --card: #1a1a1b; --border: #343536;
+      --muted: #818384; --accent: #ff5722; --modal-bg: rgba(0,0,0,0.75);
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+  header.sticky-hdr {
+    position: sticky; top: 0; z-index: 100; display: flex; align-items: center; gap: 12px;
+    padding: 8px 16px; background: var(--card); border-bottom: 1px solid var(--border);
+  }
+  .brand { font-weight: 700; color: var(--accent); text-decoration: none; }
+  #feed-search { flex: 1; max-width: 340px; padding: 4px 8px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); }
+  main { max-width: 900px; margin: 12px auto 80px; padding: 0 12px; }
+  #thread-box { background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 10px 14px; margin: 10px 0; }
+  #scroll-sentinel { padding: 16px; text-align: center; color: var(--muted); }
+  #cookie-banner {
+    position: fixed; left: 16px; right: 16px; bottom: 12px; z-index: 200;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 10px 14px; background: var(--card); border: 2px solid var(--accent); border-radius: 6px;
+  }
+  #login-modal {
+    display: none; position: fixed; inset: 0; z-index: 1000;
+    background: var(--modal-bg); align-items: center; justify-content: center;
+  }
+  .modal-card {
+    background: var(--card); color: var(--fg); border: 1px solid var(--border);
+    border-radius: 8px; padding: 18px; width: 320px;
+  }
+  button { cursor: pointer; padding: 4px 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--fg); }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+</style>
+</head>
+<body>
+<header class="sticky-hdr">
+  <a class="brand" href="/shadow-feed.html">shreddit-sim</a>
+  <form id="feed-search-form" style="display:flex;gap:6px;flex:1">
+    <input id="feed-search" type="search" placeholder="Search community posts">
+    <button id="feed-search-btn" type="submit">Search</button>
+  </form>
+  <span id="search-status" style="color:var(--muted);font-size:12px"></span>
+  <button id="hdr-login-btn" type="button">Log In</button>
+</header>
+
+<main>
+  <div id="feed-list">
+    <x-post id="post-1" post-id="1" title="Show Emacs: Native CEF Browser With Shadow DOM Hints" sub="r/emacs" author="elisp_hacker" score="412" comments="24" media="img"></x-post>
+    <section id="thread-box" aria-label="Comments">
+      <h2 style="margin:0 0 8px;font-size:14px">Discussion Thread (Open Shadow DOM)</h2>
+      <x-comment id="c1" author="commenter_alpha" text="Shadow DOM traversal must pierce custom elements without losing viewport coordinates.">
+        <x-comment id="c1-1" author="commenter_beta" text="Agreed! Collapsing a parent shadow comment should hide its slotted subtree cleanly.">
+          <x-comment id="c1-1-1" author="commenter_gamma" text="Confirmed: nested depth 3 comment inside slotted Shadow DOM."></x-comment>
+        </x-comment>
+      </x-comment>
+      <x-comment id="c2" author="commenter_delta" text="Sticky headers and media embeds also coexist cleanly in open shadow roots."></x-comment>
+    </section>
+    <x-post id="post-2" post-id="2" title="Video Embed: Smooth VP8 Playback Inside Shadow Card" sub="r/linux" author="gpu_dev" score="198" comments="9" media="video"></x-post>
+    <x-post id="post-3" post-id="3" title="Dark Mode Media Queries Across Shadow Boundaries" sub="r/webdev" author="css_fan" score="145" comments="6"></x-post>
+    <x-post id="post-4" post-id="4" title="Scroll Sentinel Triggers Infinite Feed Loading" sub="r/programming" author="dom_perf" score="88" comments="3"></x-post>
+  </div>
+  <div style="height:260px"></div>
+  <div id="scroll-sentinel">Loading more posts...</div>
+</main>
+
+<div id="cookie-banner" role="region" aria-label="Cookie consent">
+  <span>We use optional cookies for feed ranking. Choose your preference:</span>
+  <div style="display:flex;gap:8px">
+    <button id="cookie-reject" type="button">Reject non-essential</button>
+    <button id="cookie-accept" type="button" class="primary">Accept all</button>
+  </div>
+</div>
+
+<div id="login-modal" role="dialog" aria-modal="true" aria-labelledby="login-title">
+  <div class="modal-card">
+    <h2 id="login-title" style="margin:0 0 8px;font-size:16px">Log in to vote or reply</h2>
+    <p id="login-reason" style="margin:0 0 10px;color:var(--muted);font-size:12px">Account required for this action.</p>
+    <input id="login-user" type="text" placeholder="Username" style="width:100%;margin-bottom:8px;padding:6px">
+    <div style="display:flex;gap:8px;justify-content:flex-end">
+      <button id="login-close" type="button">Close</button>
+      <button id="login-submit" type="button" class="primary">Continue</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  window.__feedPagesLoaded = 1;
+  window.__modalOpenCount = 0;
+
+  function openLoginModal(reason) {
+    const m = document.getElementById('login-modal');
+    document.getElementById('login-reason').textContent = reason || 'Account required.';
+    m.style.display = 'flex';
+    window.__modalOpenCount++;
+    const inp = document.getElementById('login-user');
+    if (inp) inp.focus();
+  }
+
+  function closeLoginModal() {
+    const m = document.getElementById('login-modal');
+    m.style.display = 'none';
+  }
+
+  class XPost extends HTMLElement {
+    connectedCallback() {
+      if (this.shadowRoot) return;
+      const sr = this.attachShadow({mode: 'open'});
+      const pid = this.getAttribute('post-id') || '1';
+      const title = this.getAttribute('title') || 'Post';
+      const sub = this.getAttribute('sub') || 'r/all';
+      const author = this.getAttribute('author') || 'anon';
+      const score = this.getAttribute('score') || '1';
+      const comments = this.getAttribute('comments') || '0';
+      const media = this.getAttribute('media') || '';
+      let mediaHtml = '';
+      if (media === 'img') {
+        mediaHtml = '<div class="media"><img src="/media/thumb.png" width="64" height="48" alt="Thumb"></div>';
+      } else if (media === 'video') {
+        mediaHtml = '<div class="media"><video src="/media/clip.webm" controls autoplay muted loop playsinline width="160" height="90"></video></div>';
+      }
+      sr.innerHTML =
+        '<style>' +
+        ':host{display:block;background:var(--card);border:1px solid var(--border);border-radius:6px;padding:10px 12px;margin:8px 0;}' +
+        '.row{display:flex;gap:10px;align-items:flex-start;}' +
+        '.upvote{background:var(--bg);color:var(--fg);border:1px solid var(--border);border-radius:4px;padding:3px 8px;cursor:pointer;}' +
+        '.meta{font-size:12px;color:var(--muted);margin-bottom:4px;}' +
+        '.meta a{color:var(--accent);text-decoration:none;margin-right:8px;}' +
+        '.post-title{font-size:15px;font-weight:600;color:var(--fg);text-decoration:none;display:inline-block;margin-bottom:4px;}' +
+        '.comments-link{font-size:12px;color:var(--muted);text-decoration:none;}' +
+        '.media{margin-top:6px;}' +
+        '</style>' +
+        '<div class="row">' +
+        '  <button class="upvote" type="button" aria-label="Upvote">&#9650; <span class="score">' + score + '</span></button>' +
+        '  <div class="body">' +
+        '    <div class="meta"><a class="sub-link" href="/story?id=' + pid + '">' + sub + '</a><span>Posted by u/' + author + '</span></div>' +
+        '    <div><a class="post-title" href="/story?id=' + pid + '">' + title + '</a></div>' +
+        mediaHtml +
+        '    <div><a class="comments-link" href="#thread-box">' + comments + ' comments</a></div>' +
+        '  </div>' +
+        '</div>';
+      sr.querySelector('.upvote').addEventListener('click', function () {
+        openLoginModal('Log in to upvote "' + title + '"');
+      });
+    }
+  }
+
+  class XComment extends HTMLElement {
+    connectedCallback() {
+      if (this.shadowRoot) return;
+      const sr = this.attachShadow({mode: 'open'});
+      const author = this.getAttribute('author') || 'user';
+      const text = this.getAttribute('text') || '';
+      sr.innerHTML =
+        '<style>' +
+        ':host{display:block;margin:6px 0 4px 12px;padding-left:10px;border-left:2px solid var(--border);}' +
+        '.hdr{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);}' +
+        '.toggle-btn{background:var(--bg);color:var(--fg);border:1px solid var(--border);border-radius:3px;padding:1px 6px;font-family:monospace;cursor:pointer;}' +
+        '.author{color:var(--accent);text-decoration:none;font-weight:600;}' +
+        '.comment-body{margin:4px 0;color:var(--fg);}' +
+        '.reply-btn{background:none;border:none;color:var(--muted);cursor:pointer;padding:2px 4px;font-size:12px;}' +
+        '</style>' +
+        '<div class="hdr">' +
+        '  <button class="toggle-btn" type="button" aria-expanded="true">[&#8211;]</button>' +
+        '  <a class="author" href="#u-' + author + '">u/' + author + '</a>' +
+        '</div>' +
+        '<div class="collapsible">' +
+        '  <div class="comment-body">' + text + '</div>' +
+        '  <button class="reply-btn" type="button">Reply</button>' +
+        '  <div class="children"><slot></slot></div>' +
+        '</div>';
+      const btn = sr.querySelector('.toggle-btn');
+      const col = sr.querySelector('.collapsible');
+      btn.addEventListener('click', function () {
+        const expanded = btn.getAttribute('aria-expanded') === 'true';
+        btn.setAttribute('aria-expanded', expanded ? 'false' : 'true');
+        btn.textContent = expanded ? '[+]' : '[\u2013]';
+        col.style.display = expanded ? 'none' : 'block';
+      });
+      sr.querySelector('.reply-btn').addEventListener('click', function () {
+        openLoginModal('Log in to reply to u/' + author);
+      });
+    }
+  }
+
+  customElements.define('x-post', XPost);
+  customElements.define('x-comment', XComment);
+
+  document.getElementById('cookie-reject').addEventListener('click', function () {
+    document.cookie = 'cookie_consent=rejected; path=/';
+    const b = document.getElementById('cookie-banner');
+    b.style.display = 'none';
+    b.setAttribute('data-dismissed', 'true');
+  });
+  document.getElementById('cookie-accept').addEventListener('click', function () {
+    document.cookie = 'cookie_consent=accepted; path=/';
+    const b = document.getElementById('cookie-banner');
+    b.style.display = 'none';
+    b.setAttribute('data-dismissed', 'true');
+  });
+
+  document.getElementById('hdr-login-btn').addEventListener('click', function () {
+    openLoginModal('Sign in to shreddit-sim');
+  });
+  document.getElementById('login-close').addEventListener('click', closeLoginModal);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') {
+      const m = document.getElementById('login-modal');
+      if (m && m.style.display !== 'none') {
+        closeLoginModal();
+      }
+    }
+  });
+
+  document.getElementById('feed-search-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    const q = document.getElementById('feed-search').value.trim();
+    document.getElementById('search-status').textContent = 'Filtered: ' + (q || 'all');
+  });
+
+  let loadingFeed = false;
+  function loadMorePosts() {
+    if (loadingFeed || window.__feedPagesLoaded >= 4) return;
+    loadingFeed = true;
+    const nextPage = window.__feedPagesLoaded + 1;
+    fetch('/api/feed?page=' + nextPage)
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        const list = document.getElementById('feed-list');
+        (data.items || []).forEach(function (it) {
+          const p = document.createElement('x-post');
+          p.setAttribute('id', 'post-' + it.id);
+          p.setAttribute('post-id', String(it.id));
+          p.setAttribute('title', it.title);
+          p.setAttribute('sub', it.sub);
+          p.setAttribute('author', it.author);
+          p.setAttribute('score', String(it.score));
+          p.setAttribute('comments', String(it.comments));
+          list.appendChild(p);
+        });
+        window.__feedPagesLoaded = nextPage;
+      })
+      .finally(function () { loadingFeed = false; });
+  }
+
+  const sentinel = document.getElementById('scroll-sentinel');
+  if ('IntersectionObserver' in window) {
+    const io = new IntersectionObserver(function (entries) {
+      if (entries.some(function (en) { return en.isIntersecting; })) {
+        loadMorePosts();
+      }
+    });
+    io.observe(sentinel);
+  }
+})();
+</script>
+</body>
+</html>

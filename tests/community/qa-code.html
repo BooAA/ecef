@@ -1,0 +1,115 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>QA Code - Stack Overflow / GitHub Lookalike</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #24292f; --card: #f6f8fa; --border: #d0d7de;
+    --kw: #cf222e; --fn: #8250df; --str: #0a3069; --num: #0550ae;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d1117; --fg: #e6edf3; --card: #161b22; --border: #30363d;
+      --kw: #ff7b72; --fn: #d2a8ff; --str: #a5d6ff; --num: #79c0ff;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 14px 20px; font: 14px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+  .code-wrap { display: flex; background: var(--card); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; margin: 10px 0; }
+  .gutter {
+    user-select: none; -webkit-user-select: none; padding: 10px 8px;
+    border-right: 1px solid var(--border); color: #6e7681; font: 13px/1.45 monospace; text-align: right;
+  }
+  pre.code-pre { margin: 0; padding: 10px 12px; font: 13px/1.45 monospace; flex: 1; overflow-x: auto; }
+  .kw { color: var(--kw); font-weight: 600; }
+  .fn { color: var(--fn); }
+  .str { color: var(--str); }
+  .num { color: var(--num); }
+  textarea#blob-textarea {
+    width: 100%; height: 96px; font: 13px/1.4 monospace; padding: 8px;
+    background: var(--card); color: var(--fg); border: 1px solid var(--border); border-radius: 6px;
+  }
+  details { border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; margin: 10px 0; background: var(--card); }
+  summary { cursor: pointer; font-weight: 600; }
+  .qa-comment { padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+  #qa-cookie-banner {
+    position: fixed; right: 16px; bottom: 16px; z-index: 200;
+    background: var(--card); border: 2px solid #0969da; border-radius: 6px; padding: 10px 12px;
+    display: flex; align-items: center; gap: 10px;
+  }
+  button { cursor: pointer; padding: 5px 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--card); color: var(--fg); }
+</style>
+</head>
+<body>
+<h1 style="font-size:18px;margin:0 0 8px">How to extract clean code blocks without line-number pollution?</h1>
+
+<section aria-label="Syntax highlighted code block">
+  <div class="code-wrap">
+    <div class="gutter" aria-hidden="true">1<br>2<br>3<br>4</div>
+    <pre class="code-pre"><code id="qa-code-block"><span class="kw">def</span> <span class="fn">compute_checksum</span>(items):
+    total = <span class="fn">sum</span>(x * <span class="num">2</span> <span class="kw">for</span> x <span class="kw">in</span> items)
+    tag = <span class="str">"ecef-ok"</span>
+    <span class="kw">return</span> <span class="str">f"{tag}:{total}"</span></code></pre>
+  </div>
+</section>
+
+<section aria-label="Raw blob viewer">
+  <h2 style="font-size:14px;margin:8px 0 4px">GitHub-style Readonly Blob Viewer</h2>
+  <textarea id="blob-textarea" readonly>def compute_checksum(items):
+    total = sum(x * 2 for x in items)
+    tag = "ecef-ok"
+    return f"{tag}:{total}"</textarea>
+</section>
+
+<details id="diff-details">
+  <summary id="diff-summary">Show collapsed PR details &amp; patch notes</summary>
+  <div class="details-body" style="padding-top:8px">
+    <p id="details-text">Expanded diff summary: verified 4 files changed, 0 warnings.</p>
+  </div>
+</details>
+
+<section id="qa-comments-section" aria-label="Comments">
+  <h2 style="font-size:14px;margin:8px 0 4px">Comments</h2>
+  <div id="qa-comments">
+    <div class="qa-comment">Initial comment #1 by alice: use user-select: none on line gutters.</div>
+    <div class="qa-comment">Initial comment #2 by bob: verified caret mode copies exact bytes.</div>
+    <div class="qa-comment">Initial comment #3 by carol: works across light and dark themes.</div>
+  </div>
+  <button id="show-more-comments" type="button" style="margin-top:8px">Show more comments (4)</button>
+</section>
+
+<div id="qa-cookie-banner" role="region" aria-label="Cookie settings">
+  <span>Cookie settings: essential cookies active.</span>
+  <button id="qa-cookie-dismiss" type="button">Necessary cookies only</button>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  let offset = 3;
+  document.getElementById('qa-cookie-dismiss').addEventListener('click', function () {
+    document.getElementById('qa-cookie-banner').style.display = 'none';
+  });
+  document.getElementById('show-more-comments').addEventListener('click', function () {
+    const btn = this;
+    btn.disabled = true;
+    fetch('/api/comments?question=1&offset=' + offset)
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        const box = document.getElementById('qa-comments');
+        (data.items || []).forEach(function (c) {
+          const div = document.createElement('div');
+          div.className = 'qa-comment';
+          div.textContent = c.text + ' (' + c.author + ')';
+          box.appendChild(div);
+        });
+        offset += (data.items || []).length;
+        btn.style.display = 'none';
+      });
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,151 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dense Tree - HN / Old Reddit / LWN Lookalike</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 8px 12px; font: 12px/1.35 system-ui, sans-serif; background: #f6f6ef; color: #111; }
+  header { display: flex; align-items: center; gap: 10px; background: #ff6600; color: #000; padding: 4px 8px; margin-bottom: 6px; }
+  header a { color: #000; font-weight: 700; text-decoration: none; }
+  #front-links {
+    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px 6px;
+    background: #fff; border: 1px solid #ddd; padding: 4px; margin-bottom: 8px;
+  }
+  .story-row { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11px; line-height: 1.25; }
+  .story-link { color: #1a0dab; text-decoration: none; }
+  .vote-link { color: #828282; text-decoration: none; margin-right: 3px; }
+  #patch-section { background: #fff; border: 1px solid #ccc; padding: 8px 10px; margin: 10px 0; }
+  pre.diff-block { margin: 4px 0 0; padding: 8px; background: #f8f9fa; border: 1px solid #ddd; font: 13px/1.4 monospace; overflow-x: auto; }
+  .diff-hdr { color: #0550ae; font-weight: 600; }
+  .diff-del { color: #cf222e; background: #ffebe9; }
+  .diff-add { color: #116329; background: #dafbe1; }
+  #comment-tree { background: #fff; border: 1px solid #ddd; padding: 8px 10px; }
+  .comment-node { margin: 4px 0 2px 14px; padding-left: 8px; border-left: 1px solid #ccc; }
+  .comment-hdr { font-size: 11px; color: #666; display: flex; align-items: center; gap: 6px; }
+  .tree-toggle { font: 11px monospace; padding: 0 4px; cursor: pointer; background: #eee; border: 1px solid #bbb; }
+  .comment-body { margin: 2px 0 4px; }
+  .comment-node.collapsed > .comment-body,
+  .comment-node.collapsed > .comment-children { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <a id="top-brand" href="/dense-tree.html">HN/LWN Sim</a>
+  <a id="vote-1" class="vote-link" href="/login?next=/dense-tree.html" style="background:#fff;padding:1px 5px;border-radius:3px">&#9650; Vote (logged out)</a>
+  <form id="search-form" style="display:flex;gap:4px;margin-left:auto">
+    <input id="q" name="q" type="search" placeholder="Search stories">
+    <button id="search-submit" type="submit">Search</button>
+  </form>
+</header>
+<div id="search-results" style="font-size:12px;margin-bottom:4px"></div>
+
+<section id="front-links" aria-label="250 Front Page Links"></section>
+
+<section id="patch-section">
+  <strong>Kernel / Editor Unified Patch</strong>
+  <pre class="diff-block"><code id="patch-code"><span class="diff-hdr">--- a/lisp/ecef.el</span>
+<span class="diff-hdr">+++ b/lisp/ecef.el</span>
+<span class="diff-hdr">@@ -100,3 +100,4 @@</span>
+ (defun ecef-open (url)
+<span class="diff-del">-  (ecef--navigate url))</span>
+<span class="diff-add">+  (ecef--navigate (ecef--expand-url url)))</span></code></pre>
+</section>
+
+<section id="comment-tree" aria-label="150 Nested Comments"></section>
+
+<script>
+(function () {
+  'use strict';
+  const front = document.getElementById('front-links');
+  const frag = document.createDocumentFragment();
+  for (let i = 1; i <= 250; i++) {
+    const row = document.createElement('div');
+    row.className = 'story-row';
+    const a = document.createElement('a');
+    a.className = 'story-link';
+    a.id = 'story-' + i;
+    a.href = '/story?id=' + i;
+    a.textContent = i + '. Item ' + i;
+    row.appendChild(a);
+    frag.appendChild(row);
+  }
+  front.appendChild(frag);
+
+  const tree = document.getElementById('comment-tree');
+  let cid = 0;
+  function makeComment(depth, childCounts) {
+    cid++;
+    const myId = cid;
+    const node = document.createElement('div');
+    node.className = 'comment-node';
+    node.id = 'tree-c' + myId;
+    node.setAttribute('data-comment-id', String(myId));
+
+    const hdr = document.createElement('div');
+    hdr.className = 'comment-hdr';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'tree-toggle';
+    btn.setAttribute('aria-expanded', 'true');
+    btn.textContent = '[\u2013]';
+    const meta = document.createElement('span');
+    meta.textContent = 'user_' + myId + ' (depth ' + depth + ')';
+    hdr.appendChild(btn);
+    hdr.appendChild(meta);
+
+    const body = document.createElement('div');
+    body.className = 'comment-body';
+    body.textContent = 'Comment #' + myId + ': detailed technical discussion on nested branch ' + myId + '.';
+
+    const kids = document.createElement('div');
+    kids.className = 'comment-children';
+    for (let k = 0; k < childCounts.length; k++) {
+      kids.appendChild(makeComment(depth + 1, childCounts[k]));
+    }
+
+    btn.addEventListener('click', function () {
+      const collapsed = node.classList.toggle('collapsed');
+      btn.textContent = collapsed ? '[+]' : '[\u2013]';
+      btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    });
+
+    node.appendChild(hdr);
+    node.appendChild(body);
+    node.appendChild(kids);
+    return node;
+  }
+
+  // Branch 1: deep 15-comment subtree for collapse/expand verification
+  const b1 = makeComment(1, [
+    [[[[], []], []], [[]]],
+    [[[], []], []],
+    [[]]
+  ]);
+  tree.appendChild(b1);
+
+  // Remaining comments up to 150 total
+  while (cid < 150) {
+    const rem = 150 - cid;
+    if (rem >= 5) {
+      tree.appendChild(makeComment(1, [[[], []], [[]]]));
+    } else {
+      tree.appendChild(makeComment(1, []));
+    }
+  }
+
+  document.getElementById('search-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    const q = document.getElementById('q').value.trim();
+    fetch('/api/search?q=' + encodeURIComponent(q))
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        const out = document.getElementById('search-results');
+        out.textContent = 'Search "' + q + '": ' + (data.results || []).length + ' hits';
+      });
+  });
+})();
+</script>
+</body>
+</html>
