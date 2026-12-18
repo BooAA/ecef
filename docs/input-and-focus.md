@@ -1,16 +1,8 @@
 # Input, Focus, and IME
 
-In plain words: both Emacs and the embedded Chromium view want keyboard input, so `ecef` uses two modes — normal mode (Emacs owns the keyboard) and insert mode (the web page owns the keyboard) — backed by an XCB event filter on X11 and compositor bindings on Wayland so unfocused views never steal Emacs keys and `C-g`, `M-x`, and `C-x` always escape back to Emacs. See [glossary.md](glossary.md) for XCB/IME/XIM terms.
+`ecef` splits keyboard focus into normal mode (Emacs owns the keyboard) and insert mode (the web page owns the keyboard), using XCB event filtering on X11 and compositor bindings on Wayland so unfocused views do not steal Emacs keys and `C-g`, `M-x`, and `C-x` always reach Emacs.
 
-```
-Key event
-  ├── Normal mode ──► Emacs handles key (unfocused X11 keys forwarded via xcb_filter)
-  └── Insert mode ──► 1. Active IME composition? ──► IME
-                      2. Pointer lock / fullscreen + Escape? ──► exit lock/fullscreen
-                      3. Open page modal / dialog + Escape?  ──► dismiss modal
-                      4. Unfocus (C-g, Escape) or forward (M-x, C-x)? ──► Emacs
-                      5. Otherwise ──► Chromium web page
-```
+![Keypress routing and Escape precedence in ecef](diagrams/key-routing.svg)
 
 ## Normal mode and insert mode
 

@@ -1,6 +1,6 @@
 # Engine Patches
 
-In plain words: `ecef` carries seven small patches against CEF and Chromium, each added only after proving that no command-line flag, CEF option, or host-side workaround could solve the problem cleanly. Every patch is hashed into `BUILD-MANIFEST` and carries an explicit upstream drop condition. See [glossary.md](glossary.md) for Chromium/CEF terms.
+`ecef` carries seven narrowly scoped patches against CEF and Chromium, each added only when no command-line flag, CEF setting, or host-side fix exists. Every patch is hashed into `BUILD-MANIFEST` and carries an explicit upstream drop condition.
 
 ---
 

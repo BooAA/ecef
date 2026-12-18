@@ -1,0 +1,43 @@
+digraph ecef_open_page {
+  graph [
+    bgcolor="transparent",
+    fontname="Helvetica,Arial,sans-serif",
+    fontsize=11,
+    rankdir=LR,
+    pad="0.2",
+    nodesep="0.3",
+    ranksep="0.45"
+  ];
+  node [
+    shape=box,
+    style="rounded,filled",
+    fontname="Helvetica,Arial,sans-serif",
+    fontsize=10,
+    fontcolor="#0f172a",
+    color="#64748b",
+    penwidth=1.2,
+    margin="0.15,0.09"
+  ];
+  edge [
+    fontname="Helvetica,Arial,sans-serif",
+    fontsize=9.5,
+    color="#7c8b9e",
+    fontcolor="#7c8b9e",
+    penwidth=1.15,
+    arrowsize=0.75
+  ];
+
+  user [label="1. User\nM-x ecef RET URL", fillcolor="#f1f5f9"];
+  lisp [label="2. Emacs Lisp\nCreate ecef-mode buffer\nSend CREATE_VIEW", fillcolor="#eef2ff"];
+  mod [label="3. ecef-module.so\nSpawn host (first use)\nEnqueue JSON frame", fillcolor="#e0e7ff"];
+  host [label="4. ecef-host\nPlace container window\nat buffer pixel edges", fillcolor="#e2e8f0"];
+  ren [label="5. ecef-helper\nLoad & paint URL\nin sandboxed renderer", fillcolor="#ecfdf5"];
+
+  user -> lisp;
+  lisp -> mod;
+  mod -> host [label=" Unix socket"];
+  host -> ren [label=" CEF"];
+  ren -> host [style=dashed, label=" title / URL / load"];
+  host -> mod [style=dashed, label=" coalesced events"];
+  mod -> lisp [style=dashed, label=" pipe -> rename buffer"];
+}

@@ -1,6 +1,6 @@
 # Performance
 
-In plain words: we benchmark `ecef` side-by-side against Google Chrome on a quiet machine, judging efficiency by CPU% and GPU% and memory by proportional set size (PSS), so shared Chromium libraries are not double-counted. See [glossary.md](glossary.md) for PSS vs. RSS.
+`ecef` is benchmarked side-by-side against Google Chrome on a quiet machine, measuring efficiency by process-tree CPU% and GPU% and memory by proportional set size (PSS) so shared Chromium libraries are not double-counted.
 
 ## How we measure
 
@@ -9,11 +9,11 @@ Browser benchmarks are easy to skew with background compiles, thermal noise, or 
 1. **Quiet-machine lock:** All benchmarks run through `scripts/perf-run.sh` with host `cpu_busy < 15%` (measured directly from `/proc/stat`, not `loadavg` alone) and zero concurrent test or build processes. Numbers taken under load are treated as informational only.
 2. **Interleaved A/B runs:** Comparing two builds or `ecef` against Chrome always interleaves runs (`A, B, A, B, ...`, at least 5 pairs for latency/memory and 5–7 pairs for throughput suites) and checks both medians and Mann-Whitney U significance.
 3. **CPU% and GPU%, not watts:** Efficiency is judged by process-tree CPU% (`/proc` `utime + stime`, where 100% = 1 core) and GPU% (Linux DRM `fdinfo` engine busy percentage). Wall/RAPL watt meters are not used because they are noisy and platform-dependent.
-4. **PSS instead of RSS for memory:** Multi-process Chromium maps `libcef.so` (~464 MiB) read-only into `ecef-host` and every `ecef-helper` child (zygote, GPU, utility, renderers). Summing RSS double-counts identical `Shared_Clean` pages across processes. Memory is gated on quiet-machine total **PSS** (`pss_total_mb`) and per-view renderer **PSS** (`pss_web_per_view_mb` filtered to `ecef-helper --type=renderer`).
+4. **PSS instead of RSS for memory:** Multi-process Chromium maps `libcef.so` (~274 MiB `PT_LOAD`) read-only into `ecef-host` and every `ecef-helper` child (zygote, GPU, utility, renderers). Summing RSS double-counts identical `Shared_Clean` pages across processes. Memory is gated on quiet-machine total **PSS** (`pss_total_mb`) and per-view renderer **PSS** (`pss_web_per_view_mb` filtered to `ecef-helper --type=renderer`).
 
 ## Reference hardware
 
-The numbers below were collected back-to-back in one quiet P3 session (`cpu_busy_10s = 2.91%`, 0 concurrent test processes) on:
+The numbers below were collected back-to-back in one quiet `performance` gate session (`cpu_busy_10s = 2.91%`, 0 concurrent test processes) on:
 
 - CPU: AMD Threadripper PRO 3945WX (12C / 24T)
 - GPU: AMD Radeon PRO WX 3200 (`radeonsi` Polaris 12 ACO, Mesa 26.1.6)
@@ -38,21 +38,21 @@ Enabling Chrome's `thinlto_optimize_max` (`-Wl,--lto-O2`) on `libcef.so` (ADR-01
 
 | Metric | `ecef` | Chrome 159 | Notes |
 |---|---:|---:|---|
-| Cold startup, warm fontconfig (ms) | 593.1 | 1953.6 | 3.3x faster than Chrome (first-ever launch on empty `fontconfig` adds ~1 s). |
-| Warm first paint (`bench-chrome.py`, ms, SLO <= 150) | 40.9 | 42.5 | Beats Chrome (ADR-005 & ADR-014). |
-| Page load wall, 400-card DOM (ms) | 46.8 | 50.9 | Faster than Chrome. |
-| Key -> `keydown` p95 (ms, SLO <= 8) | 1.50 | 1.40 | Parity with Chrome. |
-| Key -> present p95 (ms) | 2.33 | 1.94 | Direct Aura/Ozone/Viz compositing. |
-| Scroll -> present p95 (ms, SLO <= 34) | 2.13 | 1.81 | Direct Aura/Ozone/Viz compositing. |
-| Scroll rAF p95 (ms, SLO <= 18.33) | 16.80 | 16.80 | Exact 60 Hz cadence, 0 dropped frames, 0.0% PDF. |
-| Hover -> present p95 (ms, SLO <= 34) | 15.70 | 18.62 | 16% faster than Chrome; 0.0% PDF. |
-| Video -> present p95 (ms) | 10.96 | 15.63 | 30% faster than Chrome. |
-| Video PDF (%, SLO <= 5) | 0.00% | 4.39% | 0% dropped frames on local 1080p60. |
-| Scroll / Anim / 720p / 1080p60 H.264 CPU (%) | 6.42 / 3.98 / 11.15 / 8.16 | 7.42 / 4.38 / 11.35 / 8.36 | Beats Chrome on all four workloads. |
-| Idle CPU (`bench.py` / `bench-chrome.py`, %) | 1.99 / 1.16 | 18.31 | 9x–15x lower than Chrome. |
-| Emacs main-loop max stall (ms, SLO <= 5) | 0.04 | — | Zero main-thread blocking. |
-| Browser-only PSS (5 views vs Chrome 1 view, MB) | 379.6 | 397.8 | 5 `ecef` views use less PSS than 1 Chrome view. |
-| PSS per extra tab (`bench-chrome.py`, MiB) | 12.85 | 14.33 | Lower per-tab memory than Chrome. |
+| Cold startup, warm fontconfig (ms) | 593.1 | 1953.6 | -69.6% vs Chrome (Alloy runtime; first-ever launch on empty `fontconfig` adds ~1 s). |
+| Warm first paint (`bench-chrome.py`, ms, SLO <= 150) | 40.9 | 42.5 | -3.8% vs Chrome (spare renderer + ThinLTO; `bench.py` single-view probe measures 36.44 ms). |
+| Page load wall, 400-card DOM (ms) | 46.8 | 50.9 | -8.1% vs Chrome. |
+| Key -> `keydown` p95 (ms, SLO <= 8) | 1.40 | 1.40 | Same as Chrome. |
+| Key -> present p95 (ms) | 2.23 | 2.08 | Direct Aura/Ozone/Viz compositing. |
+| Scroll -> present p95 (ms, SLO <= 34) | 1.96 | 1.83 | Direct Aura/Ozone/Viz compositing. |
+| Scroll rAF p95 (ms, SLO <= 18.33) | 16.80 | 16.80 | 60 Hz cadence, 0 dropped frames (0.0%). |
+| Hover -> present p95 (ms, SLO <= 34) | 15.70 | 18.62 | -15.7% vs Chrome; 0.0% dropped frames. |
+| Video -> present p95 (ms) | 10.96 | 15.63 | -29.9% vs Chrome. |
+| Video dropped frames (%, SLO <= 5) | 0.00% | 4.39% | Local 1080p60 H.264/VP9. |
+| Scroll / Anim / 720p / 1080p60 H.264 CPU (%) | 6.42 / 3.98 / 11.15 / 8.16 | 7.42 / 4.38 / 11.35 / 8.36 | Lower CPU across all four workloads. |
+| Idle CPU (`bench.py` / `bench-chrome.py`, %) | 1.99 / 1.16 | 18.31 | Chrome runs background sync/metrics/update services omitted in Alloy mode. |
+| Emacs main-loop max stall (ms, SLO <= 5) | 0.03 | — | Out-of-process engine keeps Emacs unblocked. |
+| Browser-only PSS (5 views vs Chrome 1 view, MiB) | 362.0 (379.6 MB) | 379.4 (397.8 MB) | Measured via `smaps_rollup`. |
+| PSS per extra tab (`bench-chrome.py`, MiB) | 12.85 | 14.33 | -10.3% vs Chrome. |
 
 ### Multi-tab scorecard (`bench-chrome.py`, 3 runs, medians)
 

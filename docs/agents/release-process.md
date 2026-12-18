@@ -14,19 +14,21 @@ Run the four-phase gate (`tests/release-gate.py`) against the candidate tree:
 # Fast pre-check (~5-8 min)
 make gate GATE_ARGS="--profile smoke"
 
-# Full release qualification (~2-3 h; requires quiet machine for P3)
+# Full release qualification (~2-3 h; requires quiet machine for performance phase)
 ECEF_TEST_DISPLAYS=":190 :191 :192 :193" make gate
+# Or select phases explicitly:
+# make gate GATE_ARGS="--phases functional,journeys,performance,soak"
 ```
 
 Outputs:
 - Summary, HTML report, soak curves, and perf JSON: `~/.cache/ecef/release-gate/<ver>/`
-- Logs, screenshots, and CUJ videos: `$XDG_CACHE_HOME/ecef/release-gate/<ver>/`
+- Logs, screenshots, and user-journey videos: `$XDG_CACHE_HOME/ecef/release-gate/<ver>/`
 
 **Phase pass bar (all four must be green):**
-- **P1 Safety:** `make lint` clean, CTest 100%, Tier-1 100% (including `wpt-smoke`, 0 retries), `fuzz-replay`, `ceftests` (761 Alloy non-OSR tests), `dist-smoke`, ASan+UBSan E2E 100%, TSan E2E 100% (0 races), `proto-fuzz` 600 s (0 crashes), Tier-2 100% (including `pwayl` and PGTK EWM), `--wm` matrix 100%. Automatic Crashpad/coredump/log crash detection and pre-kill hang backtraces in `tests/run-test.sh`.
-- **P2 Recorded CUJs:** All 17 recorded 30 fps CUJs pass frame/SSIM visual scoring.
-- **P3 Performance:** Quiet-locked interleaved benchmarks (`bench.py`, `bench-chrome.py`, `bench-std.py`, `bench-power.py`) pass Mann-Whitney U (`p < 0.05` & >5% regression fails) and PSS memory budgets against previous release or `tests/baselines.json`.
-- **P4 Soak & Fuzz:** 60 min X11 soak, 2000-step `focus-fuzz` across WMs, 600 s PGTK + `pwayl` EWM soaks; steady-state RSS/PSS/FD/memfd/X-resource growth <= 5%.
+- **`functional`:** `make lint` clean, CTest 100%, core hermetic suites 100% (including `wpt-smoke`, 0 retries), `fuzz-replay`, `ceftests` (761 Alloy non-OSR tests), `dist-smoke`, ASan+UBSan E2E 100%, TSan E2E 100% (0 races), `proto-fuzz` 600 s (0 crashes), extended suites 100% (including `pwayl` and PGTK EWM and EXWM), `--wm` matrix 100%. Automatic Crashpad/coredump/log crash detection and pre-kill hang backtraces in `tests/run-test.sh`.
+- **`journeys`:** All 17 recorded 30 fps user journeys pass frame/SSIM visual scoring.
+- **`performance`:** Quiet-locked interleaved benchmarks (`bench.py`, `bench-chrome.py`, `bench-std.py`, `bench-power.py`) pass Mann-Whitney U (`p < 0.05` & >5% regression fails) and PSS memory budgets against previous release or `tests/baselines.json`.
+- **`soak`:** 60 min X11 soak, 2000-step `focus-fuzz` across WMs, 600 s PGTK + `pwayl` EWM soaks; steady-state RSS/PSS/FD/memfd/X-resource growth <= 5%.
 
 ---
 
@@ -53,7 +55,17 @@ Verify the generated tarball before publishing:
 
 ---
 
-## 3. Pre-Tag Hygiene
+## 3. Git History Convention
+
+- Before every commit, decide whether the change is an independent logical change (new commit) or a correction/follow-up to an earlier unpushed commit (fold it in with `git commit --fixup=<sha>` + `git rebase -i --autosquash`, or `git commit --amend` if it is `HEAD`).
+- Keep history clean and readable: one logical change per commit, no `"fix typo"` / `"oops"` / `"address review"` noise, and no add/revert/re-add churn.
+- Commit messages must describe only the change itself: what it changes, fixes, or optimizes, the technical reason why, measured effect for perf changes, and a short `Tested:` line. No process narrative (no review rounds, schedules, iterations, or internal run names).
+- Never rewrite pushed commits.
+- Do a final history review before pushing: every commit builds, carries a clear message explaining why, and represents one logical change.
+
+---
+
+## 4. Pre-Tag Hygiene
 
 1. Bump version in `Makefile` (`ECEF_VERSION`), `CMakeLists.txt`, `lisp/ecef.el`, and `host/`.
 2. Update `CHANGELOG.md` with exact `CEF <x> / Chromium <y>, patch_set <z>` and security notes.
@@ -63,7 +75,7 @@ Verify the generated tarball before publishing:
 
 ---
 
-## 4. Release Notes Template
+## 5. Release Notes Template
 
 Use this template when drafting GitHub release notes:
 
@@ -97,5 +109,5 @@ See `PREBUILT.md` inside the tarball (or `README.md`) for Emacs `load-path` setu
 
 ## Verification
 
-- Release gate summary (`make gate`): Tier-1, Tier-2, `--wm` matrix, EWM (`pwayl` + PGTK), sanitizers (ASan+UBSan, TSan), fuzzing, CUJs, quiet P3 benchmarks, soak, and portability/relocation audit.
+- Release gate summary (`make gate`): `functional` (core + extended suites, `--wm` matrix, EWM `pwayl` + PGTK, EXWM, sanitizers, fuzzing), `journeys`, quiet `performance` benchmarks, `soak`, and portability/relocation audit.
 ```

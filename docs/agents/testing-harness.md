@@ -49,8 +49,8 @@ make fuzz FUZZ_TIME=600                                    # 0 crashes/leaks/UB
 make wpt-smoke                                             # 51 curated WPT tests (13 embedder categories)
 make ceftests                                              # 761 Alloy non-OSR ceftests
 make dist-smoke                                            # tarball extract -> no-op make -> make check -> GPU first paint
-python3 tests/run-suite.py --tier 1                        # hermetic suites (incl. wpt-smoke), 0 retries
-python3 tests/run-suite.py --tier 2                        # 82 suites (EXWM, EWM, matrices, QA)
+python3 tests/run-suite.py --tier 1                        # 48 core hermetic suites (incl. wpt-smoke), 0 retries
+python3 tests/run-suite.py --tier 2                        # 84 extended suites (EXWM, EWM, matrices, QA)
 python3 tests/run-suite.py --wm all keys focus             # none, xfwm4, mutter-like, exwm
 ECEF_TEST_DISPLAY=:190 ./tests/run-test.sh <suite>         # single suite
 ./tests/ewm-real.sh                                        # EWM PGTK (auto-discovers ECEF_EWM_EMACS_DIR)

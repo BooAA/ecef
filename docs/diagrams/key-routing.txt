@@ -1,0 +1,8 @@
+Key pressed:
+  - Normal mode -> Emacs handles key (X11 unfocused keys forwarded via xcb_filter)
+  - Insert mode ([INS]):
+      1. Active IME preedit?                -> IME handles key
+      2. Pointer lock / fullscreen + Esc?   -> exit lock or fullscreen
+      3. Open page modal / dialog + Esc?    -> dismiss modal
+      4. Unfocus (C-g, Esc) / forward (M-x, C-x)? -> return focus / forward to Emacs
+      5. Otherwise                          -> deliver key to Chromium web page

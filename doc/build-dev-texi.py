@@ -199,6 +199,26 @@ def transform_blocks(
             return [{"t": "Header", "c": [level, attr, new_inlines]}, cindex]
 
         if t in ("Para", "Plain"):
+            if len(c) == 1 and isinstance(c[0], dict) and c[0].get("t") == "Image":
+                _iattr, alt_inlines, target = c[0]["c"]
+                img_url = target[0]
+                if not re.match(r"^(https?|mailto):", img_url):
+                    resolved_img = (current_md.parent / img_url).resolve()
+                    try:
+                        rel_docs = resolved_img.relative_to(docs_dir.resolve()).as_posix()
+                    except ValueError:
+                        rel_docs = None
+                    if rel_docs:
+                        stem = re.sub(r"\.(svg|png|webp|jpg|jpeg)$", "", rel_docs)
+                        alt_text = texinfo_escape(
+                            re.sub(r"[,]+", "", inlines_to_text(alt_inlines).strip())
+                        )
+                        return [
+                            {
+                                "t": "RawBlock",
+                                "c": ["texinfo", f"@image{{{texinfo_escape(stem)},,,{alt_text}}}"],
+                            }
+                        ]
             return [{"t": t, "c": transform_inlines(c, current_md, docs_dir, repo_root, node_by_md)}]
 
         if t == "BlockQuote":

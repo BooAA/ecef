@@ -1,0 +1,6 @@
+1. User runs M-x ecef RET URL
+2. Emacs Lisp creates an ecef-mode buffer and sends CREATE_VIEW
+3. ecef-module.so spawns ecef-host on first use and sends JSON over the Unix socket
+4. ecef-host places the container window at the buffer's pixel edges
+5. ecef-helper loads and paints the page in a sandboxed renderer
+6. Coalesced title/URL/load events flow back through the pipe to rename the buffer

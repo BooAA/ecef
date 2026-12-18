@@ -19,6 +19,7 @@
 #   make test          run CTest unit + Lisp ERT tests (checks test-emacs status)
 #   make lint          byte-compile lisp/ and tests/ (error-on-warn) + checkdoc lisp/
 #   make info          build doc/ecef.info and doc/ecef-dev.info (plus doc/dir)
+#   make docs          render docs/diagrams/*.dot (SVG + PNG) and build Info manuals
 #   make fuzz          build and run tests/proto-fuzz (FUZZ_TIME=600)
 #   make gate          run tests/release-gate.py allowing missing test variants to skip (GATE_ARGS, ECEF_TEST_DISPLAYS)
 #   make release-gate  run full release gate (refuses to start unless all test-emacs variants match pins)
@@ -72,7 +73,7 @@ DIST_ARGS ?=
 WIDEVINE ?= 0
 WIDEVINE_ARGS ?=
 
-.PHONY: all help check version clean-prebuilt fetch-widevine deps test-emacs test-emacs-check $(addprefix test-emacs-,$(TEST_EMACS_VARIANTS)) cef cef-selfbuilt cef-args test lint info fuzz fuzz-replay wpt-smoke ceftests dist-smoke gate release-gate bench dist clean
+.PHONY: all help check version clean-prebuilt fetch-widevine deps test-emacs test-emacs-check $(addprefix test-emacs-,$(TEST_EMACS_VARIANTS)) cef cef-selfbuilt cef-args test lint info docs fuzz fuzz-replay wpt-smoke ceftests dist-smoke gate release-gate bench dist clean
 
 # Detect whether this tree is an up-to-date prebuilt bundle whose BUILD-MANIFEST
 # matches scripts/patches/*.patch and scripts/build-cef.sh's pinned CEF_COMMIT.
@@ -222,12 +223,21 @@ doc/version.texi: lisp/ecef.el
 	printf '@set VERSION %s\n@set UPDATED %s\n' "$$ver" "$$(date -u '+%B %Y')" > $@.tmp; \
 	if [ -f $@ ] && cmp -s $@.tmp $@; then rm -f $@.tmp; else mv $@.tmp $@; fi
 
+docs:
+	@command -v dot >/dev/null 2>&1 || { echo "error: dot (graphviz) is required for 'make docs'" >&2; exit 1; }
+	@for f in docs/diagrams/*.dot; do \
+	  [ -f "$$f" ] || continue; \
+	  b="$${f%.dot}"; \
+	  dot -Tsvg "$$f" -o "$${b}.svg" && dot -Tpng -Gdpi=150 "$$f" -o "$${b}.png"; \
+	done
+	@$(MAKE) info
+
 info: doc/version.texi
 	@command -v makeinfo >/dev/null 2>&1 || { echo "error: makeinfo (texinfo) is required for 'make info'" >&2; exit 1; }
-	makeinfo --no-split -I doc -o doc/ecef.info doc/ecef.texi
+	makeinfo --no-split -I doc -I docs -o doc/ecef.info doc/ecef.texi
 	@if command -v pandoc >/dev/null 2>&1; then \
 	  python3 doc/build-dev-texi.py --output doc/ecef-dev.texi && \
-	  makeinfo --no-split -I doc -o doc/ecef-dev.info doc/ecef-dev.texi; \
+	  makeinfo --no-split -I doc -I docs -o doc/ecef-dev.info doc/ecef-dev.texi; \
 	else \
 	  echo "Skipping doc/ecef-dev.info (pandoc not found; install pandoc to build developer Info manual)"; \
 	fi

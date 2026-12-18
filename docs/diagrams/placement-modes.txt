@@ -1,0 +1,8 @@
+1. X11 / Xwayland (reparent):
+   Emacs X11 frame -> [Emacs code window] + [ecef container + CEF browserXid]
+
+2. EXWM (X11 top-level):
+   EXWM (Emacs as X11 WM) -> [Emacs code buffer] + [ecef top-level WM_CLASS "ecef"]
+
+3. EWM (Wayland top-level):
+   EWM compositor (pwayl or PGTK Emacs) -> [Emacs code buffer] + [CEF Views xdg_toplevel paired by "ecef-<id>"]

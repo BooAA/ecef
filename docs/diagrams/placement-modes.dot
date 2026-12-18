@@ -1,0 +1,74 @@
+digraph ecef_placement_modes {
+  graph [
+    bgcolor="transparent",
+    fontname="Helvetica,Arial,sans-serif",
+    fontsize=11,
+    rankdir=TB,
+    pad="0.2",
+    nodesep="0.3",
+    ranksep="0.35"
+  ];
+  node [
+    shape=box,
+    style="rounded,filled",
+    fontname="Helvetica,Arial,sans-serif",
+    fontsize=10,
+    fontcolor="#0f172a",
+    color="#64748b",
+    penwidth=1.2,
+    margin="0.16,0.09"
+  ];
+  edge [
+    fontname="Helvetica,Arial,sans-serif",
+    fontsize=9,
+    color="#7c8b9e",
+    fontcolor="#7c8b9e",
+    penwidth=1.1,
+    arrowsize=0.7
+  ];
+
+  subgraph cluster_x11 {
+    label="X11 / Xwayland (reparent)";
+    style="rounded,dashed,filled";
+    color="#64748b";
+    fillcolor="#94a3b814";
+    fontcolor="#64748b";
+    margin=12;
+
+    x11_frame [label="Emacs X11 frame", fillcolor="#eef2ff"];
+    x11_code [label="Emacs code window", fillcolor="#f8fafc"];
+    x11_cont [label="ecef container window\n+ CEF child (browserXid)", fillcolor="#ecfdf5"];
+    x11_frame -> x11_code;
+    x11_frame -> x11_cont [label=" reparent"];
+  }
+
+  subgraph cluster_exwm {
+    label="EXWM (X11 top-level)";
+    style="rounded,dashed,filled";
+    color="#64748b";
+    fillcolor="#94a3b814";
+    fontcolor="#64748b";
+    margin=12;
+
+    exwm_wm [label="EXWM (Emacs as X11 WM)", fillcolor="#eef2ff"];
+    exwm_code [label="Emacs code buffer", fillcolor="#f8fafc"];
+    exwm_win [label="ecef top-level window\nWM_CLASS: \"ecef\"", fillcolor="#ecfdf5"];
+    exwm_wm -> exwm_code;
+    exwm_wm -> exwm_win [label=" X11 xid"];
+  }
+
+  subgraph cluster_ewm {
+    label="EWM (Wayland top-level)";
+    style="rounded,dashed,filled";
+    color="#64748b";
+    fillcolor="#94a3b814";
+    fontcolor="#64748b";
+    margin=12;
+
+    ewm_comp [label="EWM Wayland compositor\n(pwayl or PGTK Emacs)", fillcolor="#eef2ff"];
+    ewm_code [label="Emacs code buffer", fillcolor="#f8fafc"];
+    ewm_surf [label="CEF Views xdg_toplevel\ntoken: \"ecef-<id>\"", fillcolor="#ecfdf5"];
+    ewm_comp -> ewm_code;
+    ewm_comp -> ewm_surf [label=" title token"];
+  }
+}

@@ -1,0 +1,58 @@
+digraph ecef_key_routing {
+  graph [
+    bgcolor="transparent",
+    fontname="Helvetica,Arial,sans-serif",
+    fontsize=11,
+    rankdir=TB,
+    pad="0.2",
+    nodesep="0.35",
+    ranksep="0.38"
+  ];
+  node [
+    shape=box,
+    style="rounded,filled",
+    fontname="Helvetica,Arial,sans-serif",
+    fontsize=10,
+    fontcolor="#0f172a",
+    color="#64748b",
+    penwidth=1.2,
+    margin="0.16,0.09"
+  ];
+  edge [
+    fontname="Helvetica,Arial,sans-serif",
+    fontsize=9.5,
+    color="#7c8b9e",
+    fontcolor="#7c8b9e",
+    penwidth=1.15,
+    arrowsize=0.75
+  ];
+
+  key [label="Key pressed", fillcolor="#f1f5f9"];
+  mode [shape=diamond, style="filled", label="Buffer mode?", fillcolor="#eef2ff", margin="0.14,0.08"];
+
+  normal [label="Emacs handles key\n(j/k, f, v, o, C-x b...)\nX11 unfocused keys forwarded via xcb_filter", fillcolor="#e0e7ff"];
+
+  ime [shape=diamond, style="filled", label="1. Active IME\npreedit?", fillcolor="#fef3c7", margin="0.10,0.06"];
+  lock [shape=diamond, style="filled", label="2. Pointer lock or\nfullscreen + Esc?", fillcolor="#fef3c7", margin="0.10,0.06"];
+  modal [shape=diamond, style="filled", label="3. Open page modal\nor dialog + Esc?", fillcolor="#fef3c7", margin="0.10,0.06"];
+  esc [shape=diamond, style="filled", label="4. Unfocus (C-g, Esc)\nor forward (M-x, C-x)?", fillcolor="#fef3c7", margin="0.10,0.06"];
+
+  to_ime [label="IME handles key", fillcolor="#ecfdf5"];
+  to_unlock [label="Exit pointer lock\nor fullscreen", fillcolor="#ecfdf5"];
+  to_modal [label="Dismiss page modal", fillcolor="#ecfdf5"];
+  to_emacs [label="Return focus / forward\nkey to Emacs", fillcolor="#e0e7ff"];
+  to_page [label="5. Deliver key to\nChromium web page", fillcolor="#ecfdf5"];
+
+  key -> mode;
+  mode -> normal [label=" Normal"];
+  mode -> ime [label=" Insert ([INS])"];
+
+  ime -> to_ime [label=" yes"];
+  ime -> lock [label=" no"];
+  lock -> to_unlock [label=" yes"];
+  lock -> modal [label=" no"];
+  modal -> to_modal [label=" yes"];
+  modal -> esc [label=" no"];
+  esc -> to_emacs [label=" yes"];
+  esc -> to_page [label=" no"];
+}

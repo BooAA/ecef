@@ -1,0 +1,96 @@
+digraph ecef_architecture {
+  graph [
+    bgcolor="transparent",
+    fontname="Helvetica,Arial,sans-serif",
+    fontsize=11,
+    rankdir=TB,
+    pad="0.2",
+    nodesep="0.35",
+    ranksep="0.48"
+  ];
+  node [
+    shape=box,
+    style="rounded,filled",
+    fontname="Helvetica,Arial,sans-serif",
+    fontsize=10.5,
+    fontcolor="#0f172a",
+    color="#64748b",
+    penwidth=1.2,
+    margin="0.18,0.10"
+  ];
+  edge [
+    fontname="Helvetica,Arial,sans-serif",
+    fontsize=9.5,
+    color="#7c8b9e",
+    fontcolor="#7c8b9e",
+    penwidth=1.2,
+    arrowsize=0.75
+  ];
+
+  subgraph cluster_emacs {
+    label="Emacs process";
+    style="rounded,dashed,filled";
+    color="#64748b";
+    fillcolor="#94a3b814";
+    fontcolor="#64748b";
+    margin=14;
+
+    lisp [
+      label="Emacs Lisp (lisp/ecef*.el)\nMajor mode, keymaps, hints, caret, prompts",
+      fillcolor="#eef2ff"
+    ];
+    mod [
+      label="Dynamic module (ecef-module.so)\nPure C11, epoll thread, pidfd + timerfd watchdog",
+      fillcolor="#e0e7ff"
+    ];
+    lisp -> mod [dir=both, label="  non-blocking pipe  "];
+  }
+
+  subgraph cluster_host {
+    label="ecef-host (C++20, CEF 158 browser process)";
+    labeljust=l;
+    style="rounded,dashed,filled";
+    color="#64748b";
+    fillcolor="#94a3b814";
+    fontcolor="#64748b";
+    margin=14;
+
+    ipc [
+      label="IPC thread\nepoll(ipc_fd, wake_evfd), framing, priority lanes",
+      fillcolor="#f1f5f9"
+    ];
+    ui [
+      label="UI thread (TID_UI)\nCefRunMessageLoop, views, X11/Wayland windows, focus",
+      fillcolor="#e2e8f0"
+    ];
+    ipc -> ui [dir=both, label="  batched CefPostTask  "];
+  }
+
+  subgraph cluster_helpers {
+    label="ecef-helper subprocesses (OS sandboxed)";
+    labelloc=b;
+    style="rounded,dashed,filled";
+    color="#64748b";
+    fillcolor="#94a3b814";
+    fontcolor="#64748b";
+    margin=14;
+
+    gpu [
+      label="GPU process\nViz, ANGLE, VA-API decode",
+      fillcolor="#ecfdf5"
+    ];
+    util [
+      label="Utility processes\nNetwork, storage, audio",
+      fillcolor="#ecfdf5"
+    ];
+    ren [
+      label="Renderer processes\nBlink, V8 (site-per-process)",
+      fillcolor="#ecfdf5"
+    ];
+  }
+
+  mod -> ipc [dir=both, label="  AF_UNIX socketpair (16-byte LE header + JSON)  "];
+  ui -> gpu [dir=both];
+  ui -> util [dir=both];
+  ui -> ren [dir=both];
+}

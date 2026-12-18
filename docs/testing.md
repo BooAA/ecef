@@ -1,6 +1,6 @@
 # Testing
 
-In plain words: `ecef` runs fast headless unit/lint/fuzz checks anywhere, plus real-GPU X11 and EWM Wayland GUI tests on isolated private displays that never touch your active desktop or `~/.emacs.d`. See [glossary.md](glossary.md) for display terms.
+`ecef` combines headless unit, lint, and fuzz checks with real-GPU X11 and EWM Wayland end-to-end suites on isolated private displays that never touch your interactive desktop or `~/.emacs.d`.
 
 Because `ecef` is GPU-only by design, GUI tests do not run under Xvfb. They run on private GPU-backed displays with real hardware DRI3/GLX render nodes (`/dev/dri/renderD*`) and real input injection (`xdotool` on X11, headless EWM input on Wayland).
 
@@ -37,6 +37,20 @@ The `notk` (no-toolkit X11) Emacs can also come from `ECEF_TEST_EMACS` or from a
 If a variant is missing, `make test` and `make gate` print a banner naming it and the command that builds it, and the suites for that setup report `SKIP` while everything else runs normally. If `notk` is missing, X11 suites still run, but against whatever `emacs` is on `PATH`, and the banner says so. `make release-gate` (and `tests/release-gate.py --profile full`) is stricter: it refuses to start unless all five variants match their pins, because a release must never pass with a platform setup silently skipped.
 
 To bump a pin, edit `tests/env/versions.mk` and update the WHY comment. Then run `make test-emacs` and the affected suites (`ewm-real*` for EWM/pwayl/PGTK, the EXWM suites for EXWM) and keep the change only if they are green.
+
+## Running and debugging a single test
+
+To run one GUI suite on a private GPU display and keep its logs and screenshots:
+
+```sh
+ECEF_TEST_DISPLAY=:190 ECEF_TEST_OUT_DIR=/tmp/ecef-dbg ./tests/run-test.sh focus
+```
+
+Outputs in `$ECEF_TEST_OUT_DIR` (defaults to `/tmp/ecef-test-<pid>`):
+- `<suite>.result` — `PASS` / `FAIL` / `SKIP` per check.
+- `<suite>.stderr` — Emacs stderr and `ecef-test-log` output.
+- `<suite>*.png` — screenshots captured on failure or timeout.
+- `<suite>-backtrace-<pid>.txt` — automatic `gdb` / `eu-stack` backtraces on crash or hang.
 
 ## Building the pwayl test Emacs
 
@@ -236,27 +250,27 @@ When running X11 GUI tests, `tests/run-test.sh` and `tests/run-suite.py` automat
 
 Tests are restricted to dedicated display ranges (`:61-:63`, `:120-:145`, `:150-:174`, `:183-:199`; `:190-:199` by default). Protected interactive displays (`:0`, `:20`, and the caller's `$DISPLAY`) are always refused, and every test isolates `HOME`, `user-emacs-directory`, and all `XDG_*` directories inside its temporary output directory so `~/.emacs.d` is never read or modified.
 
-## Tier-1 and Tier-2 suites (`tests/run-suite.py`)
+## Core and extended E2E suites (`tests/run-suite.py`)
 
 `tests/run-suite.py` schedules suites in parallel across up to four displays (`ECEF_TEST_JOBS`, default 4) using longest-processing-time-first ordering, followed by serial suites that need exclusive resources (such as camera `/dev/video10` or timing-sensitive checks).
 
-- **Tier 1 (`--tier 1`, 48 hermetic suites, 0 retries):** Covers core lifecycle, X11 embedding, navigation, keyboard/mouse routing, link hints, caret mode, scrolling, focus/blur/modal escape, popups, dialogs, JS worlds, CSP sandboxing, permissions, WebRTC, camera, hardware video decode (`video-pixels`, `hwdec-mse`), flicker, non-blocking Emacs main loop, downloads, HiDPI `XSETTINGS`, bug reports, IME spot/hang checks, and `wpt-smoke`. All Tier-1 suites talk only to local hermetic servers, get zero retries, and cannot be quarantined.
-- **Tier 2 (`--tier 2`, 84 suites):** Adds stress and process hygiene, `perf` / `perf@exwm`, full EXWM coverage (`exwm-switch`, `exwm-full`, `exwm-hidpi`, `exwm-wsdel`, `exwm-crash`, plus `@exwm` ports), native Wayland EWM suites for both PGTK and `pwayl` Emacs (`ewm-real*`, `ewm-perm-edge*`, `ewm-features*`, `ewm-media*`, `ewm-ime*`, `ewm-hidpi*`, `ewm-focus-fuzz*`, `ewm-soak*`), `hidden-resources` across all four windowing targets, VA-API modifier and video-pixel matrices, visual goldens (SSIM >= 0.96), PipeWire screencast, and opt-in live-network QA (`youtube-ui`, `youtube-human`, `yt-nav`, `qa`, `cuj`).
+- **Core hermetic suites (`--tier 1`, 48 suites, 0 retries):** Covers core lifecycle, X11 embedding, navigation, keyboard/mouse routing, link hints, caret mode, scrolling, focus/blur/modal escape, popups, dialogs, JS worlds, CSP sandboxing, permissions, WebRTC, camera, hardware video decode (`video-pixels`, `hwdec-mse`), flicker, non-blocking Emacs main loop, downloads, HiDPI `XSETTINGS`, bug reports, IME spot/hang checks, and `wpt-smoke`. All core suites talk only to local hermetic servers, get zero retries, and cannot be quarantined.
+- **Extended suites (`--tier 2`, 84 suites):** Adds stress and process hygiene, `perf` / `perf@exwm`, EXWM coverage (`exwm-switch`, `exwm-full`, `exwm-hidpi`, `exwm-wsdel`, `exwm-crash`, plus `@exwm` ports), native Wayland EWM suites for both PGTK and `pwayl` Emacs (`ewm-real*`, `ewm-perm-edge*`, `ewm-features*`, `ewm-media*`, `ewm-ime*`, `ewm-hidpi*`, `ewm-focus-fuzz*`, `ewm-soak*`), `hidden-resources` across all four windowing targets, VA-API modifier and video-pixel matrices, visual goldens (SSIM >= 0.96), PipeWire screencast, and opt-in live-network QA (`youtube-ui`, `youtube-human`, `yt-nav`, `qa`, `cuj`).
 - **Window-manager matrix (`--wm`):** `--wm default` runs WM-sensitive suites under `xfwm4`; `--wm all` expands them across `none`, `xfwm4`, `mutter-like`, and `exwm`.
 
 Only live-network suites may retry (`--retries=2`, logged as `FLAKY`) or be listed in `tests/quarantine.txt` with a written reason. Hermetic flakes are always root-caused.
 
 ## Sanitizers
 
-`tests/release-gate.py` builds isolated ASan+UBSan (`-fsanitize=address,undefined`) and TSan (`-fsanitize=thread`) versions of `ecef-module.so` and `ecef-host`, runs CTest, and runs the full Tier-1 E2E suite against them (`ECEF_TEST_PRELOAD`, `ECEF_TEST_SAN`). `ecef-test-lib.el` clears `LD_PRELOAD` after Emacs starts so Chromium helper subprocesses do not inherit sanitizer preloads. `tests/tsan.supp` is strictly limited to documented uninstrumented third-party libraries; races in our own C or C++ code are fixed, never suppressed.
+`tests/release-gate.py` builds isolated ASan+UBSan (`-fsanitize=address,undefined`) and TSan (`-fsanitize=thread`) versions of `ecef-module.so` and `ecef-host`, runs CTest, and runs the full core hermetic E2E suite against them (`ECEF_TEST_PRELOAD`, `ECEF_TEST_SAN`). `ecef-test-lib.el` clears `LD_PRELOAD` after Emacs starts so Chromium helper subprocesses do not inherit sanitizer preloads. `tests/tsan.supp` is strictly limited to documented uninstrumented third-party libraries; races in our own C or C++ code are fixed, never suppressed.
 
-## Four-phase release gate (`make gate`)
+## Release gate (`make gate` / `--phases functional,journeys,performance,soak`)
 
-`make gate` (`tests/release-gate.py`) runs four phases and writes `summary.json`, `report.html`, `soak-resources.{csv,svg}`, and `perf/` to `~/.cache/ecef/release-gate/<ver>/`:
+`make gate` (`tests/release-gate.py`) runs four phases (`--phases functional,journeys,performance,soak`) and writes `summary.json`, `report.html`, `soak-resources.{csv,svg}`, and `perf/` to `~/.cache/ecef/release-gate/<ver>/`:
 
-1. **P1 Safety:** `make lint`, CTest, Tier-1 hermetic suites (including `wpt-smoke`: 51 curated upstream Web Platform Tests across 13 embedder categories), `fuzz-replay`, `ceftests` (761 Alloy non-OSR upstream CEF tests covering our engine patches), `dist-smoke` (relocatable tarball extract -> no-op `make` -> `make check` -> GPU first paint), full ASan+UBSan and TSan E2E, 600 s `proto-fuzz`, full Tier-2 (including PGTK and `pwayl` EWM), and the `--wm` matrix. `tests/run-test.sh` also checks Crashpad/coredumps/logs automatically and captures pre-kill `gdb`/`eu-stack` backtraces on hangs.
-2. **P2 Recorded user journeys:** 17 end-to-end recordings captured with `ffmpeg -nostdin` at 30 fps across reparent, HiDPI 2x, EXWM, EWM PGTK/`pwayl`, flicker, IME, and live-site navigation, scored by frame/SSIM visual checks.
-3. **P3 Performance:** Quiet-machine interleaved benchmarks (`bench/bench.py`, `bench/bench-chrome.py`, `bench/bench-std.py`, `bench/bench-power.py`) compared via Mann-Whitney U against the previous release or `tests/baselines.json`.
-4. **P4 Soak and Fuzz:** 60-minute X11 soak, 2,000-step `focus-fuzz` across window managers, and 600-second PGTK and `pwayl` EWM soaks, sampling RSS/PSS/FD/memfd/X-resource/CPU curves and failing if any steady-state resource grows more than 5%.
+1. **`functional`:** `make lint`, CTest, core hermetic suites (including `wpt-smoke`: 51 curated upstream Web Platform Tests across 13 embedder categories), `fuzz-replay`, `ceftests` (761 Alloy non-OSR upstream CEF tests covering our engine patches), `dist-smoke` (relocatable tarball extract -> no-op `make` -> `make check` -> GPU first paint), full ASan+UBSan and TSan E2E, 600 s `proto-fuzz`, extended suites (including PGTK and `pwayl` EWM and EXWM), and the `--wm` matrix. `tests/run-test.sh` also checks Crashpad/coredumps/logs automatically and captures pre-kill `gdb`/`eu-stack` backtraces on hangs.
+2. **`journeys`:** 17 end-to-end user-journey recordings captured with `ffmpeg -nostdin` at 30 fps across X11 reparent, HiDPI 2x, EXWM, EWM PGTK/`pwayl`, flicker, IME, and live-site navigation, scored by frame/SSIM visual checks.
+3. **`performance`:** Quiet-machine interleaved benchmarks (`bench/bench.py`, `bench/bench-chrome.py`, `bench/bench-std.py`, `bench/bench-power.py`) compared via Mann-Whitney U against the previous release or `tests/baselines.json`.
+4. **`soak`:** 60-minute X11 soak, 2,000-step `focus-fuzz` across window managers, and 600-second PGTK and `pwayl` EWM soaks, sampling RSS/PSS/FD/memfd/X-resource/CPU curves and failing if any steady-state resource grows more than 5%.
 
 Use `make gate GATE_ARGS="--profile smoke"` for a fast end-to-end check of all four phases. For detailed suite lists and environment variables, see [tests/README.md](../tests/README.md).

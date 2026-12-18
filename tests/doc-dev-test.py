@@ -52,7 +52,17 @@ class DocDevTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out_info = Path(tmp) / "ecef.info"
             res = subprocess.run(
-                [makeinfo, "--no-split", "-I", str(DOC_DIR), "-o", str(out_info), str(DOC_DIR / "ecef.texi")],
+                [
+                    makeinfo,
+                    "--no-split",
+                    "-I",
+                    str(DOC_DIR),
+                    "-I",
+                    str(DOCS_DIR),
+                    "-o",
+                    str(out_info),
+                    str(DOC_DIR / "ecef.texi"),
+                ],
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -89,7 +99,17 @@ class DocDevTest(unittest.TestCase):
             self.assertEqual(bad_rel_urefs, [], f"Unresolved relative .md @uref links: {bad_rel_urefs}")
 
             res = subprocess.run(
-                [makeinfo, "--no-split", "-I", str(tmp_path), "-o", str(out_info), str(out_texi)],
+                [
+                    makeinfo,
+                    "--no-split",
+                    "-I",
+                    str(tmp_path),
+                    "-I",
+                    str(DOCS_DIR),
+                    "-o",
+                    str(out_info),
+                    str(out_texi),
+                ],
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -97,6 +117,39 @@ class DocDevTest(unittest.TestCase):
             self.assertEqual(res.returncode, 0, f"makeinfo failed on ecef-dev:\n{res.stderr}")
             self.assertEqual(res.stderr.strip(), "", f"makeinfo warnings on ecef-dev:\n{res.stderr}")
             self.assertTrue(out_info.is_file())
+
+    def test_diagrams_up_to_date(self) -> None:
+        diagrams_dir = DOCS_DIR / "diagrams"
+        self.assertTrue(diagrams_dir.is_dir(), f"Missing {diagrams_dir}")
+        dot_files = sorted(diagrams_dir.glob("*.dot"))
+        self.assertTrue(dot_files, "Expected at least one .dot diagram source in docs/diagrams/")
+        for dot in dot_files:
+            dot_mtime = dot.stat().st_mtime
+            for ext in (".svg", ".png", ".txt"):
+                out = dot.with_suffix(ext)
+                self.assertTrue(out.is_file(), f"Missing rendered diagram {out} for {dot.name}")
+                if ext in (".svg", ".png"):
+                    self.assertGreaterEqual(
+                        out.stat().st_mtime,
+                        dot_mtime,
+                        f"Rendered diagram {out.name} is older than {dot.name}; run 'make docs'",
+                    )
+
+    def test_markdown_images_exist(self) -> None:
+        md_files = [REPO_ROOT / "README.md"] + sorted(DOCS_DIR.glob("*.md")) + sorted((DOCS_DIR / "agents").glob("*.md"))
+        missing: list[str] = []
+        for md in md_files:
+            text = md.read_text(encoding="utf-8")
+            if md.name == "README.md":
+                self.assertNotIn("TODO(release)", text, "Unresolved TODO(release) marker in README.md")
+            for m in re.finditer(r"!\[[^\]]*\]\(([^)#]+)\)", text):
+                target = m.group(1)
+                if target.startswith(("http://", "https://")):
+                    continue
+                resolved = (md.parent / target).resolve()
+                if not resolved.is_file():
+                    missing.append(f"{md.relative_to(REPO_ROOT)} -> {target}")
+        self.assertEqual(missing, [], f"Missing Markdown image targets: {missing}")
 
 
 if __name__ == "__main__":

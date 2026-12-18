@@ -44,8 +44,8 @@ Apply a CEF/Chromium patch ONLY when no Chromium flag, CEF setting, or host-side
    make lint && make test
    ```
    Confirm `CMakeLists.txt` prints the new `build_id` and accepts `BUILD-MANIFEST` without `-DECEF_ALLOW_STOCK_CEF=ON`.
-6. **Qualify with full gate + quiet P3:**
-   - Run `make gate` (P1 Safety + sanitizers + EWM `pwayl`/PGTK + P2 CUJs + quiet P3 interleaved against previous CEF + P4 soak).
+6. **Qualify with full gate (`functional,journeys,performance,soak`):**
+   - Run `make gate` (`functional` + sanitizers + EWM `pwayl`/PGTK + EXWM + `journeys` + quiet `performance` interleaved against previous CEF + `soak`).
    - Verify VA-API hardware decode (`video-pixels`, `hwdec-mse`, `vaapi-modifier`) and sandbox (`sandbox`).
 7. **Update documentation:**
    - Record `CEF <x> / Chromium <y>, patch_set <z>` and Chromium security/CVE notes in `CHANGELOG.md`.

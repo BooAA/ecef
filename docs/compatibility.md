@@ -1,6 +1,6 @@
 # Compatibility Matrix
 
-In plain words: `ecef` supports Linux `x86_64` with a hardware GPU across X11/Xwayland Emacs, EXWM, and EWM Wayland (`pwayl` and PGTK), providing Chromium 158's web platform with VA-API video decode and opt-in Widevine L3 DRM. See [glossary.md](glossary.md) for Emacs and display terms.
+Platform, hardware, and Web API support for `ecef` (Linux `x86_64` with a hardware GPU across X11/Xwayland Emacs, EXWM, and EWM Wayland) compared against Google Chrome 159.
 
 ## 1. Platforms and windowing modes
 
@@ -13,7 +13,7 @@ In plain words: `ecef` supports Linux `x86_64` with a hardware GPU across X11/Xw
 | Lucid / GTK X11 Emacs | Supported | X11 child-window reparenting | Covered in the `--wm` matrix. |
 | EXWM | Supported | X11 top-level windows (`WM_CLASS` `"ecef"` / `"Ecef"`) | Dedicated EXWM suite coverage (`exwm-full`, `exwm-switch`, `exwm-crash`, `exwm-hidpi`, `exwm-wsdel`, `perm-edge-exwm`, 30m soak). |
 | Standalone PGTK Emacs (without EWM) | Out of scope | — | Wayland has no client-side window reparenting; use EWM (`pwayl` or PGTK) or X11/Xwayland Emacs. |
-| Software GL / headless no-GPU | Unsupported by design | — | GPU-only (`--disable-software-rasterizer`); fails loudly with a diagnostic instead of falling back to CPU rendering. |
+| Software GL / headless no-GPU | Unsupported by design | — | GPU-only (`--disable-software-rasterizer`); refuses to start with a diagnostic error instead of falling back to CPU rendering. |
 
 **Architecture and runtime requirements:** Linux `x86_64`, glibc `>= 2.38` (built inside a pinned Debian 13 rootfs), portable baseline ISA (no AVX-512), relocatable `$ORIGIN` `RUNPATH`, hardware OpenGL/DRM/Mesa GPU, and GNU Emacs built from the `master` branch (`32.0.50`, tested at commit `9bf212f7a51f`; older releases are not tested) with `--with-modules`.
 
@@ -74,8 +74,8 @@ In plain words: `ecef` supports Linux `x86_64` with a hardware GPU across X11/Xw
 ## 6. Post-v1.0 and explicit scope boundaries
 
 **WebAuthn & Geolocation:**
-- WebAuthn (`navigator.credentials`) works in Chromium (verified with CDP virtual authenticators and WPT); physical USB/FIDO2 security keys are not yet hardware-tested and there is no built-in passkey-manager UI.
-- Geolocation is off by default (permission plumbing exists; desktop location portal integration is post-v1.0).
+- WebAuthn (`navigator.credentials`): CEF 158 Alloy browsers inherit Chromium's `ChromeWebAuthenticationDelegate`, `AuthenticatorRequestScheduler::CreateRequestDelegate`, and `AlloyWebContentsDialogHelper` (`WebContentsModalDialogManager`), so Chromium's built-in modal WebAuthn/CTAP2 dialog and browser-process `/dev/hidraw*` USB FIDO2 discovery work without extra flags or CEF permission callbacks (provided standard OS `udev` permissions on `/dev/hidraw*`). Physical hardware keys remain unverified in automated tests and there is no built-in passkey-manager UI.
+- Geolocation is off by default (`ecef-enable-geolocation` is `nil`, denying geolocation requests without prompting); set `ecef-enable-geolocation` to `t` (and restart `ecef-host`) to enable geolocation permission prompts.
 
 **Explicitly out of scope** (handled in Emacs if desired):
 - Chrome browser extensions (`chrome.runtime` / WebExtensions)

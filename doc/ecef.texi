@@ -73,7 +73,6 @@ benchmarking methodology, see @ref{Top, , ecef Developer Manual, ecef-dev}
 * Commands::                    Complete command and keybinding reference.
 * How It Works::                Plain-words summary of the out-of-process design.
 * Troubleshooting and Bug Reports::  Common issues, diagnostics, and @code{M-x ecef-bug-report}.
-* FAQ::                         Frequently asked questions.
 * Glossary::                    Definitions of Emacs, display, and browser terms.
 
 Indices
@@ -996,6 +995,17 @@ when it starts.  The default is @code{nil}.  Changes take effect on the
 next host start (for example after @kbd{M-x ecef-stop}).
 @end defopt
 
+@defopt ecef-host-extra-env
+List of @code{"KEY=VALUE"} environment variable strings passed when
+starting @command{ecef-host} without modifying Emacs's own
+@code{process-environment}.  The default is @code{nil}.  Useful on X11
+Emacs to pass input-method variables such as
+@code{"XMODIFIERS=@@im=fcitx"} or @code{"GTK_IM_MODULE=fcitx"} to
+@command{ecef-host} without exposing libX11 to XIM freezes.  Changes
+take effect on the next host start (for example after @kbd{M-x
+ecef-stop}).
+@end defopt
+
 @defopt ecef-host-log-file
 File receiving @command{ecef-host} diagnostic output (its standard
 error), or @code{nil} to disable logging.  The default is
@@ -1211,6 +1221,13 @@ Default User-Agent header override string for @code{ecef}, or @code{nil}
 @defopt ecef-user-agent-alist
 Alist of @code{(@var{regexp} . @var{user-agent})} entries mapping URL
 regexps to per-site User-Agent strings.  The default is @code{nil}.
+@end defopt
+
+@defopt ecef-enable-geolocation
+When non-@code{nil}, allow web pages to prompt for geolocation
+permission.  When @code{nil} (the default), geolocation permission
+requests are denied automatically without prompting.  Changes take
+effect on the next host start (for example after @kbd{M-x ecef-stop}).
 @end defopt
 
 @defopt ecef-bug-report-directory
@@ -1888,6 +1905,8 @@ along with the active decode path.
 @code{ecef} avoids blocking Emacs or exposing Emacs to Chromium crashes
 by splitting responsibilities across three layers:
 
+@image{diagrams/architecture,,,ecef process architecture}
+
 @enumerate
 @item
 @strong{Emacs Lisp (@file{lisp/ecef*.el})} owns buffers, keymaps,
@@ -1985,51 +2004,6 @@ Run @kbd{M-x ecef-bug-report} to generate a self-contained
 @file{~/ecef-bug-reports/}).  Query strings and fragments are stripped by
 default unless you pass a prefix argument (@kbd{C-u}).
 @end itemize
-
-@node FAQ
-@chapter Frequently Asked Questions
-@cindex FAQ
-
-@subsubheading Why browse inside Emacs instead of using a standalone browser?
-Keeping web documentation, code reviews, and web applications as Emacs
-buffers lets you split them beside source files, switch with @kbd{C-x b},
-copy text straight into the kill ring with keyboard caret mode, and
-automate pages from Emacs Lisp without leaving your window layout.
-
-@subsubheading How does @code{ecef} differ from a traditional browser?
-There is no URL bar, tab strip, bookmark manager, global history UI,
-browser extension store, password manager, or Google Account sync.  Those
-features belong in Emacs or are omitted so the embedded engine stays
-predictable and lean.
-
-@subsubheading Where are cookies, logins, and site data stored?
-Persistent Chromium profile data lives in
-@file{$@{XDG_CACHE_HOME:-~/.cache@}/ecef/cef-profile} (override with
-@env{ECEF_PROFILE_DIR}), separate from the installation directory, so
-logins survive Emacs restarts and tarball upgrades.
-
-@subsubheading Is @code{ecef} as isolated as Google Chrome?
-Yes.  @code{ecef} runs Chromium's Linux OS sandbox (@code{Seccomp: 2}
-plus user and PID namespaces) and strict site isolation
-(@code{--site-per-process}) by default.  If namespaces are blocked,
-@code{ecef} refuses to start unsandboxed unless you explicitly enable
-@code{ecef-allow-no-sandbox}.
-
-@subsubheading Why use @code{ecef} instead of EWW, @code{xwidget-webkit}, or EAF?
-@acronym{EWW} excels at static HTML and plain text but cannot run
-modern JavaScript web apps.  @code{xwidget-webkit} runs WebKit inside the
-Emacs GTK process, coupling Emacs stability to GTK and WebKit.
-@acronym{EAF} requires Python and Qt/PyQt.  @code{ecef} uses a tiny
-pure-C dynamic module and an out-of-process Chromium engine with zero Qt
-or Python runtime dependencies.
-
-@subsubheading Compatibility notes (EWM, WebAuthn, geolocation)
-WebAuthn (@code{navigator.credentials}) is supported in Chromium
-(physical USB/FIDO2 security keys are not yet hardware-tested and there
-is no passkey-manager UI).  Geolocation is off by default.  For Emacs
-Quail input methods under EWM, see @file{docs/compatibility.md}.  First launch with an empty
-@file{~/.cache/fontconfig} takes about 1 second longer while system
-fonts are indexed.
 
 @node Glossary
 @chapter Glossary

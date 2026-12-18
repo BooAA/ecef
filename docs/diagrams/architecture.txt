@@ -1,0 +1,12 @@
+Emacs process:
+  lisp/ecef*.el (major mode, keymaps, hints, caret, prompts)
+    <-- non-blocking pipe -->
+  module/ecef-module.so (pure C11, epoll thread, pidfd + timerfd watchdog)
+    <-- AF_UNIX socketpair (16-byte LE header + UTF-8 JSON) -->
+ecef-host (C++20, CEF 158 browser process):
+  IPC thread (epoll, framing, priority lanes)
+    <-- batched CefPostTask -->
+  UI thread (CefRunMessageLoop, views, X11/Wayland windows, focus)
+    --> ecef-helper --type=gpu-process (Viz, ANGLE, VA-API decode)
+    --> ecef-helper --type=utility     (network, storage, audio)
+    --> ecef-helper --type=renderer    (Blink, V8, site-per-process, sandboxed)

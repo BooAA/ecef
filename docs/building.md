@@ -1,6 +1,6 @@
 # Building and Packaging
 
-In plain words: `ecef` ships one unified `Makefile` for both prebuilt release tarballs and from-source builds, pins an exact CEF/Chromium commit with seven audited patches, and checks every build against `BUILD-MANIFEST` so mismatched or stock CEF binaries fail loudly. See [glossary.md](glossary.md) for `BUILD-MANIFEST` and CEF terms.
+`ecef` ships one unified `Makefile` for both prebuilt release tarballs and from-source builds, pins an exact CEF/Chromium commit with seven audited patches, and validates every build against `BUILD-MANIFEST`.
 
 ## How the unified `Makefile` works
 
@@ -33,7 +33,7 @@ Every self-built CEF distribution and every packaged release tarball carries a `
 - `patch_set_sha256_16` (first 16 hex chars of the SHA-256 of sorted per-patch SHA-256s in `scripts/patches/`) and individual patch hashes
 - `gn_args`, `toolchain_clang`, `pgo_profile`, and `build_id`
 
-At configure time, `CMakeLists.txt` checks `${CEF_ROOT}/../BUILD-MANIFEST` against the current tree's `scripts/patches/` hash, `proprietary_codecs=true`, and `ffmpeg_branding="Chrome"`. If you point `CEF_ROOT` at a stock upstream CEF binary distribution or a build with stale patches, CMake fails loudly instead of silently producing a broken build. For experiments with stock prebuilt CEF (free codecs only, without the seven patches), pass `-DECEF_ALLOW_STOCK_CEF=ON` explicitly to CMake.
+At configure time, `CMakeLists.txt` checks `${CEF_ROOT}/../BUILD-MANIFEST` against the current tree's `scripts/patches/` hash, `proprietary_codecs=true`, and `ffmpeg_branding="Chrome"`. If you point `CEF_ROOT` at a stock upstream CEF binary distribution or a build with stale patches, CMake exits with a diagnostic error instead of silently producing a broken build. For experiments with stock prebuilt CEF (free codecs only, without the seven patches), pass `-DECEF_ALLOW_STOCK_CEF=ON` explicitly to CMake.
 
 To reproduce any tagged release from source:
 
@@ -63,6 +63,7 @@ Check what is currently installed at any time via `make version`, `ecef-host --v
 | `make test` | Run CTest (Lisp ERT, C module, C++ host, and Python CLI/harness self-tests). |
 | `make lint` | Byte-compile `lisp/` and `tests/` with `byte-compile-error-on-warn t` plus `checkdoc`. |
 | `make info` | Build `doc/ecef.info` and `doc/ecef-dev.info` (plus `doc/dir`). |
+| `make docs` | Render `docs/diagrams/*.dot` (SVG + PNG via Graphviz) and build Info manuals. |
 | `make fuzz` | Build and run `tests/proto-fuzz` (libFuzzer + ASan + UBSan; `FUZZ_TIME=600`). |
 | `make fuzz-replay` | Replay fuzz corpora + 5 s short fuzz across `proto`, `wayland-wire`, and `ipc`. |
 | `make wpt-smoke` | Run 51 curated upstream WPT tests across 13 embedder categories. |

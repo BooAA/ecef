@@ -7,7 +7,7 @@ Entry point for coding agents. Read this file first, then load only the procedur
 - Procedures:
   - [docs/agents/optimization-loop.md](docs/agents/optimization-loop.md) — measurement protocol, A/B loop, stopping rules, active optimization inventory
   - [docs/agents/testing-harness.md](docs/agents/testing-harness.md) — test tiers, GPU displays, sanitizers, dogfood harness, video-first visual debugging
-  - [docs/agents/release-process.md](docs/agents/release-process.md) — P1–P4 release gate, packaging (`make dist`), portability audit, release-notes template
+  - [docs/agents/release-process.md](docs/agents/release-process.md) — release gate (`functional`, `journeys`, `performance`, `soak`), packaging (`make dist`), portability audit, release-notes template
   - [docs/agents/cef-upgrade.md](docs/agents/cef-upgrade.md) — bumping CEF/Chromium pin, patch rebasing, 6-point patch evidence standard
 
 ---
@@ -85,6 +85,7 @@ Configurable env vars: `CEF_ROOT`, `CEF_WORK` (`~/cef-build`), `BUILD_DIR` (`bui
 | `make cef` | Full from-source CEF 158 release build | ~3 h (96-core) |
 | `make lint` | Byte-compile `lisp/` & `tests/` (`error-on-warn`) + `checkdoc` | ~3 s |
 | `make info` | Build `doc/ecef.info` + `doc/ecef-dev.info` + `doc/dir` | ~3 s |
+| `make docs` | Render `docs/diagrams/*.dot` (SVG + PNG) + build Info manuals | ~4 s |
 | `make test-emacs` | Build pinned test Emacs/WM variants (`notk`, `pwayl`, `pgtk`, `ewm`, `exwm`) | ~12 min (first), <1 s (cached) |
 | `make test-emacs-check` | Verify installed test Emacs/WM variants against `tests/env/versions.mk` | <1 s |
 | `make test` | CTest (Lisp ERT, C module, C++ host, Python CLI/harness self-tests) | ~10 s |
@@ -95,9 +96,9 @@ Configurable env vars: `CEF_ROOT`, `CEF_WORK` (`~/cef-build`), `BUILD_DIR` (`bui
 | `make dist-smoke` | Relocatable tarball extract -> no-op `make` -> `make check` -> GPU first paint | ~1–2 min |
 | `python3 tests/run-suite.py --tier 1` | Hermetic GPU E2E suites incl. `wpt-smoke` (4 parallel displays, 0 retries) | ~4–6 min |
 | `./tests/ewm-real.sh` | EWM Wayland E2E (`pwayl` or PGTK) | ~1–2 min |
-| `make gate GATE_ARGS="--profile smoke"` | Smoke P1–P4 release gate | ~5–8 min |
-| `make gate` | Full P1–P4 release gate (skips missing Emacs/WM variants with banner) | ~2–3 h |
-| `make release-gate` | Full P1–P4 release gate (requires all `make test-emacs` variants) | ~2–3 h |
+| `make gate GATE_ARGS="--profile smoke"` | Smoke release gate (`functional`, `journeys`, `performance`, `soak`) | ~5–8 min |
+| `make gate` | Full release gate (skips missing Emacs/WM variants with banner) | ~2–3 h |
+| `make release-gate` | Full release gate (requires all `make test-emacs` variants) | ~2–3 h |
 | `make bench BENCH_ARGS="--engines ecef --check"` | Quiet-locked `bench.py` | ~3–5 min |
 | `make dist` | Relocatable prebuilt bundle + `.tar.gz` + `.sha256` + portability audit | ~1–2 min |
 
@@ -109,6 +110,7 @@ Configurable env vars: `CEF_ROOT`, `CEF_WORK` (`~/cef-build`), `BUILD_DIR` (`bui
 - **Engine patches (6-point evidence standard):** Before patching CEF/Chromium or mitigating a suspected leak, complete all 6 steps in [docs/agents/cef-upgrade.md](docs/agents/cef-upgrade.md#engine-patch-6-point-evidence-standard).
 - **Visual/timing UX bugs (video-first rule):** Record `ffmpeg -nostdin` screen video at >= display refresh rate side-by-side with Chrome using frame-numbered content before theorizing; see [docs/agents/testing-harness.md](docs/agents/testing-harness.md#visual-and-timing-issues-video-first-rule).
 - **Measurements:** Always hold `${ECEF_PERF_LOCK:-/tmp/ecef-perf.lock}` (`scripts/perf-run.sh`), require `cpu_busy < 15%` (`/proc/stat` over 10 s), judge efficiency by CPU% and GPU% (never watts), gate memory on PSS, and use interleaved A/B pairs.
+- **Clean git history:** One logical change per commit; fold follow-ups into unpushed commits via `--fixup`/`--autosquash` or `--amend`; never rewrite pushed commits. See [docs/agents/release-process.md](docs/agents/release-process.md#3-git-history-convention).
 
 ---
 

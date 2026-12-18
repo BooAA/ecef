@@ -4,6 +4,8 @@
 
 Because Emacs evaluates Lisp on a single thread, `ecef` runs Chromium in a separate process and asks it to draw directly into a native window kept aligned over the Emacs window showing the buffer. Emacs only sends short commands and receives events, so a slow or crashing page does not freeze the editor. If the browser process exits unexpectedly, `ecef` restarts it.
 
+![ecef displaying the GNU Emacs website beside an Emacs Lisp buffer in plain Emacs](docs/screenshots/ecef-split.png)
+
 **Requirements at a glance:** Linux `x86_64` with a hardware GPU (no software fallback, so headless VMs and remote X forwarding without a GPU are not supported); `glibc` 2.38 or newer for the prebuilt tarball; **GNU Emacs built from the `master` branch** (`32.0.50`, tested at commit `9bf212f7a51f`) with dynamic modules (`--with-modules`). Linux only (no macOS or Windows).
 
 ---
@@ -16,7 +18,7 @@ Because Emacs evaluates Lisp on a single thread, `ecef` runs Chromium in a separ
 2. **Display setup:** Evaluate `M-: window-system RET` and check which case matches yours:
    - **X11 Emacs (`window-system` is `x`)** — works with no-toolkit, Lucid, and GTK X11 builds on native X11 window managers and on Wayland desktops via Xwayland.
    - **EXWM** — works. `ecef` creates standard top-level X11 windows that EXWM manages as buffers.
-   - **Native Wayland Emacs (`pwayl` or PGTK, `window-system` is `pgtk` or `pwayl`)** — works when running inside [EWM](docs/glossary.md#emacs-terms) (Emacs Wayland Manager). Standalone PGTK Emacs outside EWM is not supported because Wayland forbids one client from reparenting another client's window.
+   - **Native Wayland Emacs (`pwayl` or PGTK, `window-system` is `pgtk` or `pwayl`)** — works when running inside [EWM](docs/glossary.md#emacs-terms) (Emacs Wayland Manager). Standalone PGTK Emacs outside EWM is not supported because Wayland forbids one client from reparenting another client's window; on GNOME, KDE, or Sway Wayland without EWM, use an X11 Emacs build over Xwayland instead.
 
 See [docs/compatibility.md](docs/compatibility.md) for the full platform and Web API table, and [docs/glossary.md](docs/glossary.md) for any unfamiliar terms.
 
@@ -56,7 +58,7 @@ Or with `use-package`:
 
 The tarball ships the same `Makefile` as the source repository. Running `make` inside an extracted tarball verifies that the prebuilt binaries match `BUILD-MANIFEST` and prints the `load-path` snippet without compiling.
 
-**Updating and uninstalling:** To update, extract the new tarball and point `load-path` at it (your cookies and logins live in `${XDG_CACHE_HOME:-~/.cache}/ecef/cef-profile`, separate from the install directory). To uninstall, remove the `ecef` directory, remove the lines from your init file, and optionally delete `~/.cache/ecef` and `~/.local/share/ecef`.
+**Updating and uninstalling:** To update, extract the new tarball and point `load-path` at it (your cookies and logins live in `${XDG_CACHE_HOME:-~/.cache}/ecef/cef-profile`, override with `ECEF_PROFILE_DIR`, separate from the install directory). To uninstall, remove the `ecef` directory, remove the lines from your init file, and optionally delete `~/.cache/ecef` and `~/.local/share/ecef`.
 
 <details>
 <summary>Building from source (most users do not need this)</summary>
@@ -81,6 +83,8 @@ Plain `make` never invokes `sudo`. To reuse an existing matching CEF build, pass
 1. **Open a page:** Type `M-x ecef RET`, enter a URL or search term (for example `gnu emacs`), and press `RET`. Emacs opens a new `ecef-mode` buffer and displays the rendered page inside the window. The very first launch on a fresh machine takes about a second extra while Chromium builds its font cache; subsequent launches start in under a second.
 2. **Scroll and move around:** The buffer starts in *normal mode*, where Emacs owns the keyboard. Use `j` / `k` (or `C-n` / `C-p`, arrow keys) to scroll by line, `SPC` / `S-SPC` (or `C-v` / `M-v`) to scroll by page, and `g g` / `G` to jump to the top or bottom.
 3. **Follow a link with the keyboard:** Type `f` (`ecef-hints`). Short letter labels appear over every clickable element on the page. Type a label to click that link, or `C-g` to cancel. Type `F` (`ecef-hints-new-buffer`) to open the link in a new buffer.
+
+   ![Link hints active over the GNU Emacs website with minibuffer prompt](docs/screenshots/ecef-hints.png)
 4. **Type into a web form:** Type `i` (`ecef-insert-mode`) or click an input box on the page. The mode line displays `[INS]`, meaning keystrokes now go to the web page. Type your text, then press `C-g` or `<escape>` to return to normal mode. `M-x` and `C-x` always reach Emacs even while in insert mode.
 5. **Copy text without the mouse:** Type `v` (`ecef-caret-mode`) to place a keyboard caret in the page. Move with `h`/`j`/`k`/`l` or `w`/`b`, press `v` to begin selecting, and press `y` (`ecef-caret-yank`) to copy the selection into the Emacs kill ring.
 6. **Switch buffers and split windows:** Use `C-x 3` to view code beside the web page, `C-x b` to switch away, and `x` (`ecef-close`) when you are done with the buffer.
@@ -113,7 +117,7 @@ In Emacs notation, `C-` means Control, `M-` means Alt/Meta, and `S-` means Shift
 | `+` / `-` / `=` | `ecef-zoom-in` / `ecef-zoom-out` / `ecef-zoom-reset` | Zoom in, out, or reset |
 | `J` / `K` / `x` | `ecef-previous-buffer` / `ecef-next-buffer` / `ecef-close` | Cycle `ecef` buffers / close current buffer |
 
-All normal-mode bindings live in `ecef-page-mode-map`, so you can rebind them with `define-key` or `keymap-set` like any other Emacs mode.
+All normal-mode bindings live in `ecef-page-mode-map` (and caret-mode bindings in `ecef-caret-mode-map`), so you can rebind them with `define-key` or `keymap-set` like any other Emacs mode. Standard Emacs navigation keys (`C-n`/`C-p`, `C-v`/`M-v`, `M-<`/`M->`, `C-s`, `M-w`, `C-y`) work alongside the single-letter defaults (`j`/`k`, `f`, `v`, `y`).
 
 ---
 
@@ -123,43 +127,30 @@ All normal-mode bindings live in `ecef-page-mode-map`, so you can rebind them wi
 - **PDFs:** Inline PDFs open in Chromium's built-in PDF viewer by default (`ecef-pdf-viewer` is `t`), while attachment PDFs download normally. Set `(setq ecef-pdf-viewer nil)` if you prefer downloading all PDFs to view in `DocView` or `pdf-tools`.
 - **Media, permissions, and background buffers:** Hardware video decoding is on by default. Camera, microphone, notification, and screen-sharing requests prompt in the minibuffer. Hidden buffers stop painting and freeze after 5 minutes when idle, but buffers playing audio, playing muted video, or running active calls/downloads are never paused or frozen.
 - **Input methods (IME):** `fcitx5` and `IBus` work on X11, and native Wayland IME (`zwp_text_input_v3`) works under EWM. Switching buffers while a preedit string is open cancels the preedit cleanly.
+- **Scripting from Emacs Lisp:** Route specific URL patterns to `ecef` using `browse-url-handlers`:
+  ```elisp
+  (setq browse-url-handlers
+        '(("^https://docs\\.gnu\\.org/" . ecef-browse-url)
+          ("." . browse-url-default-browser)))
+  ```
 
 ---
 
 ## Configuration
 
-Browse all options interactively with `M-x customize-group RET ecef RET`. The variables users change most often:
+Browse all options interactively with `M-x customize-group RET ecef RET`. The variables you are most likely to change:
 
-- `ecef-search-url` (default `"https://duckduckgo.com/?q=%s"`): Search URL template used when input to `ecef` or `ecef-open` is not a URL.
-- `ecef-search-engines`: Alist of short keyword prefixes (for example `("g" . "https://www.google.com/search?q=%s")` lets you type `g emacs`).
-- `ecef-download-directory` (default `nil`): Directory for downloaded files; `nil` uses XDG/~/Downloads.
-- `ecef-pdf-viewer` (default `t`): Non-nil displays inline PDFs in Chromium; `nil` downloads all PDFs to Emacs.
-- `ecef-hardware-video-decode` (default `'auto`): Uses your GPU to decode video and save CPU; set to `nil` to force software decoding if your driver misbehaves.
-- `ecef-autoplay` (default `'allow`): Per-view media autoplay policy (`'allow`, `'muted`, or `'deny`).
-- `ecef-unfocus-keys` (default `'("C-g" "<escape>")`) and `ecef-forward-keys` (default `'("M-x" "C-x")`): Keys that exit insert mode or always forward to Emacs.
-- `ecef-embed-mode` (default `'auto`): Selects X11 child-window embedding, EXWM, or EWM Wayland automatically.
-
----
-
-## Frequently asked questions
-
-**Why browse inside Emacs instead of using a standalone browser?**
-If you already live in Emacs, keeping documentation, code review, and web apps as ordinary buffers lets you split them next to source files, switch with `C-x b` and your usual completion framework, copy text to the kill ring with keyboard caret mode, and automate pages from Emacs Lisp without leaving your window layout.
-
-**How does `ecef` differ from a normal browser?**
-There is no URL bar, tab strip, bookmark manager, global history UI, browser extension store, password manager, or Google Account sync. Those features either belong in Emacs or are intentionally omitted so the engine stays small and predictable.
-
-**Where are my cookies and logins stored?**
-Persistent browser state (cookies, logins, local storage, cache) is stored in `${XDG_CACHE_HOME:-~/.cache}/ecef/cef-profile` (override with the `ECEF_PROFILE_DIR` environment variable). Your logins survive Emacs restarts and `ecef` upgrades.
-
-**Is `ecef` as safe as Google Chrome?**
-Yes. `ecef` runs Chromium's Linux OS sandbox (`Seccomp` syscall filtering plus isolated user and PID namespaces) and strict site isolation (separate renderer processes per web origin) by default. If your system blocks the sandbox, `ecef` refuses to start unless you explicitly opt out.
-
-**What does `ecef` cost in memory and CPU?**
-Memory is comparable to — and at five tabs slightly lower than — Google Chrome (roughly 350–480 MiB total proportional memory across 1–5 tabs, and ~14 MiB per extra tab). Five idle tabs use under 0.2% CPU, and Emacs's own main loop stalls less than 0.05 ms. See [docs/performance.md](docs/performance.md) for full measurements.
-
-**Why `ecef` instead of EWW, `xwidget-webkit`, or EAF?**
-EWW is great for plain text and static HTML, but cannot run modern JavaScript applications. `xwidget-webkit` runs WebKit inside the Emacs GTK process (which ties Emacs to GTK and WebKit's Linux compatibility). EAF depends on Python and Qt/PyQt. `ecef` uses a tiny pure-C dynamic module and an out-of-process Chromium engine with zero Qt or Python runtime dependency.
+| Option | Default | What it does |
+|---|---|---|
+| `ecef-search-url` | `"https://duckduckgo.com/?q=%s"` | Search URL template used when input to `ecef` or `ecef-open` is not a URL. |
+| `ecef-search-engines` | `'(("g" . ...) ...)` | Alist of short keyword prefixes (for example, `g emacs` searches Google). |
+| `ecef-download-directory` | `nil` | Directory for downloaded files; `nil` uses your XDG download directory or `~/Downloads`. |
+| `ecef-pdf-viewer` | `t` | Non-nil opens inline PDFs in Chromium; `nil` downloads all PDFs to Emacs (`DocView` / `pdf-tools`). |
+| `ecef-hardware-video-decode` | `'auto` | Uses your GPU to decode video and save CPU; set to `nil` to force software decoding if your driver misbehaves. |
+| `ecef-autoplay` | `'allow` | Per-view media autoplay policy: `'allow`, `'muted`, or `'deny`. |
+| `ecef-unfocus-keys` | `'("C-g" "<escape>")` | Keys that leave insert mode and return keyboard focus to Emacs. |
+| `ecef-forward-keys` | `'("M-x" "C-x")` | Keys that always forward to Emacs, even while in insert mode. |
+| `ecef-embed-mode` | `'auto` | Selects X11 child-window embedding, EXWM, or EWM Wayland automatically. |
 
 ---
 
@@ -181,6 +172,8 @@ EWW is great for plain text and static HTML, but cannot run modern JavaScript ap
 
 ## Troubleshooting and bug reports
 
+`ecef` runs Chromium's Linux OS sandbox (`Seccomp` syscall filtering plus isolated user and PID namespaces) and strict site isolation by default, and refuses to start unsandboxed unless you explicitly opt out.
+
 - **Ubuntu 24.04+ sandbox startup error:** Ubuntu 24.04 restricts unprivileged user namespaces via AppArmor by default, which causes `ecef-host` to refuse starting unsandboxed. Create `/etc/apparmor.d/ecef` permitting `userns` for `ecef-host` and `ecef-helper` (adjust the path to your install directory) and reload AppArmor:
   ```sh
   sudo tee /etc/apparmor.d/ecef <<'EOF'
@@ -192,7 +185,7 @@ EWW is great for plain text and static HTML, but cannot run modern JavaScript ap
   EOF
   sudo systemctl reload apparmor
   ```
-  Alternatively, install `chrome-sandbox` as `root:root` mode `4755`. As a last resort in restricted environments, `(setq ecef-allow-no-sandbox t)` disables the sandbox with a loud warning.
+  Alternatively, install `build/host/chrome-sandbox` as `root:root` mode `4755` (not needed when unprivileged user namespaces are enabled). As a last resort in restricted environments, `(setq ecef-allow-no-sandbox t)` disables the sandbox with a loud warning.
 - **No hardware GPU / VM / SSH X forwarding:** `ecef` disables software rendering by design and requires a working `/dev/dri/renderD*` hardware GPU node.
 - **Emacs not built with modules:** If `M-: module-file-suffix RET` returns `nil`, rebuild or install an Emacs package compiled with `--with-modules`.
 - **First launch takes ~1 s longer:** On an empty `~/.cache/fontconfig`, Chromium's bundled `fontconfig` indexes system fonts once; subsequent launches reuse the cache.
@@ -205,7 +198,7 @@ EWW is great for plain text and static HTML, but cannot run modern JavaScript ap
 
 `ecef` keeps Emacs responsive by running Chromium out-of-process (`ecef-host` and sandboxed `ecef-helper` children) and communicating over a Unix socket through a tiny pure-C Emacs dynamic module. Chromium draws directly into a native X11 or Wayland window aligned with your Emacs window, giving hardware video decode, native IME, and 60 Hz frame pacing without copying pixels through Emacs.
 
-To read the full story with diagrams and walkthroughs, start with [docs/how-it-works.md](docs/how-it-works.md) or browse the reference manual in [docs/DESIGN.md](docs/DESIGN.md). Inside Emacs, both Info manuals are available: `C-h i m ecef` (or `M-x info-display-manual RET ecef RET`) for the user manual, and `C-h i m ecef-dev` for the internals and developer reference.
+To read the full story with diagrams and walkthroughs, start with [docs/how-it-works.md](docs/how-it-works.md) or browse the reference manual in [docs/DESIGN.md](docs/DESIGN.md). Inside Emacs, add the `doc/` directory to `Info-directory-list` (or `INFOPATH`) to read both Info manuals: `C-h i m ecef` for the user manual and `C-h i m ecef-dev` for the developer reference.
 
 ---
 

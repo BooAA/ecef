@@ -1,6 +1,6 @@
 # Embedding and Rendering
 
-In plain words: instead of copying rendered web pixels into Emacs buffers, `ecef` lets Chromium draw directly into a native X11 or Wayland window and keeps that window positioned over the Emacs window showing the buffer. That choice gives us hardware video decode, native IME candidate placement, and 60 Hz frame pacing directly from Chromium's compositor. See [glossary.md](glossary.md) for display terms.
+`ecef` lets Chromium draw directly into a native X11 or Wayland window and keeps that window aligned with the Emacs window displaying the buffer, rather than copying rendered bitmaps into Emacs.
 
 `ecef` uses CEF's windowed rendering (`windowless_rendering_enabled = false`) with the Alloy runtime style (`CEF_RUNTIME_STYLE_ALLOY`). Alloy omits Chrome's toolbar, tab strip, and browser frame while keeping Chromium's native Aura/Ozone/[cc & Viz compositor](https://chromium.googlesource.com/chromium/src/+/main/docs/how_cc_works.md) pipeline intact (see also [How Chromium Displays Web Pages](https://www.chromium.org/developers/design-documents/displaying-a-web-page-in-chrome/)).
 
@@ -10,16 +10,7 @@ Off-screen rendering (OSR) was rejected early (see [DECISIONS.md](DECISIONS.md),
 
 `ecef-embed-mode` defaults to `'auto`, which inspects the Emacs display environment and chooses one of three windowing paths:
 
-```
-X11 / Xwayland (reparent)      EXWM (X11 top-level)        EWM (Wayland top-level)
-+------------------------+     +----------------------+    +----------------------+
-| Emacs frame (X11)      |     | Root window (EXWM)   |    | EWM compositor       |
-|  +--------+ +--------+ |     |  +--------+ +------+ |    |  +--------+ +------+ |
-|  | Emacs  | | cont.  | |     |  | Emacs  | | ecef | |    |  | Emacs  | | xdg  | |
-|  | window | | + CEF  | |     |  | buffer | | win  | |    |  | buffer | | surf | |
-|  +--------+ +--------+ |     |  +--------+ +------+ |    |  +--------+ +------+ |
-+------------------------+     +----------------------+    +----------------------+
-```
+![ecef placement modes: X11 reparenting, EXWM top-level, and EWM Wayland top-level](diagrams/placement-modes.svg)
 
 ### X11 embedded mode (`toplevel = false`)
 
@@ -51,7 +42,7 @@ On Wayland, `CDPScreenshotNewSurface` is enabled in `host/chromium_flags.h` so `
 
 ## GPU-only rendering and VA-API video decode
 
-`ecef` disables software rasterization fallback (`--disable-software-rasterizer`). If a machine lacks a working hardware OpenGL/DRM render node, `ecef` fails loudly with a diagnostic instead of silently falling back to SwiftShader and burning CPU. Chromium's upstream GPU blocklist is left intact.
+`ecef` disables software rasterization fallback (`--disable-software-rasterizer`). If a machine lacks a working hardware OpenGL/DRM render node, `ecef` refuses to start with a diagnostic error instead of silently falling back to SwiftShader and burning CPU. Chromium's upstream GPU blocklist is left intact.
 
 VA-API hardware video decode is enabled by default (`ecef-hardware-video-decode` is `'auto`), which passes `--hw-video-decode` (`ECEF_HW_VIDEO_DECODE=1`) and adds `AcceleratedVideoDecodeLinuxGL` to `--enable-features`. Setting `ecef-hardware-video-decode` to `nil` provides an explicit software-decode escape hatch by passing `--disable-accelerated-video-decode` and adding `AcceleratedVideoDecodeLinuxGL` to `--disable-features` (needed on Chromium 140+ where VA-API is otherwise on by default).
 

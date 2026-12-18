@@ -1,6 +1,6 @@
 # Lifecycle and Resources
 
-In plain words: hidden `ecef` buffers behave like background tabs in Google Chrome — silent idle buffers stop painting, throttle timers, and freeze after 5 minutes, while any buffer playing audio, playing muted video, running a WebRTC call or screen capture, downloading a file, showing a dialog, or holding granted notifications is never frozen. See [glossary.md](glossary.md) for PSS/RSS and CDP terms.
+Hidden `ecef` buffers follow Google Chrome's background-tab policy: silent idle buffers stop painting, throttle timers, and freeze after 5 minutes, while any buffer playing audio, playing muted video, running a WebRTC call or screen capture, downloading a file, showing a dialog, or holding granted notifications is exempt from freezing.
 
 ## Hidden buffers and visibility
 

@@ -1,27 +1,17 @@
 # Architecture
 
-In plain words: Emacs evaluates Lisp on a single thread and cannot host a large C++ browser engine safely in-process, so `ecef` puts Chromium in a separate process (`ecef-host` plus sandboxed `ecef-helper` children) and connects to it through a small pure-C dynamic module over a non-blocking Unix socket. For a gentle walkthrough before reading the implementation details below, see [how-it-works.md](how-it-works.md) and the [glossary](glossary.md).
+`ecef` isolates Chromium in a separate process (`ecef-host` plus sandboxed `ecef-helper` children) and connects it to Emacs through a small pure-C dynamic module over a non-blocking Unix socket. For a conceptual walkthrough, see [how-it-works.md](how-it-works.md).
 
-```
-+-------------------------------------------------------------+
-| Emacs process                                               |
-|  lisp/ecef*.el          major mode, keymaps, hints, caret   |
-|  module/ecef-module.so  C11 dynamic module (epoll/watchdog) |
-+-----------------------------+-------------------------------+
-                              | AF_UNIX SOCK_STREAM (fd 3)
-                              | 16-byte LE header + UTF-8 JSON
-                              v
-+-------------------------------------------------------------+
-| ecef-host (C++20, CEF 158 browser process)                  |
-|  UI thread (TID_UI)     CefRunMessageLoop, views, X11/Views |
-|  IPC thread             epoll(ipc_fd, wake_evfd)            |
-+-------+---------------------+-------------------+-----------+
-        |                     |                   |
-        v                     v                   v
-  ecef-helper           ecef-helper         ecef-helper
-  --type=gpu-process    --type=utility      --type=renderer
-  Viz / ANGLE / VA-API  Network / Storage   Blink / V8
-```
+![ecef process architecture: Emacs Lisp, dynamic module, ecef-host, and sandboxed ecef-helper processes](diagrams/architecture.svg)
+
+## Thread and lock ownership
+
+| Thread | Process | Owns | Synchronization |
+|---|---|---|---|
+| Emacs main thread | `emacs` | Lisp state, buffers, pipe filter, `ecef-module-send` | Acquires `g_q_lock` briefly to append outbound frames; never blocks on I/O. |
+| Module `epoll` worker | `emacs` (`ecef-module.so`) | Socketpair I/O, `pidfd_open`, `timerfd` watchdog, pipe writes | Drains `eventfd` before locking `g_q_lock` and swapping queues. |
+| Host IPC thread | `ecef-host` | `epoll(ipc_fd, wake_evfd)`, frame decode/encode | Locks `outMu_` only for byte buffers; batches up to 256 frames to `TID_UI` via `CefPostTask`. |
+| Host UI thread (`TID_UI`) | `ecef-host` | `CefRunMessageLoop`, `Host`, `View`, X11/Views windows, JSON parse/write | Single-threaded CEF UI loop; atomic flags (`hasSiteUa_`, `hasAnyUa_`, `hasViewUa_`) avoid locks on resource-load fast paths. |
 
 ## Process split
 

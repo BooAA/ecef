@@ -1,6 +1,6 @@
 # Architecture Decision Records
 
-In plain words: this file explains *why* `ecef` is built the way it is — including ideas we tried, measured, and rejected — so future contributors do not repeat dead ends. See [glossary.md](glossary.md) for any unfamiliar terms.
+Recorded design decisions in `ecef` — including alternatives that were benchmarked and rejected — with root causes, measurements, and test references.
 
 ---
 
@@ -137,12 +137,12 @@ Building Chromium/CEF from source requires 100+ GB of disk and several hours, wh
 - Ship one unified `Makefile` in both the source repository and prebuilt release tarballs.
 - In an extracted prebuilt tarball whose binaries and `BUILD-MANIFEST` match the tree's `CEF_COMMIT` and `scripts/patches/` SHA-256, `make` prints "already built" plus the Emacs `load-path` snippet and exits 0.
 - After `make clean-prebuilt`, or in a fresh clone, `make` checks build deps (never invoking `sudo` silently), ensures a matching self-built CEF in `../deps/cef/selfbuilt/`, and builds `ecef`.
-- `CMakeLists.txt` enforces `${CEF_ROOT}/../BUILD-MANIFEST` against `scripts/patches/`, `proprietary_codecs=true`, and `ffmpeg_branding="Chrome"`, failing loudly on stock or mismatched CEF unless `-DECEF_ALLOW_STOCK_CEF=ON` is explicitly passed.
+- `CMakeLists.txt` enforces `${CEF_ROOT}/../BUILD-MANIFEST` against `scripts/patches/`, `proprietary_codecs=true`, and `ffmpeg_branding="Chrome"`, exiting with a diagnostic error on stock or mismatched CEF unless `-DECEF_ALLOW_STOCK_CEF=ON` is explicitly passed.
 
 **Rejected alternatives:**
 - *A second stripped-down "user Makefile" generated only for tarballs:* Splits build logic and prevents rebuilding a release tarball from source after `make clean-prebuilt`.
 - *A separate prebuilt-SDK release asset:* Creates version-skew traps whenever `main` advances its CEF pin or patches ahead of the last tagged release.
-- *Silently falling back to stock prebuilt CEF:* Silently drops proprietary codecs and all six required patches.
+- *Silently falling back to stock prebuilt CEF:* Silently drops proprietary codecs and all seven required patches.
 
 **Evidence:** `CMakeLists.txt`, `Makefile`, `scripts/build-cef.sh`, and `scripts/pack-upload.sh` relocation and portability audit.
 
