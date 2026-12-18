@@ -1828,5 +1828,29 @@
         (should (equal (plist-get (cdr reply) :path) "/tmp/ecef-dl/Doc.pdf"))
         (should (eq (plist-get (cdr reply) :print_background) t))))))
 
+(ert-deftest ecef-test-context-menu-copy-rich ()
+  "Test context-menu \"Copy selection\" delegates to native Chromium \"copy\"."
+  (let ((choices-seen nil)
+        (reply nil)
+        (sent nil)
+        (ecef--views (make-hash-table :test 'eql)))
+    (puthash 8 (current-buffer) ecef--views)
+    (cl-letf (((symbol-function 'ecef--send)
+               (lambda (&rest args) (push args sent)))
+              ((symbol-function 'ecef--ui-ask)
+               (lambda (_vid _ser _buf fn) (setq reply (funcall fn))))
+              ((symbol-function 'ecef--ui-choose)
+               (lambda (_prompt choices &rest _)
+                 (setq choices-seen choices)
+                 (assoc "Copy selection" choices))))
+      (ecef--handle-context-menu 8 44 (current-buffer)
+                                 '(:selectedText "styled" :x 10 :y 20))
+      (should (equal (assoc "Copy selection" choices-seen)
+                     '("Copy selection" . "copy")))
+      (should (equal reply '(t . "copy")))
+      (should (null sent)))))
+
+(load (expand-file-name "test-ecef-polish.el" ecef-test--dir) nil t)
+
 (provide 'test-ecef)
 ;;; test-ecef.el ends here

@@ -168,5 +168,50 @@
             (ecef--callback-clipboard "new-clip")
             (should (equal (car kill-ring) "new-clip"))))))))
 
+(ert-deftest ecef-scroll-test-rich-clipboard-preserved ()
+  "Verify re-entering insert mode does not overwrite Chromium-owned rich clipboard."
+  (let ((sent nil)
+        (fake-clip nil)
+        (ecef-scroll--last-clip-pid nil)
+        (ecef-scroll--last-clip-text nil)
+        (ecef-scroll--last-kill-head nil))
+    (cl-letf (((symbol-function 'ecef--send)
+               (lambda (vid type payload &optional _serial _flags)
+                 (push (list vid type payload) sent))))
+      (with-temp-buffer
+        (ecef-mode)
+        (let ((ecef--id 12)
+              (ecef--hello-info '(:pid 4242))
+              (kill-ring nil)
+              (interprogram-cut-function nil)
+              (interprogram-paste-function (lambda () fake-clip)))
+          ;; 1. Chromium copies rich HTML ("styled"); leaving insert pulls plain text.
+          (setq fake-clip "styled")
+          (ecef--set-insert nil)
+          (should (equal (car kill-ring) "styled"))
+          ;; Re-entering insert without a new Emacs kill must NOT send ECEF_CMD_CLIPBOARD.
+          (setq sent nil)
+          (ecef--set-insert t)
+          (should (null sent))
+
+          ;; 2. Chromium copies rich HTML whose plain text happens to equal (car kill-ring).
+          (ecef--set-insert nil)
+          (setq sent nil)
+          (ecef--set-insert t)
+          (should (null sent))
+
+          ;; 3. Chromium copies PNG image (no text/plain -> paste returns nil).
+          (setq fake-clip nil)
+          (ecef--set-insert nil)
+          (setq sent nil)
+          (ecef--set-insert t)
+          (should (null sent))
+
+          ;; 4. A genuine new Emacs kill DOES sync on insert entry.
+          (kill-new "emacs-fresh-kill")
+          (ecef--set-insert t)
+          (should (= (length sent) 1))
+          (should (equal (plist-get (nth 2 (car sent)) :text) "emacs-fresh-kill")))))))
+
 (provide 'test-ecef-scroll)
 ;;; test-ecef-scroll.el ends here

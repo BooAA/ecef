@@ -2902,17 +2902,12 @@ void View::pushUserScriptsToRenderer()
     browser_->GetMainFrame()->SendProcessMessage(PID_RENDERER, msg);
 }
 
-void View::clipboard(const std::string &text, bool paste)
+void View::clipboard(const std::string & /*text*/, bool paste)
 {
     if (destroying_ || !browser_ || !browser_->GetMainFrame()) return;
-    if (paste && !text.empty()) {
-        // Insert text cleanly via document.execCommand('insertText') or Paste().
-        auto d = CefDictionaryValue::Create();
-        d->SetString("t", text);
-        std::string jsonStr = Ipc::dictToJson(d);
-        std::string code = "(function(){ var s=" + jsonStr + ".t; document.execCommand('insertText', false, s); })();";
-        browser_->GetMainFrame()->ExecuteJavaScript(code, "", 0);
-    } else if (paste) {
+    if (paste) {
+        // Host::handleCommand already populated the system clipboard; dispatch a
+        // native ClipboardEvent('paste') so both DOM and canvas editors receive it.
         browser_->GetMainFrame()->Paste();
     }
 }
@@ -3071,8 +3066,11 @@ void View::handleUiReply(uint32_t serial, bool accepted, CefRefPtr<CefValue> val
             if (action == "copy_link") {
                 if (host_ && !cm.linkUrl.empty()) host_->setClipboardText(cm.linkUrl);
             } else if (action == "copy") {
-                if (host_ && !cm.selectedText.empty()) host_->setClipboardText(cm.selectedText);
-                if (browser_ && browser_->GetMainFrame()) browser_->GetMainFrame()->Copy();
+                if (browser_ && browser_->GetMainFrame()) {
+                    browser_->GetMainFrame()->Copy();
+                } else if (host_ && !cm.selectedText.empty()) {
+                    host_->setClipboardText(cm.selectedText);
+                }
             } else if (browser_ && browser_->GetMainFrame()) {
                 if (action == "cut") browser_->GetMainFrame()->Cut();
                 else if (action == "paste") browser_->GetMainFrame()->Paste();

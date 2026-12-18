@@ -381,19 +381,28 @@ else the largest visible scrollable element."
 
 ;;;; Two-Way Clipboard & Yank
 
-(defun ecef--callback-clipboard (text)
-  "Push TEXT copied from the browser onto `kill-ring' silently."
-  (when (and (stringp text) (not (string-empty-p text))
-             (not (equal text (and kill-ring
-                                   (substring-no-properties (car kill-ring))))))
-    (let ((interprogram-cut-function nil))
-      (kill-new text))))
-
 (defvar ecef-scroll--last-clip-pid nil
   "Host PID for which `ecef-scroll--last-clip-text' was sent.")
 
 (defvar ecef-scroll--last-clip-text nil
   "Last `kill-ring' string synced to the host via `ecef--sync-clipboard'.")
+
+(defvar ecef-scroll--last-kill-head nil
+  "Exact `car' of `kill-ring' last synced or pulled via `ecef-scroll'.")
+
+(defun ecef--callback-clipboard (text)
+  "Push TEXT copied from the browser onto `kill-ring' silently."
+  (when (and (stringp text) (not (string-empty-p text)))
+    (unless (equal text (and kill-ring
+                             (substring-no-properties (car kill-ring))))
+      (let ((interprogram-cut-function nil))
+        (kill-new text)))
+    ;; Record the pulled text and kill-ring head so re-entering insert mode
+    ;; does not overwrite Chromium-owned rich HTML/PNG clipboard flavors.
+    (setq ecef-scroll--last-clip-pid (and (boundp 'ecef--hello-info)
+                                          (plist-get ecef--hello-info :pid))
+          ecef-scroll--last-clip-text text
+          ecef-scroll--last-kill-head (car kill-ring))))
 
 (defun ecef--sync-clipboard (&optional view-id)
   "Sync the latest `kill-ring' or system clipboard text into VIEW-ID."
@@ -401,17 +410,20 @@ else the largest visible scrollable element."
         (text (ignore-errors (current-kill 0 t)))
         (pid (and (boundp 'ecef--hello-info)
                   (plist-get ecef--hello-info :pid))))
-    (when (and id (stringp text))
-      (let ((plain (substring-no-properties text)))
-        (unless (and (eq pid ecef-scroll--last-clip-pid)
-                     (stringp ecef-scroll--last-clip-text)
-                     (string= plain ecef-scroll--last-clip-text))
+    (when (and id (stringp text) kill-ring)
+      (let ((plain (substring-no-properties text))
+            (head (car kill-ring)))
+        (unless (or (and (eq pid ecef-scroll--last-clip-pid)
+                         (eq head ecef-scroll--last-kill-head))
+                    (and (eq pid ecef-scroll--last-clip-pid)
+                         (stringp ecef-scroll--last-clip-text)
+                         (string= plain ecef-scroll--last-clip-text)))
           (setq ecef-scroll--last-clip-pid pid
-                ecef-scroll--last-clip-text plain)
+                ecef-scroll--last-clip-text plain
+                ecef-scroll--last-kill-head head)
           (unless (and (eq (framep (selected-frame)) 'x)
-                       (fboundp 'x-selection-owner-p)
-                       (x-selection-owner-p 'CLIPBOARD)
-                       (equal (ignore-errors (gui-get-selection 'CLIPBOARD)) plain))
+                       (equal (ignore-errors (gui-get-selection 'CLIPBOARD))
+                              plain))
             (ecef--send id ecef--cmd-clipboard
                         (list :text plain :paste :false))))))))
 
