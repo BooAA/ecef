@@ -216,6 +216,7 @@ lint: doc/version.texi
 	$(EMACS) -Q --batch --eval '(require (quote checkdoc))' --eval '(let ((bad 0)) (dolist (f command-line-args-left) (with-current-buffer (find-file-noselect f) (let ((checkdoc-diagnostic-buffer "*Warnings*")) (checkdoc-current-buffer t) (when (get-buffer "*Warnings*") (with-current-buffer "*Warnings*" (when (string-match-p "^[^[:space:]:]+:[0-9]+:" (buffer-string)) (princ (buffer-string)) (setq bad 1)) (let ((inhibit-read-only t)) (erase-buffer))))))) (kill-emacs bad))' $(LISP)
 	$(EMACS) -Q --batch -L lisp -l tests/doc-sync-test.el -f ert-run-tests-batch-and-exit
 	python3 tests/doc-dev-test.py
+	bash scripts/check-public.sh --tree
 
 doc/version.texi: lisp/ecef.el
 	@ver="$$(sed -n 's/^(defconst ecef-version "\([^"]*\)".*/\1/p' lisp/ecef.el | head -n 1)"; \

@@ -109,7 +109,12 @@ BUILTIN_RULES = [
 ]
 
 deny_rules = []
-allow_rules = []
+allow_rules = [
+    # Generic documentation / test-fixture placeholder home paths.
+    re.compile(r"/(?:home|Users)/(?:user|you|alice|bob|example)/"),
+    # Issue severity wording (e.g. "P0/P1" or "P0 and actionable P1"), not phase codes.
+    re.compile(r"\bP0\b.{0,20}\bP1\b"),
+]
 
 if denylist_path:
     with open(denylist_path, "r", encoding="utf-8") as fh:
@@ -127,8 +132,13 @@ if denylist_path:
                     )
                     sys.exit(2)
             else:
+                scope = "all"
+                pat = line
+                if line.startswith("msg:"):
+                    scope = "msg-or-docs"
+                    pat = line[4:]
                 try:
-                    deny_rules.append((f"denylist:{line}", re.compile(line), "all"))
+                    deny_rules.append((f"denylist:{pat}", re.compile(pat), scope))
                 except re.error as exc:
                     sys.stderr.write(
                         f"check-public: invalid denylist regex at {denylist_path}:{lineno}: {exc}\n"
