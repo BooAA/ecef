@@ -12,6 +12,7 @@
 /tests/xsettings-provider
 /tests/*.d
 /tests/flake-history.jsonl
+/tests/env/cache/
 __pycache__/
 
 # Local benchmark outputs

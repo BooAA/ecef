@@ -128,3 +128,24 @@ OFFICE_ONLYOFFICE_IMAGE := docker.io/onlyoffice/documentserver@sha256:bff1a9fd46
 # image requires external config.js/infra.js (`CPAD_MAIN_DOMAIN`,
 # `CPAD_SANDBOX_DOMAIN`, `httpAddress`) and resets HTTP connections without
 # custom configuration.
+
+# --- Intel iHD VA-API contract test (tests/vaapi/fetch-ihd-debs.sh) --------
+# WHY: tests/vaapi/ihd_contract_test.py exercises real unmodified Intel
+# iHD_drv_video.so + libigdgmm.so.12 inside a mock-i915 ioctl/mmap harness
+# across MTL/ARL/ADL PCI IDs without requiring an Intel GPU or root access.
+# The Debian packages (driver, GmmLib, and libva headers for headless build
+# hosts) are pinned from snapshot.debian.org with SHA-256 verification.
+IHD_SNAPSHOT_URL := https://snapshot.debian.org/archive/debian/20260714T202849Z/pool/main
+IHD_CACHE_DIR := ihd-26.1.6
+IHD_DRIVER_VERSION := 26.1.6+dfsg1-1
+IHD_DRIVER_PATH := i/intel-media-driver
+IHD_DRIVER_DEB := intel-media-va-driver_26.1.6+dfsg1-1_amd64.deb
+IHD_DRIVER_SHA256 := 86916be926fb44c04bd1c901251eccbe38a7c67ab77fdf84fc5c3fec6d8d2edf
+IHD_GMM_VERSION := 22.10.0+ds1-1
+IHD_GMM_PATH := i/intel-gmmlib
+IHD_GMM_DEB := libigdgmm12_22.10.0+ds1-1_amd64.deb
+IHD_GMM_SHA256 := 422640b8ac53f3e15c0927a4a699a2f0fd6d074bf46e3a34aff96589d89bf098
+IHD_LIBVA_DEV_VERSION := 2.24.1-2
+IHD_LIBVA_DEV_PATH := libv/libva
+IHD_LIBVA_DEV_DEB := libva-dev_2.24.1-2_amd64.deb
+IHD_LIBVA_DEV_SHA256 := d42e5b0c45c2011bb64711ed53f9947abbe7d6862853db3c2dd0a52c986f530c
