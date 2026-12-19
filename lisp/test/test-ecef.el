@@ -1842,6 +1842,52 @@
             (should (equal hook-res '("/tmp/ecef-test-out.pdf" t)))
             (should (= (hash-table-count ecef--print-callbacks) 0))))))))
 
+(ert-deftest ecef-test-print-callbacks-cleanup-on-host-down ()
+  "B4: `ecef--handle-host-down' fails and clears all pending `ecef--print-callbacks'."
+  (let ((ecef--print-callbacks (make-hash-table :test 'eql))
+        (ecef--js-callbacks (make-hash-table :test 'eql))
+        (ecef--diag-callbacks (make-hash-table :test 'eql))
+        (ecef--views (make-hash-table :test 'eql))
+        (ecef--ui-drain-timer nil)
+        (results nil))
+    (with-temp-buffer
+      (let ((buf1 (current-buffer)))
+        (with-temp-buffer
+          (let ((buf2 (current-buffer)))
+            (puthash 101 (cons buf1 (lambda (p ok) (push (list 101 p ok) results)))
+                     ecef--print-callbacks)
+            (puthash 102 (cons buf2 (lambda (p ok) (push (list 102 p ok) results)))
+                     ecef--print-callbacks)
+            (ecef--handle-host-down "host died")
+            (should (= (hash-table-count ecef--print-callbacks) 0))
+            (should (= (length results) 2))
+            (should (member '(101 "" nil) results))
+            (should (member '(102 "" nil) results))))))))
+
+(ert-deftest ecef-test-print-callbacks-cleanup-on-kill-buffer ()
+  "B4: `ecef--kill-buffer' fails and removes only that buffer's pending print callbacks."
+  (let ((ecef--print-callbacks (make-hash-table :test 'eql))
+        (ecef--js-callbacks (make-hash-table :test 'eql))
+        (ecef--views (make-hash-table :test 'eql))
+        (ecef--buffers nil)
+        (results nil))
+    (with-temp-buffer
+      (let ((buf1 (current-buffer)))
+        (with-temp-buffer
+          (let ((buf2 (current-buffer)))
+            (puthash 201 (cons buf1 (lambda (p ok) (push (list 201 p ok) results)))
+                     ecef--print-callbacks)
+            (puthash 202 (cons buf2 (lambda (p ok) (push (list 202 p ok) results)))
+                     ecef--print-callbacks)
+            (cl-letf (((symbol-function 'ecef--send) #'ignore)
+                      ((symbol-function 'ecef--remove-hooks) #'ignore))
+              (with-current-buffer buf1
+                (ecef--kill-buffer)))
+            (should (equal results '((201 "" nil))))
+            (should (= (hash-table-count ecef--print-callbacks) 1))
+            (should-not (gethash 201 ecef--print-callbacks))
+            (should (gethash 202 ecef--print-callbacks))))))))
+
 (ert-deftest ecef-test-print-ui-request ()
   "Test `UI_REQUEST' kind=\"print\" prompts and replies cleanly."
   (let ((got-dir nil)

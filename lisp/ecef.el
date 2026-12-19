@@ -408,15 +408,6 @@ Takes effect when `ecef-host' (re)starts, e.g. after \\[ecef-stop]."
         (cons (substring entry 0 eq-pos)
               (substring entry (1+ eq-pos)))))))
 
-(defun ecef--host-process-environment (&optional base-env)
-  "Return `process-environment' with `ecef-host-extra-env' merged in.
-BASE-ENV defaults to `process-environment' and is never mutated in place."
-  (let ((process-environment (copy-sequence (or base-env process-environment))))
-    (dolist (entry ecef-host-extra-env)
-      (when-let* ((kv (ecef--split-env-entry entry)))
-        (setenv (car kv) (cdr kv))))
-    process-environment))
-
 (defun ecef--host-start-args ()
   "Return the argument list for starting `ecef-host'."
   (when ecef-allow-no-sandbox
@@ -1222,8 +1213,7 @@ turned into a search using `ecef-search-url', falling back to
     (when (memq state '(idle failed))
       (setq ecef--host-ready nil
             ecef--gpu-failed-reason nil)
-      (let ((process-environment (ecef--host-process-environment))
-            (args (ecef--host-start-args)))
+      (let ((args (ecef--host-start-args)))
         (unless (ecef-module-start ecef-host-program args)
           (error "Failed to start ecef host: %s" ecef-host-program)))
       (ecef--send-keys))))
@@ -2294,6 +2284,7 @@ See docs/DECISIONS.md; can be dropped if Emacs fixes the XIM `XDestroyIC' /
   (when (eq ecef--focused-buffer (current-buffer))
     (setq ecef--focused-buffer nil))
   (ecef--fail-js-callbacks "view closed" (current-buffer))
+  (ecef--fail-print-callbacks (current-buffer))
   (when (derived-mode-p 'ewm-surface-mode)
     (setq ecef--ewm-insert nil)
     (ecef--ewm-sync-intercept-keys))
@@ -2756,25 +2747,32 @@ Guarantees `ecef--ui-reply' is always sent even on quit or error."
   "Atomically persist `ecef-permission-memory' to `ecef-permission-file'."
   (when (and (stringp ecef-permission-file)
              (not (string-empty-p ecef-permission-file)))
-    (let* ((target (expand-file-name ecef-permission-file))
-           (dir (file-name-directory target)))
-      (unless (file-directory-p dir)
-        (make-directory dir t))
-      (let ((tmp (make-temp-file (expand-file-name ".ecef-permissions-" dir))))
-        (unwind-protect
-            (let ((coding-system-for-write 'utf-8-unix)
-                  (print-length nil)
-                  (print-level nil))
-              (set-file-modes tmp #o600)
-              (with-temp-buffer
-                (insert ";; ecef saved site permissions -*- lisp-data -*-\n")
-                (prin1 ecef-permission-memory (current-buffer))
-                (insert "\n")
-                (write-region (point-min) (point-max) tmp nil 'silent))
-              (set-file-modes tmp #o600)
-              (rename-file tmp target t))
-          (when (file-exists-p tmp)
-            (ignore-errors (delete-file tmp))))))))
+    (condition-case err
+        (let* ((target (expand-file-name ecef-permission-file))
+               (dir (file-name-directory target)))
+          (unless (file-directory-p dir)
+            (make-directory dir t))
+          (let ((tmp (make-temp-file (expand-file-name ".ecef-permissions-" dir))))
+            (unwind-protect
+                (let ((coding-system-for-write 'utf-8-unix)
+                      (print-length nil)
+                      (print-level nil))
+                  (set-file-modes tmp #o600)
+                  (with-temp-buffer
+                    (insert ";; ecef saved site permissions -*- lisp-data -*-\n")
+                    (prin1 ecef-permission-memory (current-buffer))
+                    (insert "\n")
+                    (write-region (point-min) (point-max) tmp nil 'silent))
+                  (set-file-modes tmp #o600)
+                  (rename-file tmp target t))
+              (when (file-exists-p tmp)
+                (ignore-errors (delete-file tmp))))))
+      (error
+       (display-warning
+        'ecef
+        (format "Failed to save permissions to %s: %s"
+                ecef-permission-file (error-message-string err))
+        :warning)))))
 
 (defun ecef--permission-lookup (origin perm)
   "Return cached decision (`allow' or `deny') for ORIGIN and PERM, or nil.
@@ -3448,14 +3446,17 @@ SCHEME is shown in the confirmation prompt."
                               sch url))
         (start-process "ecef-xdg-open" nil "xdg-open" url)))))
 
-(defun ecef--handle-external-scheme (view-id serial _buf data)
-  "Handle an `external_scheme' `UI_REQUEST' DATA for VIEW-ID and SERIAL."
-  (ecef--ui-reply view-id serial nil)
+(defun ecef--handle-external-scheme (_view-id _serial buf data)
+  "Handle an `external_scheme' `UI_REQUEST' DATA for BUF."
   (let ((url (plist-get data :url))
         (scheme (plist-get data :scheme)))
     (when (and (stringp url) (not (string-empty-p url)))
       (ecef--ui-enqueue
-       (lambda () (ecef--open-external-scheme url scheme))))))
+       (lambda ()
+         (ecef--with-ui-focus
+          buf
+          (lambda () (ecef--open-external-scheme url scheme))
+          #'ignore))))))
 
 (defun ecef--handle-ui-request (view-id serial data)
   "Dispatch `UI_REQUEST' DATA for VIEW-ID and SERIAL."
@@ -3661,6 +3662,29 @@ When TARGET-BUF is non-nil, fail only callbacks belonging to TARGET-BUF."
                 (funcall cb nil err))
             (error (message "ecef js callback: %S" cb-err))))))))
 
+(defun ecef--fail-print-callbacks (&optional target-buf)
+  "Fail and remove pending `PRINT_TO_PDF' callbacks for TARGET-BUF (or all if nil)."
+  (when (> (hash-table-count ecef--print-callbacks) 0)
+    (let (serials pending)
+      (maphash (lambda (serial entry)
+                 (when (or (null target-buf) (eq (car entry) target-buf))
+                   (push serial serials)
+                   (push entry pending)))
+               ecef--print-callbacks)
+      (if (null target-buf)
+          (clrhash ecef--print-callbacks)
+        (dolist (serial serials)
+          (remhash serial ecef--print-callbacks)))
+      (dolist (entry (nreverse pending))
+        (let ((buf (car entry))
+              (cb (cdr entry)))
+          (condition-case cb-err
+              (if (buffer-live-p buf)
+                  (with-current-buffer buf
+                    (funcall cb "" nil))
+                (funcall cb "" nil))
+            (error (message "ecef print callback: %S" cb-err))))))))
+
 (defun ecef--handle-host-down (err)
   "Reset host/view state and fail pending JS callbacks with ERR."
   (when (timerp ecef--ui-drain-timer)
@@ -3685,7 +3709,8 @@ When TARGET-BUF is non-nil, fail only callbacks belonging to TARGET-BUF."
   (setq ecef--focused-buffer nil
         ecef--last-diag nil)
   (clrhash ecef--diag-callbacks)
-  (ecef--fail-js-callbacks err))
+  (ecef--fail-js-callbacks err)
+  (ecef--fail-print-callbacks))
 
 (defun ecef--recreate-views ()
   "Recreate all live views on a freshly restarted host."
@@ -4060,6 +4085,17 @@ Strips HTML tags and uninterpolated `$1'-style placeholders."
                 (ecef--update-placeholder "Renderer crashed (press r to reload).")
                 (message "ecef: renderer %s repeatedly" status)))))))))))
 
+(defvar-local ecef--console-line-count 0
+  "Number of lines currently in `*ecef-console*' for O(1) trimming.")
+
+(defun ecef--count-newlines (str)
+  "Return the number of newline characters in STR."
+  (let ((i 0) (n 0))
+    (while (setq i (string-search "\n" str i))
+      (setq n (1+ n)
+            i (1+ i)))
+    n))
+
 (defun ecef--handle-console (buf data)
   "Append a formatted console message DATA from BUF to `*ecef-console*'."
   (let* ((lvl (upcase (or (plist-get data :level) "info")))
@@ -4077,15 +4113,21 @@ Strips HTML tags and uninterpolated `$1'-style placeholders."
         (special-mode))
       (let ((inhibit-read-only t)
             (at-end (= (point) (point-max))))
+        (when (= (point-min) (point-max))
+          (setq ecef--console-line-count 0))
         (save-excursion
           (goto-char (point-max))
           (insert entry)
+          (setq ecef--console-line-count
+                (+ ecef--console-line-count (ecef--count-newlines entry)))
           (when (and (integerp ecef-console-max-lines) (> ecef-console-max-lines 0))
-            (let ((excess (- (line-number-at-pos (point-max)) 1 ecef-console-max-lines)))
+            (let ((excess (- ecef--console-line-count ecef-console-max-lines)))
               (when (> excess 0)
                 (goto-char (point-min))
                 (forward-line excess)
-                (delete-region (point-min) (point))))))
+                (delete-region (point-min) (point))
+                (setq ecef--console-line-count
+                      (max 0 (- ecef--console-line-count excess)))))))
         (when at-end
           (goto-char (point-max)))))))
 

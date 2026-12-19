@@ -294,5 +294,39 @@ where only `ecef-page-mode-map' is active)."
     (when (get-buffer "*ecef-console*")
       (kill-buffer "*ecef-console*"))))
 
+(ert-deftest ecef-test-parity-console-o1-line-count ()
+  "S1: `ecef--handle-console' trims at `ecef-console-max-lines' without `line-number-at-pos'."
+  (when (get-buffer "*ecef-console*")
+    (kill-buffer "*ecef-console*"))
+  (unwind-protect
+      (let ((ecef-console-max-lines 3))
+        (with-temp-buffer
+          (rename-buffer "*ecef: o1*" t)
+          (cl-letf (((symbol-function 'line-number-at-pos)
+                     (lambda (&rest _args)
+                       (error "line-number-at-pos must not be called"))))
+            (ecef--handle-console (current-buffer)
+                                  '(:level "info" :message "L1" :source "a.js" :line 1))
+            (ecef--handle-console (current-buffer)
+                                  '(:level "info" :message "L2\nL2b" :source "a.js" :line 2))
+            (ecef--handle-console (current-buffer)
+                                  '(:level "info" :message "L3" :source "a.js" :line 3))
+            (with-current-buffer "*ecef-console*"
+              (should (= ecef--console-line-count 3))
+              (should-not (string-match-p "L1" (buffer-string)))
+              (should (string-match-p "L2" (buffer-string)))
+              (should (string-match-p "L2b" (buffer-string)))
+              (should (string-match-p "L3" (buffer-string)))
+              ;; Erasing the buffer resets the line counter on next append.
+              (let ((inhibit-read-only t))
+                (erase-buffer)))
+            (ecef--handle-console (current-buffer)
+                                  '(:level "info" :message "L4" :source "a.js" :line 4))
+            (with-current-buffer "*ecef-console*"
+              (should (= ecef--console-line-count 1))
+              (should (string-match-p "L4" (buffer-string)))))))
+    (when (get-buffer "*ecef-console*")
+      (kill-buffer "*ecef-console*"))))
+
 (provide 'test-ecef-parity)
 ;;; test-ecef-parity.el ends here
