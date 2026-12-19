@@ -55,6 +55,9 @@ sys.path.insert(0, str(ECEF_ROOT / "tests"))
 from gpu_x import GpuX, validate_display  # noqa: E402
 import video_pixels  # noqa: E402
 
+sys.path.insert(0, str(ECEF_ROOT / "tests" / "vaapi"))
+import stripe_detector  # noqa: E402
+
 sys.path.insert(0, str(HERE))
 from fixtures import FixtureServer, write_fixtures  # noqa: E402
 import slos  # noqa: E402
@@ -319,7 +322,8 @@ class CujSession:
         self.tag = f"cuj-{engine}-{os.getpid()}-{int(time.time())}"
         self.env = os.environ.copy()
         self.env["DISPLAY"] = disp
-        self.env.pop("WAYLAND_DISPLAY", None)
+        if not os.environ.get("ECEF_TEST_KEEP_WAYLAND"):
+            self.env.pop("WAYLAND_DISPLAY", None)
         self.env.pop("SESSION_MANAGER", None)
         self.env["CUJ_TAG"] = self.tag
         self.env["CUJ_ECEF_ROOT"] = str(ECEF_ROOT)
@@ -951,6 +955,25 @@ def _hint_label_for(sess: CujSession, selector: str) -> str:
         if isinstance(lbl, str) and lbl:
             return lbl
     return ""
+
+
+def _informational_stripe_check(sess: "CujSession", work_dir: Path, tag: str) -> str:
+    """Capture view pixels and run stripe_detector purely informationally for live sites."""
+    try:
+        vx, vy, vw, vh = sess.view_rect()
+        if vw < 64 or vh < 36:
+            return "stripes=unavailable(small-view)"
+        shot = work_dir / f"{tag}-stripes.png"
+        if not capture_region_png(sess.disp, shot, (vx, vy, vw, vh)):
+            return "stripes=unavailable(capture-failed)"
+        res = stripe_detector.analyze_file(shot)
+        return (
+            f"stripes=(ok={res.get('ok')} corr={res.get('adj_row_corr')} "
+            f"h_ratio={res.get('horiz_period_ratio')} v_ratio={res.get('vert_period_ratio')} "
+            f"diag={res.get('diag_stride_gain')})"
+        )
+    except Exception as exc:
+        return f"stripes=err({exc})"
 
 
 def run_cuj(name: str, sess: CujSession, base: str, work_dir: Path, audio: IsolatedAudio) -> tuple[bool, str]:
@@ -1651,8 +1674,20 @@ def run_cuj(name: str, sess: CujSession, base: str, work_dir: Path, audio: Isola
         time.sleep(2.5)
         t2 = sess.js("(function(){ var v=document.querySelector('#movie_player video, video'); return v ? v.currentTime : -1; })()") or -1
         blurs = sess.js("window.__ytBlurs") or 0
+        stripe_info = _informational_stripe_check(sess, work_dir, "youtube_live")
         ok = (t2 > t1 and t2 > 0.2) and (blurs <= 2)
-        return ok, f"search={clicked_search} res={clicked_res} t1={t1} t2={t2} blurs={blurs}"
+        return ok, f"search={clicked_search} res={clicked_res} t1={t1} t2={t2} blurs={blurs} {stripe_info}"
+
+    if name == "bilibili_live":
+        bili_url = os.environ.get("ECEF_TEST_BILIBILI_URL") or "https://www.bilibili.com/video/BV1GJ411x7h7"
+        sess.open_url(bili_url, timeout=25.0)
+        time.sleep(4.0)
+        t1 = sess.js("(function(){ var v=document.querySelector('video'); return v ? v.currentTime : -1; })()") or -1
+        time.sleep(2.5)
+        t2 = sess.js("(function(){ var v=document.querySelector('video'); return v ? v.currentTime : -1; })()") or -1
+        stripe_info = _informational_stripe_check(sess, work_dir, "bilibili_live")
+        ok = (t2 > t1 and t2 > 0.2)
+        return ok, f"t1={t1} t2={t2} {stripe_info}"
 
     if name == "meet_live":
         ff = None

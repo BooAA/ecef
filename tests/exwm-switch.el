@@ -69,7 +69,7 @@
 
 (ecef-test-deftest
   (if (not (ecef-test-exwm--load))
-      (ecef-test-report "exwm-skip" t "EXWM not installed")
+      (ecef-test-skip "exwm-switch" "EXWM not installed")
     (when (fboundp 'exwm-wm-mode)
       (exwm-wm-mode 1))
     (setq ecef-embed-mode 'toplevel)

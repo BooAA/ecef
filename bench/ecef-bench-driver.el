@@ -22,6 +22,7 @@
 ;; Replies with "OK ...\n" or "ERR <msg>\n".
 
 (require 'cl-lib)
+(require 'json)
 (require 'seq)
 (require 'ecef)
 
@@ -247,6 +248,35 @@
                                 (if (plist-get hi :hw_accel) "yes" "no")
                                 (if (plist-get hi :vaapi_requested) "yes" "no"))))
              (ecef-bench--send (format "OK %s" pipe))))
+          ("DIAG"
+           (if (not (fboundp 'ecef--request-diag))
+               (ecef-bench--send "ERR ecef--request-diag unavailable")
+             (let ((diag nil)
+                   (deadline (+ (float-time) 10.0)))
+               (when ecef--host-ready
+                 (ecef--request-diag (lambda (d) (setq diag d)))
+                 (while (and (null diag) (< (float-time) deadline))
+                   (accept-process-output nil 0.05)
+                   (sit-for 0.01)))
+               (let* ((va (and (listp diag) (plist-get diag :vaapi)))
+                      (fb (and (fboundp 'ecef--hw-decode-status-from-log)
+                               (ecef--hw-decode-status-from-log)))
+                      (fb-va (and (listp fb) (plist-get fb :vaapi)))
+                      (path (or (and (listp va) (plist-get va :decode_path))
+                                (and (listp fb-va) (plist-get fb-va :decode_path))
+                                ""))
+                      (mod (or (and (listp va) (plist-get va :vpp_modifier))
+                               (and (listp fb-va) (plist-get fb-va :vpp_modifier))
+                               ""))
+                      (reason (or (and (listp va) (plist-get va :hw_decode_disabled_reason))
+                                  (and (listp fb-va) (plist-get fb-va :hw_decode_disabled_reason))
+                                  "")))
+                 (ecef-bench--send
+                  (format "OK %s"
+                          (json-encode
+                           `((hw_decode_path . ,path)
+                             (vpp_modifier . ,mod)
+                             (hw_decode_disabled_reason . ,reason)))))))))
           ("STALL_START"
            (when (timerp ecef-bench--stall-timer)
              (cancel-timer ecef-bench--stall-timer))

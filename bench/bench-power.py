@@ -666,7 +666,7 @@ class EcefPowerDriver:
         self.srv_sock.settimeout(30.0)
         ctrl_port = self.srv_sock.getsockname()[1]
 
-        for sub in ("data", "cache", "config"):
+        for sub in ("data", "cache", "config", "state"):
             os.makedirs(os.path.join(self.xdg_dir, sub), exist_ok=True)
 
         env = os.environ.copy()
@@ -679,6 +679,7 @@ class EcefPowerDriver:
         env["XDG_DATA_HOME"] = os.path.join(self.xdg_dir, "data")
         env["XDG_CACHE_HOME"] = os.path.join(self.xdg_dir, "cache")
         env["XDG_CONFIG_HOME"] = os.path.join(self.xdg_dir, "config")
+        env["XDG_STATE_HOME"] = os.path.join(self.xdg_dir, "state")
         env.update(self.extra_env)
 
         driver_el = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ecef-bench-driver.el")
@@ -766,10 +767,83 @@ def percentile(vals: list, p: float):
     return s[idx]
 
 
+def _merge_vaapi_log_flags(env: dict) -> dict:
+    out = dict(env)
+    cur = out.get("ECEF_CHROMIUM_FLAGS") or os.environ.get("ECEF_CHROMIUM_FLAGS", "")
+    extras = []
+    if not re.search(r"--enable-logging(?:=|\b)", cur):
+        extras.append("--enable-logging=stderr")
+    if "--vmodule=" not in cur:
+        extras.append("--vmodule=vaapi_video_decoder=2,video_decoder_pipeline=2,vaapi_wrapper=1")
+    if extras:
+        out["ECEF_CHROMIUM_FLAGS"] = " ".join(p for p in [cur.strip(), *extras] if p)
+    return out
+
+
+def _parse_host_log_decode_state(host_log_path: str) -> dict:
+    txt = _read_text(host_log_path)
+    if not txt:
+        return {}
+    blocks = txt.split("==== ecef-host ")
+    session = blocks[-1] if len(blocks) > 1 else txt
+    disabled = ""
+    path = ""
+    mod = ""
+    for line in session.splitlines():
+        m_dis = re.search(r"(hw decode disabled:[^\r\n]*)", line)
+        if m_dis:
+            disabled = m_dis.group(1).strip()
+            path = "sw-fallback"
+            m_mod = re.search(r"(0x[0-9a-fA-F]+)", disabled)
+            if m_mod:
+                mod = m_mod.group(1).lower()
+        elif ("VPP output layout safe for X11 import" in line or
+              "VPP output layout native" in line or
+              ("ecef-vaapi:" in line and "modifier 0x" in line)):
+            m_mod = re.search(r"(0x[0-9a-fA-F]+)", line)
+            if m_mod:
+                mod = m_mod.group(1).lower()
+                if not disabled:
+                    if re.fullmatch(r"0x0+", mod):
+                        path = "hw + LINEAR"
+                    elif re.fullmatch(r"0x0*ffffffffffffff", mod):
+                        path = "hw + implicit"
+                    else:
+                        path = f"hw + {mod}"
+    return {
+        "hw_decode_path": path,
+        "vpp_modifier": mod,
+        "hw_decode_disabled_reason": disabled,
+    }
+
+
+def _verify_hw_decode_diag(drv: EcefPowerDriver, mode_name: str) -> dict:
+    diag = json.loads(drv.cmd("DIAG"))
+    if not diag.get("hw_decode_path"):
+        fb = _parse_host_log_decode_state(os.path.join(drv.xdg_dir, "state", "ecef", "host.log"))
+        for k in ("hw_decode_path", "vpp_modifier", "hw_decode_disabled_reason"):
+            if not diag.get(k) and fb.get(k):
+                diag[k] = fb[k]
+    path = (diag.get("hw_decode_path") or "").strip()
+    reason = (diag.get("hw_decode_disabled_reason") or "").strip()
+    mod = (diag.get("vpp_modifier") or "").strip()
+    if mode_name == "gpu":
+        valid_hw = path in ("hw + LINEAR", "hw + implicit") or path.startswith("hw + 0x")
+        valid_sw = path == "sw-fallback" and bool(reason)
+        if not (valid_hw or valid_sw):
+            raise RuntimeError(
+                f"GPU hardware-video-decode check failed: hw_decode_path={path!r} "
+                f"vpp_modifier={mod!r} hw_decode_disabled_reason={reason!r} "
+                "(expected 'hw + LINEAR', 'hw + implicit', 'hw + 0x...', or 'sw-fallback' with non-empty reason)"
+            )
+    return diag
+
+
 def run_mode(mode_name: str, extra_env: dict, run_idx: int, args, disp_info: dict,
              xserver_pid: int, srv: PowerHTTPServer, sensors: dict, out_dir: str) -> dict:
+    run_env = _merge_vaapi_log_flags(extra_env) if mode_name == "gpu" else extra_env
     drv = EcefPowerDriver(args.emacs, args.ecef_dir, args.display, out_dir,
-                         mode_name, run_idx, extra_env)
+                         mode_name, run_idx, run_env)
     drv.start()
     try:
         base = f"http://127.0.0.1:{srv.port}"
@@ -833,7 +907,8 @@ def run_mode(mode_name: str, extra_env: dict, run_idx: int, args, disp_info: dic
 
             sample.update(frame_info)
             results[wname] = sample
-        return {"pipeline": pipeline, "workloads": results}
+        diag = _verify_hw_decode_diag(drv, mode_name)
+        return {"pipeline": pipeline, "diag": diag, "workloads": results}
     finally:
         drv.stop()
 
@@ -887,8 +962,8 @@ def print_table(gpu_med: dict, sw_med: dict, meta: dict):
           f"Display: {meta['display']} ({meta['display_kind']}, {meta['screen']})")
     print(f"Runs: {meta['runs']} (medians, {meta['duration_s']}s window) | "
           f"RAPL: {meta['rapl_status']}")
-    print(f"GPU+VAAPI pipeline: {meta.get('gpu_pipeline', '?')}")
-    print(f"GPU+SWdec pipeline: {meta.get('swdec_pipeline', '?')}")
+    print(f"GPU+VAAPI pipeline: {meta.get('gpu_pipeline', '?')} | decode={meta.get('gpu_decode_path', '?')} (mod={meta.get('gpu_vpp_modifier') or '?'})")
+    print(f"GPU+SWdec pipeline: {meta.get('swdec_pipeline', '?')} | decode={meta.get('swdec_decode_path', '?')}")
     print()
 
     hdr = (
@@ -1024,6 +1099,10 @@ def main():
             "duration_s": args.duration,
             "gpu_pipeline": gpu_runs[-1]["pipeline"] if gpu_runs else None,
             "swdec_pipeline": sw_runs[-1]["pipeline"] if sw_runs else None,
+            "gpu_decode_path": gpu_runs[-1]["diag"].get("hw_decode_path") if gpu_runs else None,
+            "gpu_vpp_modifier": gpu_runs[-1]["diag"].get("vpp_modifier") if gpu_runs else None,
+            "gpu_hw_decode_disabled_reason": gpu_runs[-1]["diag"].get("hw_decode_disabled_reason") if gpu_runs else None,
+            "swdec_decode_path": sw_runs[-1]["diag"].get("hw_decode_path") if sw_runs else None,
         }
         print_table(gpu_med, sw_med, meta)
         if args.json:

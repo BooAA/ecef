@@ -31,6 +31,7 @@ import os
 import shutil
 import socketserver
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -38,6 +39,11 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 import gpu_x
+
+_VAAPI_DIR = Path(__file__).resolve().parent / "vaapi"
+if str(_VAAPI_DIR) not in sys.path:
+    sys.path.insert(0, str(_VAAPI_DIR))
+import stripe_detector  # noqa: E402
 
 # Expected quadrant colors (sRGB)
 QUAD_COLORS = {
@@ -239,8 +245,9 @@ def verify_image(
     rect: tuple[int, int, int, int] | None = None,
     color_tol: float = 40.0,
     max_std: float = 22.0,
+    reference_path: str | None = None,
 ) -> dict:
-    """Verify quadrant RGB means, interior uniformity (stddev), and 8-bit barcode."""
+    """Verify quadrant RGB means, interior uniformity (stddev), 8-bit barcode, and stripe freedom."""
     img = Image.open(image_path).convert("RGB")
     if rect is not None:
         rx, ry, rw, rh = rect
@@ -300,12 +307,23 @@ def verify_image(
     if barcode_val == 0:
         failures.append("barcode decoded to 0 (expected non-zero frame code)")
 
+    ref_img = None
+    if reference_path:
+        ref_img = Image.open(reference_path).convert("RGB")
+        if rect is not None:
+            rx, ry, rw, rh = rect
+            ref_img = ref_img.crop((rx, ry, rx + rw, ry + rh))
+    stripes = stripe_detector.detect_stripes(img, reference=ref_img)
+    if not stripes["ok"]:
+        failures.append(f"stripe corruption: {'; '.join(stripes['reasons'])}")
+
     return {
         "ok": len(failures) == 0,
         "size": [w, h],
         "quads": quads,
         "barcode": barcode_val,
         "bit_lumas": bit_lumas,
+        "stripes": stripes,
         "failures": failures,
     }
 
@@ -480,6 +498,7 @@ def main() -> int:
 
     p_ver = sub.add_parser("verify", help="Verify a PNG screenshot or canvas capture")
     p_ver.add_argument("--image", required=True)
+    p_ver.add_argument("--reference", default="", help="Optional software-decoded reference PNG")
     p_ver.add_argument("--rect", default="", help="Optional crop X,Y,W,H")
     p_ver.add_argument("--color-tol", type=float, default=40.0)
     p_ver.add_argument("--max-std", type=float, default=22.0)
@@ -520,7 +539,10 @@ def main() -> int:
                 print(json.dumps({"ok": False, "error": f"bad --rect: {args.rect}"}))
                 return 2
             rect = (parts[0], parts[1], parts[2], parts[3])
-        res = verify_image(args.image, rect=rect, color_tol=args.color_tol, max_std=args.max_std)
+        res = verify_image(
+            args.image, rect=rect, color_tol=args.color_tol, max_std=args.max_std,
+            reference_path=args.reference or None,
+        )
         print(json.dumps(res))
         return 0 if res["ok"] else 1
 

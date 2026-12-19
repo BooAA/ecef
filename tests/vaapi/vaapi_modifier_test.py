@@ -12,13 +12,13 @@ this test asserts the allocation itself, on every GPU.
 
 It plays a 1920x1080 H.264 clip in ecef-host with hardware decode enabled
 (--hw-video-decode) and Chromium logging into the host log, then checks that
-VaapiVideoDecoder ran and the patched VaapiWrapper created LINEAR VPP output
-surfaces ("VPP output: N LINEAR WxH surfaces").  Verdicts: LINEAR;
-FALLBACK-SAFE (driver rejected LINEAR but exported an implicit layout, or the
-patch's safety net disabled hardware decode); GARBAGE (never acceptable).
+VaapiVideoDecoder ran and exported a safe VPP output modifier
+("VPP output layout safe for X11 import (modifier 0x...)").  Verdicts: LINEAR;
+FALLBACK-SAFE (driver exported an implicit layout, or the patch's safety net
+disabled hardware decode); GARBAGE (never acceptable).
 A second run forces an explicit tiled modifier (ECEF_VAAPI_TEST_FAKE_MODIFIER)
 and asserts the safety net: software fallback, video plays, and
-ECEF_EVT_DIAG reports "hw_decode_disabled".
+ECEF_EVT_DIAG reports `vaapi.hw_decode_disabled_reason`.
 
 Exit 0 = pass, 1 = fail, 77 = skipped (no VA-API driver / no H.264 encoder).
 
@@ -47,12 +47,63 @@ import test_host as th  # noqa: E402
 PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>v</title></head>
 <body style="margin:0;background:#000">
 <video id="v" src="clip.mp4" muted loop playsinline style="width:960px;height:540px"></video>
+<canvas id="c" width="320" height="180" style="display:none"></canvas>
+<script>
+window.__checkPixels = function() {
+  const v = document.getElementById('v');
+  const c = document.getElementById('c');
+  const ctx = c.getContext('2d', {willReadFrequently: true});
+  if (!v || v.videoWidth <= 0 || v.videoHeight <= 0) {
+    return {ok: false, reason: 'no_video_dims'};
+  }
+  ctx.drawImage(v, 0, 0, c.width, c.height);
+  const d = ctx.getImageData(0, 0, c.width, c.height).data;
+  function samplePatch(cx, cy) {
+    let rSum = 0, gSum = 0, bSum = 0, n = 0;
+    let rMin = 255, rMax = 0, gMin = 255, gMax = 0, bMin = 255, bMax = 0;
+    for (let y = cy - 12; y <= cy + 12; y += 2) {
+      for (let x = cx - 12; x <= cx + 12; x += 2) {
+        const i = (y * c.width + x) * 4;
+        const r = d[i], g = d[i+1], b = d[i+2];
+        rSum += r; gSum += g; bSum += b; n++;
+        if (r < rMin) rMin = r; if (r > rMax) rMax = r;
+        if (g < gMin) gMin = g; if (g > gMax) gMax = g;
+        if (b < bMin) bMin = b; if (b > bMax) bMax = b;
+      }
+    }
+    return {
+      r: Math.round(rSum / n), g: Math.round(gSum / n), b: Math.round(bSum / n),
+      spread: Math.max(rMax - rMin, gMax - gMin, bMax - bMin)
+    };
+  }
+  const tl = samplePatch(80, 45);
+  const tr = samplePatch(240, 45);
+  const bl = samplePatch(80, 135);
+  const br = samplePatch(240, 135);
+  const colorOk = (
+    tl.r > 180 && tl.g < 80 && tl.b < 80 &&
+    tr.r < 80 && tr.g > 180 && tr.b < 80 &&
+    bl.r < 80 && bl.g < 80 && bl.b > 180 &&
+    br.r > 180 && br.g > 180 && br.b < 80
+  );
+  const maxSpread = Math.max(tl.spread, tr.spread, bl.spread, br.spread);
+  const stripeOk = maxSpread < 40;
+  return {ok: colorOk && stripeOk, colorOk, stripeOk, maxSpread, tl, tr, bl, br};
+};
+</script>
 </body></html>"""
 
 
 def make_clip(path):
-    r = subprocess.run(["ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-f", "lavfi",
-                        "-i", "testsrc2=size=1920x1080:rate=30:duration=6", "-c:v", "libx264",
+    fc = (
+        "color=c=red:s=960x540:r=30:d=6[tl];"
+        "color=c=lime:s=960x540:r=30:d=6[tr];"
+        "color=c=blue:s=960x540:r=30:d=6[bl];"
+        "color=c=yellow:s=960x540:r=30:d=6[br];"
+        "[tl][tr]hstack[top];[bl][br]hstack[bot];[top][bot]vstack"
+    )
+    r = subprocess.run(["ffmpeg", "-nostdin", "-y", "-loglevel", "error",
+                        "-filter_complex", fc, "-c:v", "libx264",
                         "-profile:v", "high", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
                         path], capture_output=True, text=True)
     return r.returncode == 0
@@ -65,12 +116,6 @@ def play_once(args, tmp, url, fake_modifier):
              "--enable-logging=stderr "
              "--vmodule=vaapi_video_decoder=2,video_decoder_pipeline=2,vaapi_wrapper=1")
     extra_args = ["--hw-video-decode", "--log-file=" + hostlog]
-    if fake_modifier == "DISABLE_HWDEC":
-        flags = ("--disable-software-rasterizer --disable-accelerated-video-decode "
-                 "--disable-features=AcceleratedVideoDecodeLinuxGL "
-                 "--enable-logging=stderr "
-                 "--vmodule=vaapi_video_decoder=2,video_decoder_pipeline=2,vaapi_wrapper=1")
-        extra_args = ["--log-file=" + hostlog]
     env = {"ECEF_CHROMIUM_FLAGS": flags,
            "ECEF_VAAPI_TEST_FAKE_MODIFIER": fake_modifier or ""}
     cl = th.HostClient(args.host, args.display, extra_args=extra_args, extra_env=env)
@@ -79,7 +124,7 @@ def play_once(args, tmp, url, fake_modifier):
         cl.send(th.ECEF_MSG_HELLO, 0, {"version": 1}, serial=1)
         hello = cl.wait_event(lambda e: e[0] == th.ECEF_MSG_HELLO_REPLY)[4]
         res["backend"] = hello.get("backend", "")
-        if fake_modifier != "DISABLE_HWDEC" and not hello.get("vaapi_requested"):
+        if not hello.get("vaapi_requested"):
             return {"skip": f"hardware decode not requested by this host build: {hello}"}
         cl.send(th.ECEF_CMD_CREATE_VIEW, 1, {"url": url, "toplevel": True})
         cl.wait_event(lambda e: e[0] == th.ECEF_EVT_LOAD_STATE and e[2] == 1
@@ -90,7 +135,8 @@ def play_once(args, tmp, url, fake_modifier):
         cl.send(th.ECEF_CMD_EXEC_JS, 1, {"code": (
             "(()=>{const v=document.getElementById('v');const q=v.getVideoPlaybackQuality();"
             "return JSON.stringify({t:v.currentTime,w:v.videoWidth,h:v.videoHeight,"
-            "frames:q.totalVideoFrames,dropped:q.droppedVideoFrames});})()"),
+            "frames:q.totalVideoFrames,dropped:q.droppedVideoFrames,"
+            "pixels:window.__checkPixels()});})()"),
             "world": 0}, serial=11)
         r = cl.wait_event(lambda e: e[0] == th.ECEF_EVT_JS_RESULT and e[3] == 11)[4]
         res["play"] = json.loads(r.get("value") or "{}")
@@ -98,7 +144,10 @@ def play_once(args, tmp, url, fake_modifier):
         res["va_libs"] = sorted(set(re.findall(r"/(libva[\w.-]*\.so[\w.]*|[\w.-]*drv_video[\w.-]*)", maps)))
         cl.send(th.ECEF_CMD_DIAG, 0, {}, serial=12)
         diag = cl.wait_event(lambda e: e[0] == th.ECEF_EVT_DIAG and e[3] == 12, timeout=15)[4]
-        res["diag_disabled"] = diag.get("hw_decode_disabled", "")
+        va = diag.get("vaapi") or {}
+        res["diag_disabled"] = va.get("hw_decode_disabled_reason", "")
+        res["diag_path"] = va.get("decode_path", "")
+        res["diag_modifier"] = va.get("vpp_modifier", "")
         cl.send(th.ECEF_MSG_SHUTDOWN, 0, {})
         cl.proc.wait(timeout=10)
     finally:
@@ -109,12 +158,14 @@ def play_once(args, tmp, url, fake_modifier):
         return {"skip": f"Chromium did not use VaapiVideoDecoder (no VA-API H.264 decode); play={res.get('play')}"}
     res["processor"] = re.findall(r"ImageProcessor is created: (\w+)", log_text)
     res["import"] = sorted(set(re.findall(r"Native Pixmap Support Type: (\w+)", log_text)))
-    res["linear"] = re.findall(r"VPP output: (\d+) LINEAR (\d+x\d+) surfaces", log_text)
+    res["argb_create"] = re.findall(r"ARGB CreateSurfaces ([^\n]*)", log_text)
     res["rejected"] = re.findall(r"VPP output: LINEAR surfaces rejected \(([^)]*)\)", log_text)
     res["safe"] = re.findall(r"VPP output layout safe for X11 import \(modifier (0x[0-9a-f]+)\)", log_text)
-    res["disabled"] = re.findall(r"ecef: hw decode disabled: ([^\n]*)", log_text)
+    res["native"] = re.findall(r"VPP output layout native \(modifier (0x[0-9a-f]+)\)", log_text)
+    res["disabled"] = re.findall(r"(?:ecef-vaapi|ecef): hw decode disabled: ([^\n]*)", log_text)
     p = res.get("play", {})
     res["played"] = p.get("t", 0) > 1 and p.get("frames", 0) > 0
+    res["pixels_ok"] = bool((p.get("pixels") or {}).get("ok"))
     return res
 
 
@@ -144,24 +195,12 @@ def main():
             if real.get("skip"):
                 print("SKIP: " + real["skip"])
                 return 77
-            if real.get("backend") == "cef":
-                sw = play_once(args, tmp, url, "DISABLE_HWDEC")
-                srv.shutdown()
-                ok_real = real["played"] and real["has_vaapi_decoder"]
-                ok_sw = sw["played"] and not sw["has_vaapi_decoder"]
-                print(("[PASS] " if ok_real else "[FAIL] ") +
-                      f"vaapi-cef-hwdec: decoder=VaapiVideoDecoder processor={real['processor']} "
-                      f"play={real['play']}")
-                print(("[PASS] " if ok_sw else "[FAIL] ") +
-                      f"vaapi-cef-sw-fallback: has_vaapi={sw['has_vaapi_decoder']} play={sw['play']}")
-                return 0 if ok_real and ok_sw else 1
             # Safety net: a driver that rejects LINEAR and exports an explicit
             # tiled layout must make the host fall back to software decoding.
             fake = play_once(args, tmp, url, "0x0100000000000009")  # I915_FORMAT_MOD_4_TILED
         srv.shutdown()
-        # Real run classification: LINEAR / FALLBACK-SAFE (implicit layout,
-        # or hw decode turned off) / GARBAGE (unsafe layout still displayed).
-        if real["linear"]:
+        # Real run: require exported LINEAR or implicit-safe VPP modifier and clean decoded pixels.
+        if any(re.fullmatch(r"0x0+", m) for m in real["safe"]):
             verdict = "LINEAR"
         elif real["disabled"]:
             verdict = "FALLBACK-SAFE(software)"
@@ -169,15 +208,23 @@ def main():
             verdict = "FALLBACK-SAFE(implicit)"
         else:
             verdict = "GARBAGE"
-        ok_real = real["played"] and verdict != "GARBAGE"
+        ok_real = (real["played"] and real["pixels_ok"]
+                   and verdict in ("LINEAR", "FALLBACK-SAFE(implicit)")
+                   and real["diag_path"] in ("hw + LINEAR", "hw + implicit"))
         print(("[PASS] " if ok_real else "[FAIL] ") +
               f"vaapi-vpp-output: {verdict} decoder=VaapiVideoDecoder processor={real['processor']} "
-              f"import={real['import']} va_libs={real['va_libs']} play={real['play']} "
-              f"linear={real['linear'][:2]} rejected={real['rejected'][:1]} safe={real['safe'][:1]}")
-        ok_fake = fake["played"] and bool(fake["disabled"]) and bool(fake["diag_disabled"])
+              f"import={real['import']} diag_path={real['diag_path']!r} diag_mod={real['diag_modifier']!r} "
+              f"va_libs={real['va_libs']} pixels_ok={real['pixels_ok']} play={real['play']} "
+              f"argb_create={real['argb_create'][:1]} rejected={real['rejected'][:1]} safe={real['safe'][:1]}")
+        diag_dis_ok = bool(re.search(
+            r"hw decode disabled: non-linear modifier 0x0*100000000000009",
+            fake["diag_disabled"], re.IGNORECASE))
+        ok_fake = (fake["played"] and fake["pixels_ok"] and bool(fake["disabled"])
+                   and diag_dis_ok and fake["diag_path"] == "sw-fallback")
         print(("[PASS] " if ok_fake else "[FAIL] ") +
               f"vaapi-unsafe-layout-falls-back: disabled={fake['disabled'][:1]} "
-              f"diag={fake['diag_disabled']!r} play={fake['play']}")
+              f"diag={fake['diag_disabled']!r} diag_path={fake['diag_path']!r} "
+              f"pixels_ok={fake['pixels_ok']} play={fake['play']}")
         return 0 if ok_real and ok_fake else 1
     finally:
         if not args.keep:

@@ -34,6 +34,9 @@
   (when (boundp 'ecef-hardware-video-decode)
     (setq ecef-hardware-video-decode 'auto))))
 
+(when (bound-and-true-p ecef-hardware-video-decode)
+  (ecef-test-enable-vaapi-logging))
+
 (defvar ecef-vp--script
   (expand-file-name "tests/video_pixels.py"
                     (or (getenv "ECEF_TEST_PROJ")
@@ -293,7 +296,8 @@ window.__sampleCanvas = function() {
                (base-url (format "http://127.0.0.1:%d" (cdr srv)))
                (buf (ecef-test-open (concat base-url "/player.html") 25))
                (vid (buffer-local-value 'ecef--id buf))
-               (xid (buffer-local-value 'ecef--xid buf)))
+               (xid (buffer-local-value 'ecef--xid buf))
+               (played-any nil))
         (ecef-test-await-geom xid (get-buffer-window buf) 8)
         (ecef-test-sleep 0.2)
 
@@ -338,6 +342,7 @@ window.__sampleCanvas = function() {
                     (ecef-test-report (format "video-pixels-%s-x11" clip) nil
                                      (format "skipped due to playback failure mode=%s" ecef-vp--mode)))
                    (t
+                    (setq played-any t)
                     ;; (a) Canvas pixel-correctness check (2 samples to verify temporal progression)
                     (let* ((s1 (ecef-test-js vid "window.__sampleCanvas()" 0))
                            (pe (and (listp st) (eq (plist-get st :powerEfficient) t)))
@@ -374,14 +379,18 @@ window.__sampleCanvas = function() {
                                              (format "X11 capture failed xid=0x%x" xid))
                           (let* ((ver (ecef-test-run-proc
                                        "python3" ecef-vp--script "verify" "--image" shot))
-                                 (vres (ecef-vp--parse-json (or (cdr ver) ""))))
+                                 (vres (ecef-vp--parse-json (or (cdr ver) "")))
+                                 (st-m (and (listp vres) (plist-get vres :stripes))))
                             (ecef-test-report
                              (format "video-pixels-%s-x11" clip)
                              (and (eql (car ver) 0) (listp vres) (eq (plist-get vres :ok) t) mode-ok)
-                             (format "mode=%s path=%s vaapi_req=%s shot=%s bc=%S size=%S fail=%S"
+                             (format "mode=%s path=%s vaapi_req=%s shot=%s bc=%S size=%S stripe_ok=%S corr=%S h_ratio=%S fail=%S"
                                      ecef-vp--mode path-str vaapi-req (file-name-nondirectory shot)
                                      (and (listp vres) (plist-get vres :barcode))
                                      (and (listp vres) (plist-get vres :size))
+                                     (and (listp st-m) (plist-get st-m :ok))
+                                     (and (listp st-m) (plist-get st-m :adj_row_corr))
+                                     (and (listp st-m) (plist-get st-m :horiz_period_ratio))
                                      (and (listp vres) (plist-get vres :failures))))))
 
                         ;; (c) VA-API H.264 seek pixel-correctness check (t=4.0s -> seeked + X11 pixels)
@@ -503,6 +512,10 @@ window.__sampleCanvas = function() {
                 (select-window win1)
                 (delete-other-windows)))))
 
+        (when played-any
+          (iter-yield-from
+           (ecef-test-check-hw-decode-path "video-pixels-decode-path" vid)))
+
         ;; HiDPI 2x (ecef-scale-factor = 2.0) H.264 video region check in full auto mode.
         (when (and (not (getenv "ECEF_VIDEO_PIXELS_QUICK"))
                    (equal ecef-vp--mode "auto")
@@ -556,7 +569,9 @@ window.__sampleCanvas = function() {
                                    dpr path-str bc1 bc2
                                    (and (listp vres) (plist-get vres :barcode))
                                    (and (listp vres) (plist-get vres :size))
-                                   (and (listp vres) (plist-get vres :failures)))))))))
+                                   (and (listp vres) (plist-get vres :failures))))
+                          (iter-yield-from
+                           (ecef-test-check-hw-decode-path "video-pixels-hidpi-2x-decode-path" hvid)))))))
               (setq ecef-scale-factor orig-scale))))
 
         (when (process-live-p (car srv))

@@ -93,6 +93,7 @@ TIER1 = [
     "hover",
     "keyboard-coverage",
     "hwdec-mse",
+    "vaapi-modifier",
     "ime-spot",
     "ime-hang",
     "daily-driver",
@@ -174,7 +175,6 @@ TIER2 = [
     "ime-hang@exwm",
     "ime-restart@exwm",
     "video-pixels-matrix",
-    "vaapi-modifier",
     "hwdec-mse@xfwm4",
     "hwdec-mse@exwm",
     "goldens",
@@ -415,7 +415,6 @@ SERIAL_SUITES: set[str] = {
     "ime-hang@exwm",
     "ime-restart@exwm",
     "video-pixels-matrix",
-    "vaapi-modifier",
     "hwdec-mse@xfwm4",
     "hwdec-mse@exwm",
     "goldens",
@@ -776,16 +775,22 @@ def run_one(
 
     if exit_code_only:
         text = log_path.read_text(errors="replace")
+        log_skips = [
+            l.strip() for l in text.splitlines()
+            if l.strip().startswith("[SKIP]") or l.strip().startswith("SKIP ") or l.strip().startswith("SKIP:")
+        ]
         if rc == 77:
             skip_line = next((l for l in text.splitlines() if "SKIP" in l), "skipped (rc=77)")
             passes, nfail, fail_lines, quar_lines, nquar = 0, 0, [], [], 0
             skipped, skip_reason, ok = True, skip_line.strip(), True
+            skip_lines = log_skips or [skip_line.strip()]
         else:
             pass_cnt = sum(1 for l in text.splitlines() if l.strip().startswith("[PASS]"))
             passes = pass_cnt if pass_cnt > 0 else (1 if rc == 0 else 0)
             fail_lines = [] if rc == 0 else [f"FAIL {suite_spec} exit status {rc} (see {log_path})"]
             quar_lines, nfail, nquar = [], len(fail_lines), 0
             skipped, skip_reason, ok = False, "", (rc == 0)
+            skip_lines = log_skips
     else:
         passes, _raw_nfail, raw_fail_lines, skip_lines = count_results(out_dir, result_name)
         fail_lines, quar_lines = split_quarantined(suite, raw_fail_lines, quarantine or {})
@@ -803,6 +808,7 @@ def run_one(
         "ok": ok,
         "skipped": skipped,
         "skip_reason": skip_reason,
+        "skip_lines": skip_lines,
         "live_net": suite in LIVE_NET_SUITES,
         "passes": passes,
         "fails": nfail,
@@ -889,6 +895,8 @@ def append_flake_history(path: Path, results: list[dict]) -> None:
                 "quarantined": r["quarantined"],
                 "flaky_checks": r["flaky_checks"],
                 "dur": round(r["dur"], 2),
+                "skip_reason": r.get("skip_reason", ""),
+                "skip_lines": r.get("skip_lines", []),
                 "retry_fail_lines": r["retry_fail_lines"],
                 "quarantined_lines": r["quarantined_lines"],
             }

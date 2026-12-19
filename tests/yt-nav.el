@@ -174,6 +174,8 @@ swaps MediaSource mid-play()) are logged for diagnostics without failing."
   (when yn-expect
     (setq ecef-autoplay (intern yn-expect))
     (setq yn-n 0))
+  (when (and (not yn-expect) (bound-and-true-p ecef-hardware-video-decode))
+    (ecef-test-enable-vaapi-logging))
   (let* ((buf (ecef-test-open "about:blank" 25)) st (start-id nil))
     (setq yn-buf buf yn-id (buffer-local-value 'ecef--id buf))
     (delete-other-windows)
@@ -248,7 +250,69 @@ swaps MediaSource mid-play()) are logged for diagnostics without failing."
         (let ((r (iter-yield-from (yn-wait-playing cur 40))))
           (ecef-test-report "yn-reload-playback" (car r) (format "%s st=%S" (nth 2 r) (nth 1 r)))
           (iter-yield-from (yn-check-autoplay-rejections "reload"))
-          (unless (car r) (ecef-test-screenshot "reload-stuck") (iter-yield-from (yn-dump "reload"))))))
+          (unless (car r) (ecef-test-screenshot "reload-stuck") (iter-yield-from (yn-dump "reload"))))
+        (let* ((_ (ecef-test-js
+                   yn-id
+                   "(function(){
+                      window.__ynCodec = {done:false, codec:'', mime:'', pe:'unknown'};
+                      var p = document.querySelector('#movie_player');
+                      var v = document.querySelector('#movie_player video');
+                      var raw = '';
+                      try {
+                        var s = p && p.getStatsForNerds ? p.getStatsForNerds() : null;
+                        raw = (s && (s.codecs || s.mimeType)) ? String(s.codecs || s.mimeType) : '';
+                      } catch (e) {}
+                      var vc = raw.split('/')[0].trim();
+                      if (vc.indexOf('(') >= 0) vc = vc.slice(0, vc.indexOf('(')).trim();
+                      var container = (vc.indexOf('avc') === 0 || vc.indexOf('hev') === 0 || vc.indexOf('hvc') === 0)
+                        ? 'video/mp4' : 'video/webm';
+                      var mime = vc ? (container + '; codecs=\"' + vc + '\"') : '';
+                      window.__ynCodec.codec = vc || 'unknown';
+                      window.__ynCodec.mime = mime;
+                      if (!mime || !navigator.mediaCapabilities || !navigator.mediaCapabilities.decodingInfo) {
+                        window.__ynCodec.done = true;
+                        return;
+                      }
+                      navigator.mediaCapabilities.decodingInfo({
+                        type: 'media-source',
+                        video: {
+                          contentType: mime,
+                          width: (v && v.videoWidth) || 1280,
+                          height: (v && v.videoHeight) || 720,
+                          bitrate: 2000000,
+                          framerate: 30
+                        }
+                      }).then(function(info){
+                        window.__ynCodec.pe = (info && info.powerEfficient) ? 'hw' : 'sw';
+                        window.__ynCodec.done = true;
+                      }).catch(function(){
+                        window.__ynCodec.done = true;
+                      });
+                    })()"
+                   0))
+               (_ (ecef-test-await
+                   (eq (ecef-test-js yn-id "window.__ynCodec && window.__ynCodec.done" 0) t)
+                   5))
+               (cinfo (ecef-test-js yn-id "window.__ynCodec" 0))
+               (codec (and (consp cinfo) (plist-get cinfo :codec)))
+               (pe (and (consp cinfo) (plist-get cinfo :pe))))
+          (if (equal pe "sw")
+              ;; GPU has no HW decoder for the served YouTube codec (e.g. VP9/AV1 on Polaris):
+              ;; software decode is expected and must not report an unknown path on HW codecs.
+              (let ((diag nil))
+                (when ecef--host-ready
+                  (ecef--request-diag (lambda (d) (setq diag d)) yn-id)
+                  (ecef-test-await diag 10))
+                (let* ((va (and (listp diag) (plist-get diag :vaapi)))
+                       (path (and (listp va) (plist-get va :decode_path))))
+                  (ecef-test-report
+                   "yn-decode-path"
+                   (or (null path)
+                       (member path '("hw + LINEAR" "hw + implicit" "sw-fallback"))
+                       (and (stringp path) (string-prefix-p "hw + 0x" path)))
+                   (format "sw (no hw decoder for %s on this GPU, powerEfficient=false) decode_path=%S"
+                           (or codec "unknown") path))))
+            (iter-yield-from (ecef-test-check-hw-decode-path "yn-decode-path" yn-id))))))
     (iter-yield-from (yn-dump "final"))
     (ecef-test-run-proc "xdotool" "mousemove" "5" "5")))
 

@@ -62,6 +62,9 @@
   return 1;
 })()")
 
+(when (bound-and-true-p ecef-hardware-video-decode)
+  (ecef-test-enable-vaapi-logging))
+
 (ecef-test-deftest
   (if (not (executable-find "ffmpeg"))
       (ecef-test-skip "hwdec-mse-vp9" "ffmpeg not installed")
@@ -89,23 +92,29 @@
              (and (consp caps) (listp avc1) (listp vp9)
                   (eq (nth 1 vp9) t)
                   (eq (nth 3 vp9) t))
-             (format "[codec supported powerEfficient isTypeSupported]=%S" caps)))
+             (format "[codec supported powerEfficient isTypeSupported]=%S" caps))
 
-          (ecef-test-js vid ecef-test-hw-mse-js 0)
-          (let ((playing
-                 (ecef-test-await
-                  (let ((st (ecef-test-js vid "(() => { const v = document.getElementById('v'); return v ? [v.currentTime, v.videoWidth, v.videoHeight, v.error ? v.error.code : null] : null; })()" 0)))
-                    (and (listp st)
-                         (numberp (nth 0 st))
-                         (> (nth 0 st) 1.0)
-                         (eql (nth 1 st) 640)
-                         (eql (nth 2 st) 360)
-                         (null (nth 3 st))
-                         st))
-                  20)))
-            (ecef-test-report
-             "hwdec-mse-vp9"
-             (not (null playing))
-             (format "state=%S probe=%S" (ecef-test-js vid "window.__mse" 0) playing))))))))
+            (ecef-test-js vid ecef-test-hw-mse-js 0)
+            (let ((playing
+                   (ecef-test-await
+                    (let ((st (ecef-test-js vid "(() => { const v = document.getElementById('v'); return v ? [v.currentTime, v.videoWidth, v.videoHeight, v.error ? v.error.code : null] : null; })()" 0)))
+                      (and (listp st)
+                           (numberp (nth 0 st))
+                           (> (nth 0 st) 1.0)
+                           (eql (nth 1 st) 640)
+                           (eql (nth 2 st) 360)
+                           (null (nth 3 st))
+                           st))
+                    20)))
+              (ecef-test-report
+               "hwdec-mse-vp9"
+               (not (null playing))
+               (format "state=%S probe=%S" (ecef-test-js vid "window.__mse" 0) playing))
+              (if (eq (nth 2 vp9) t)
+                  (iter-yield-from
+                   (ecef-test-check-hw-decode-path "hwdec-mse-decode-path" vid))
+                (ecef-test-skip
+                 "hwdec-mse-decode-path"
+                 "VP9 hardware decode not supported on this GPU (powerEfficient=nil)")))))))))
 
 ;;; hwdec-mse.el ends here

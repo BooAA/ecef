@@ -846,6 +846,24 @@ requestAnimationFrame(f);}
 
 (defvar qa--play-diag nil)
 
+(defun qa-check-stripes (name buf shot-name)
+  "Run informational stripe_detector.py on BUF's view rect inside SHOT-NAME."
+  (ignore-errors
+    (let* ((shot (expand-file-name shot-name ecef-test-out-dir))
+           (script (expand-file-name "tests/vaapi/stripe_detector.py"
+                                     (or (getenv "ECEF_TEST_PROJ")
+                                         (expand-file-name ".." (file-name-directory (or load-file-name buffer-file-name))))))
+           (win (get-buffer-window buf))
+           (e (and (window-live-p win) (window-inside-pixel-edges win)))
+           (x (+ qa-ox (or (nth 0 e) 0)))
+           (y (+ qa-oy (or (nth 1 e) 0)))
+           (w (- (or (nth 2 e) 0) (or (nth 0 e) 0)))
+           (h (- (or (nth 3 e) 0) (or (nth 1 e) 0))))
+      (when (and (file-exists-p shot) (file-exists-p script) (> w 64) (> h 36))
+        (let ((out (ecef-test-call "python3" script "--image" shot
+                                   "--rect" (format "%d,%d,%d,%d" x y w h) "--json")))
+          (qa-info (format "qa-site-%s-stripes" name) (string-trim (or out ""))))))))
+
 (iter-defun qa-video-playback (name buf secs)
   (setq qa--play-diag nil)
   (qa-js buf "(function(){if(window.__qaEv)return 0;window.__qaEv=[];var t0=performance.now();function hook(v){['play','playing','pause','waiting','stalled','emptied','abort','error','ended','ratechange'].forEach(function(n){v.addEventListener(n,function(){if(__qaEv.length<40)__qaEv.push(n+'@'+v.currentTime.toFixed(1)+'/'+((performance.now()-t0)/1000).toFixed(1)+'s')})})}
@@ -938,7 +956,8 @@ requestAnimationFrame(f);}
                     (let ((skips (iter-yield-from (qa-yt-ads buf 35))))
                       (when (> skips 0) (ecef-test-log "youtube: skipped %d ads" skips)))
                     (iter-yield-from (qa-video-playback "youtube" buf 6))
-                    (qa-shot (format "%s-youtube-playing" qa-label))))))))))
+                    (qa-shot (format "%s-youtube-playing" qa-label))
+                    (qa-check-stripes "youtube" buf (format "qa-%s-youtube-playing.png" qa-label))))))))))
     (qa-kill buf)))
 
 (defvar qa-bilibili-url nil)
@@ -969,7 +988,8 @@ var opl=HTMLMediaElement.prototype.play;HTMLMediaElement.prototype.play=function
     (ecef-test-log "bilibili: after load: %s" (qa--focus-state))
     (when (iter-yield-from (qa-basic-checks "bilibili" buf loaded st secs))
       (iter-yield-from (qa-video-playback "bilibili" buf 10))
-      (qa-shot (format "%s-bilibili-playing" qa-label)))
+      (qa-shot (format "%s-bilibili-playing" qa-label))
+      (qa-check-stripes "bilibili" buf (format "qa-%s-bilibili-playing.png" qa-label)))
     (let ((d (qa-js buf "JSON.stringify(window.__qaDiag||null)" 5)))
       (ecef-test-log "bilibili: end: %s" (qa--focus-state))
       (qa-info "qa-site-bilibili-media-log" (format "%s | %s" (qa--focus-state) d)))

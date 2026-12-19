@@ -675,5 +675,63 @@ return true;})()")
         ('drain (ecef-test-js id "(function(){var a=window.__ecefConsoleErrors||[];window.__ecefConsoleErrors=[];return a;})()" 0 5))
         (_ (error "Unknown ecef-test-console-error-trap action: %S" action))))))
 
+(defconst ecef-test--vaapi-vmodule
+  "vaapi_video_decoder=2,video_decoder_pipeline=2,vaapi_wrapper=1"
+  "Chromium `--vmodule' filter for VA-API VPP/modifier runtime logs.")
+
+(defun ecef-test-enable-vaapi-logging ()
+  "Ensure `ECEF_CHROMIUM_FLAGS' logs VA-API VPP/modifier lines to host.log."
+  (let ((cur (or (getenv "ECEF_CHROMIUM_FLAGS") ""))
+        (extras nil))
+    (unless (string-match-p "--enable-logging\\(?:=\\|\\b\\)" cur)
+      (push "--enable-logging=stderr" extras))
+    (unless (string-match-p "--vmodule=" cur)
+      (push (concat "--vmodule=" ecef-test--vaapi-vmodule) extras))
+    (when extras
+      (let ((new-flags (string-trim (mapconcat #'identity (cons cur (nreverse extras)) " "))))
+        (setenv "ECEF_CHROMIUM_FLAGS" new-flags)
+        (setq ecef-host-extra-env
+              (cons (concat "ECEF_CHROMIUM_FLAGS=" new-flags)
+                    (cl-remove-if (lambda (e)
+                                    (and (stringp e)
+                                         (string-prefix-p "ECEF_CHROMIUM_FLAGS=" e)))
+                                  ecef-host-extra-env)))))))
+
+(iter-defun ecef-test-check-hw-decode-path (report-name &optional view-id)
+  "Query `ECEF_EVT_DIAG' (and host.log fallback) and report decode-path validity.
+Asserts that when `ecef-hardware-video-decode' is enabled, `vaapi.decode_path'
+is \"hw + LINEAR\", \"hw + implicit\", \"hw + 0x...\" (native Wayland), or
+\"sw-fallback\" with a non-empty `vaapi.hw_decode_disabled_reason'."
+  (let ((diag nil))
+    (when ecef--host-ready
+      (ecef--request-diag (lambda (d) (setq diag d)) view-id)
+      (ecef-test-await diag 15))
+    (let* ((va (and (listp diag) (plist-get diag :vaapi)))
+           (fb (and (fboundp 'ecef--hw-decode-status-from-log)
+                    (ecef--hw-decode-status-from-log)))
+           (fb-va (and (listp fb) (plist-get fb :vaapi)))
+           (path (or (and (listp va) (plist-get va :decode_path))
+                     (and (listp fb-va) (plist-get fb-va :decode_path))))
+           (path (and (stringp path) (not (string-empty-p path)) path))
+           (mod (or (and (listp va) (plist-get va :vpp_modifier))
+                    (and (listp fb-va) (plist-get fb-va :vpp_modifier))))
+           (reason (or (and (listp va) (plist-get va :hw_decode_disabled_reason))
+                       (and (listp fb-va) (plist-get fb-va :hw_decode_disabled_reason))))
+           (reason (and (stringp reason)
+                        (not (string-empty-p (string-trim reason)))
+                        reason))
+           (hw-enabled (and (boundp 'ecef-hardware-video-decode)
+                            ecef-hardware-video-decode))
+           (ok (if hw-enabled
+                   (or (member path '("hw + LINEAR" "hw + implicit"))
+                       (and (stringp path) (string-prefix-p "hw + 0x" path))
+                       (and (equal path "sw-fallback") reason))
+                 (equal path "sw-fallback"))))
+      (ecef-test-report
+       report-name
+       ok
+       (format "decode_path=%S vpp_modifier=%S disabled_reason=%S hw_option=%S"
+               path mod reason hw-enabled)))))
+
 (provide 'ecef-test-lib)
 ;;; ecef-test-lib.el ends here
