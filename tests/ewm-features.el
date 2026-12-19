@@ -17,6 +17,7 @@
 (require 'ecef-hints)
 (require 'ecef-caret)
 
+(defvar ecef--host-ready)
 (defvar ecef--place-timer)
 (defvar ecef--buffers)
 (defvar ecef--views)
@@ -30,6 +31,8 @@
 (defvar ecef-hints--state)
 (defvar ecef-caret--state)
 (declare-function ecef--send "ecef" (view-id type payload &optional serial flags))
+(declare-function ecef-devtools "ecef" (&optional action))
+(declare-function ecef-module-stats "ecef-module" (&optional reset))
 (declare-function ecef--active-download-indicator "ecef" ())
 (declare-function ecef-download-cancel "ecef" (dl-id))
 (declare-function ecef-caret-mode "ecef-caret" ())
@@ -857,6 +860,43 @@ Each step is (DELAY . FN) or (wait PRED TIMEOUT FN)."
                     (with-current-buffer dlg (ecef-close)))
                   (ecef-ewm-feat--wait (lambda () (not (buffer-live-p dlg))) 6.0)
                   (delete-other-windows)))
+
+              ;; 6c. `ecef-devtools' on EWM Wayland must not crash `ecef-host'
+              ;; (Chrome runtime style required for DevTools popups) and main
+              ;; view must continue evaluating JS after closing DevTools.
+              (let* ((st0 (and (fboundp 'ecef-module-stats) (ecef-module-stats)))
+                     (pid0 (plist-get st0 :host-pid))
+                     (rst0 (or (plist-get st0 :restarts) 0)))
+                (with-current-buffer buf (ecef-devtools))
+                (ecef-ewm-feat--pump 1.5)
+                (let* ((st1 (and (fboundp 'ecef-module-stats) (ecef-module-stats)))
+                       (pid1 (plist-get st1 :host-pid))
+                       (rst1 (or (plist-get st1 :restarts) 0)))
+                  (ecef-ewm-feat--report
+                   "ewm-feat-devtools-open-no-crash"
+                   (and ecef--host-ready
+                        (integerp pid0) (> pid0 0)
+                        (eql pid1 pid0)
+                        (= rst0 0) (= rst1 0))
+                   (format "ws=%s ready=%S pid=%S->%S restarts=%d->%d"
+                           ws ecef--host-ready pid0 pid1 rst0 rst1)))
+                (when (buffer-live-p buf)
+                  (with-current-buffer buf (ecef-devtools)))
+                (ecef-ewm-feat--pump 0.6)
+                (let* ((st2 (and (fboundp 'ecef-module-stats) (ecef-module-stats)))
+                       (pid2 (plist-get st2 :host-pid))
+                       (rst2 (or (plist-get st2 :restarts) 0))
+                       (js-val (and (buffer-live-p buf)
+                                    (ecef-ewm-feat--eval-js buf "1 + 41"))))
+                  (ecef-ewm-feat--report
+                   "ewm-feat-devtools-close-and-js"
+                   (and ecef--host-ready
+                        (eql pid2 pid0)
+                        (= rst2 0)
+                        (equal js-val 42))
+                   (format "ws=%s ready=%S pid=%S->%S restarts=%d js=%S"
+                           ws ecef--host-ready pid0 pid2 rst2 js-val)))
+                (delete-other-windows))
 
               ;; 7. Close all views -> verify global hooks & timer removed at 0 views
               (dolist (b (copy-sequence ecef--buffers))
