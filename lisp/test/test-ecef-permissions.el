@@ -425,9 +425,12 @@
         (in-filter nil)
         (requeued-delay nil))
     (puthash 77 (cons (current-buffer) (lambda (val _err) (setq js-res val))) ecef--js-callbacks)
-    (let ((p (make-process
-              :name "ecef-test-filter-defer"
-              :command (list "sh" "-c" "echo hi; sleep 0.15")
+    (let* ((process-environment
+            (cl-remove-if (lambda (s) (string-prefix-p "LD_PRELOAD=" s))
+                          process-environment))
+           (p (make-process
+               :name "ecef-test-filter-defer"
+               :command (list "sh" "-c" "echo hi; sleep 0.15")
               :noquery t
               :filter
               (lambda (_p _s)

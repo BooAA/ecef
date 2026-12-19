@@ -860,8 +860,9 @@ requestAnimationFrame(f);}
            (w (- (or (nth 2 e) 0) (or (nth 0 e) 0)))
            (h (- (or (nth 3 e) 0) (or (nth 1 e) 0))))
       (when (and (file-exists-p shot) (file-exists-p script) (> w 64) (> h 36))
-        (let ((out (ecef-test-call "python3" script "--image" shot
-                                   "--rect" (format "%d,%d,%d,%d" x y w h) "--json")))
+        (let ((out (qa-sync
+                    (ecef-test-call "python3" script "--image" shot
+                                    "--rect" (format "%d,%d,%d,%d" x y w h) "--json"))))
           (qa-info (format "qa-site-%s-stripes" name) (string-trim (or out ""))))))))
 
 (iter-defun qa-video-playback (name buf secs)

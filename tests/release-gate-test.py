@@ -1328,9 +1328,13 @@ class LoudSkipsAndWaylandTier(unittest.TestCase):
         script = HERE / "wayland-xwayland-session.sh"
         self.assertTrue(script.is_file())
         self.assertTrue(os.access(script, os.X_OK))
+        # WHY: Debian /bin/bash SIGSEGVs under LD_PRELOAD=libtsan.so from ctest.
+        env = os.environ.copy()
+        if any(s in env.get("LD_PRELOAD", "") for s in ("libtsan", "libasan")):
+            env.pop("LD_PRELOAD", None)
         r = subprocess.run(
             ["bash", str(script), "--dry-run", "--display", ":197"],
-            capture_output=True, text=True, timeout=10,
+            capture_output=True, text=True, timeout=10, env=env,
         )
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("DISPLAY=:197", r.stdout)
@@ -1338,7 +1342,7 @@ class LoudSkipsAndWaylandTier(unittest.TestCase):
         for bad_disp in (":0", ":20"):
             bad = subprocess.run(
                 ["bash", str(script), "--dry-run", "--display", bad_disp],
-                capture_output=True, text=True, timeout=10,
+                capture_output=True, text=True, timeout=10, env=env,
             )
             self.assertNotEqual(bad.returncode, 0)
 

@@ -199,6 +199,24 @@ SKIP_ALLOWLIST: dict[str, str] = {
     "ihd-contract": (
         "Intel iHD_drv_video.so absent locally and tests/env/cache/ihd-26.1.6/ not fetched"
     ),
+    "KeyboardInputTest.LinuxWaylandModifierState": (
+        "Upstream ceftests Wayland-only test skipped under X11 (keyboard_input_unittest_linux.cc:202)"
+    ),
+    "OwnedWidgetShutdownTest.JSDialog": (
+        "Upstream ceftests Chrome-style-only test skipped under Alloy runtime (owned_widget_shutdown_unittest.cc:412)"
+    ),
+    "OwnedWidgetShutdownTest.SavePassword": (
+        "Upstream ceftests Chrome-style-only test skipped under Alloy runtime (owned_widget_shutdown_unittest.cc:429)"
+    ),
+    "OwnedWidgetShutdownTest.SyntheticOwnedWindow": (
+        "Upstream ceftests Views Chrome-style-only test skipped under Alloy runtime (owned_widget_shutdown_unittest.cc:452)"
+    ),
+    "host-tests:28.": (
+        "Legacy QT_SCALE_FACTOR check N/A on CEF (X11 HiDPI uses Xft.dpi/XSETTINGS, covered in test #29)"
+    ),
+    "video-pixels-matrix:[sw]": (
+        "Optional HEVC software clip skipped when libx265 or HEVC decoder is absent"
+    ),
 }
 
 # Extended platform/safety suites already covered by journeys (recorded CUJs)
@@ -1140,7 +1158,15 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
     if dist_smoke_py.is_file():
         log_ds = logs_dir / "dist-smoke.log"
         ds_disp = args.displays.split()[0] if args.displays and args.displays.split() else ":190"
-        if cfg["full_suites"]:
+        if getattr(args, "dist_tarball", ""):
+            ds_cmd = [
+                "python3", str(dist_smoke_py),
+                "--tarball", args.dist_tarball,
+                "--display", ds_disp,
+                "--emacs", args.emacs,
+            ]
+            print(f"  [functional] dist-smoke (prebuilt tarball boot on {ds_disp})...", flush=True)
+        elif cfg["full_suites"]:
             ds_cmd = [
                 "python3", str(dist_smoke_py),
                 "--make-dist",
@@ -1235,7 +1261,7 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
                 )
                 ext_cmd = [
                     "python3", str(run_suite_py),
-                    "--retries", str(MAX_LIVE_RETRIES),
+                    "--retries", "0",
                     "--emacs", args.emacs,
                     "--flake-history", str(ext_fh),
                     *selected_ext,
@@ -1245,7 +1271,7 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
                 ext_cmd = [
                     "python3", str(run_suite_py),
                     "--tier", "2",
-                    "--retries", str(MAX_LIVE_RETRIES),
+                    "--retries", "0",
                     "--emacs", args.emacs,
                     "--flake-history", str(ext_fh),
                 ]
@@ -1253,7 +1279,7 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
             print("  [functional] extended-suites (smoke: stress, ewm-real, ewm-real-pwayl)...", flush=True)
             ext_cmd = [
                 "python3", str(run_suite_py),
-                "--retries", str(MAX_LIVE_RETRIES),
+                "--retries", "0",
                 "--emacs", args.emacs,
                 "--flake-history", str(ext_fh),
                 "stress", "ewm-real", "ewm-real-pwayl",
@@ -3837,6 +3863,8 @@ def main() -> int:
                     help="Emacs binary path")
     ap.add_argument("--displays", default=os.environ.get("ECEF_TEST_DISPLAYS", ""),
                     help="Space-separated X displays in :150-:169")
+    ap.add_argument("--dist-tarball", default=os.environ.get("ECEF_DIST_TARBALL", ""),
+                    help="Optional prebuilt release tarball for dist-smoke (skips local make dist)")
     ap.add_argument("--phases", default="functional,journeys,performance,soak",
                     help="Comma-separated phases to run: functional, journeys, performance, soak (default: functional,journeys,performance,soak)")
     ap.add_argument("--journeys", default="",

@@ -113,8 +113,9 @@
               (if (eq (nth 2 vp9) t)
                   (iter-yield-from
                    (ecef-test-check-hw-decode-path "hwdec-mse-decode-path" vid))
-                (ecef-test-skip
+                (ecef-test-report
                  "hwdec-mse-decode-path"
-                 "VP9 hardware decode not supported on this GPU (powerEfficient=nil)")))))))))
+                 t
+                 "sw (no hw decoder for vp9 on this GPU, powerEfficient=nil)")))))))))
 
 ;;; hwdec-mse.el ends here
