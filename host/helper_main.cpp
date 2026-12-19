@@ -488,11 +488,19 @@ public:
                 CefRefPtr<CefV8Value> applyFn = factoryFn->ExecuteFunction(context->GetGlobal(), fnArgs);
                 if (applyFn && applyFn->IsFunction()) {
                     pickerBindings_[fid] = PickerBinding{context, applyFn};
-                } else {
-                    std::fprintf(stderr, "ecef-helper: dom bridge factory returned non-function (applyFn=%d)\n",
-                                 applyFn ? 1 : 0);
+                } else if (factoryFn->HasException()) {
+                    CefRefPtr<CefV8Exception> fnEx = factoryFn->GetException();
+                    std::fprintf(stderr, "ecef-helper: dom bridge factory exception at %s: %s\n",
+                                 frame->GetURL().ToString().c_str(),
+                                 fnEx ? fnEx->GetMessage().ToString().c_str() : "unknown");
+                    factoryFn->ClearException();
+                } else if (std::getenv("ECEF_DEBUG_HELPER")) {
+                    // WHY: CSP sandbox iframes without allow-scripts block V8 execution in world 0,
+                    // causing ExecuteFunction to return nullptr on every sandboxed ad/embed iframe.
+                    std::fprintf(stderr, "ecef-helper: dom bridge factory returned non-function (applyFn=%d) at %s\n",
+                                 applyFn ? 1 : 0, frame->GetURL().ToString().c_str());
                 }
-            } else {
+            } else if (std::getenv("ECEF_DEBUG_HELPER")) {
                 std::fprintf(stderr, "ecef-helper: dom bridge eval failed ok=%d isFn=%d ex=%s\n",
                              evalOk ? 1 : 0,
                              (factoryFn && factoryFn->IsFunction()) ? 1 : 0,
