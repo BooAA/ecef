@@ -479,6 +479,7 @@ bool run_for_device(const char *driver_path, const DeviceSpec &spec) {
         summary += buf;
     }
 
+    const std::string vendor = ctx.str_vendor ? ctx.str_vendor : "(null)";
     ctx.vtable->vaTerminate(&ctx);
     dlclose(handle);
     close(g_mock_fd);
@@ -488,7 +489,7 @@ bool run_for_device(const char *driver_path, const DeviceSpec &spec) {
                 device_ok ? "PASS" : "FAIL",
                 spec.devid,
                 spec.label,
-                ctx.str_vendor ? ctx.str_vendor : "(null)",
+                vendor.c_str(),
                 summary.c_str());
     return device_ok;
 }

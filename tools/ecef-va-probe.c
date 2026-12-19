@@ -685,6 +685,15 @@ static int run_vpp_blit(VADisplay dpy, VAConfigID vpp_cfg)
 	}
 
 	uint32_t obj_idx = desc.layers[0].object_index[0];
+	if (obj_idx >= desc.num_objects || obj_idx >= 4) {
+		printf("VPP blit NV12->RGB32: FAIL (invalid object_index=%u num_objects=%u)\n",
+		       obj_idx, desc.num_objects);
+		close_exported_fds(&desc);
+		vaDestroyContext(dpy, ctx);
+		vaDestroySurfaces(dpy, &dst, 1);
+		vaDestroySurfaces(dpy, &src, 1);
+		return 1;
+	}
 	uint32_t offset = desc.layers[0].offset[0];
 	uint32_t pitch = desc.layers[0].pitch[0];
 	int fd = desc.objects[obj_idx].fd;
