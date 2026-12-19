@@ -5,8 +5,10 @@
 ;; 1. Mouse Button8 / Button9 back/forward navigation
 ;; 2. External URL scheme confirmation via xdg-open (declined, confirmed, http unaffected)
 ;; 3. TLS certificate error details (error_name, CN, issuer, expiry, is_main_frame)
-;; 4. Developer access (--remote-debugging-port /json/list, ecef-devtools, *ecef-console*)
-;; 5. Cookie (persistent + session) and localStorage persistence across host restart
+;; 4. Developer access (--remote-debugging-port /json/list, ecef-devtools,
+;;    ecef-console-log default-OFF + opt-in + M-x ecef-console -> *ecef-console*)
+;; 5. Cookie (persistent + session, both default-OFF and persist-session-cookies t)
+;;    and localStorage persistence across host restart
 
 (require 'ecef-test-lib)
 
@@ -17,6 +19,10 @@
 (defvar ecef-test-dd-profile
   (file-name-as-directory (expand-file-name "dd-profile" ecef-test-out-dir)))
 (make-directory ecef-test-dd-profile t)
+
+(defvar ecef-test-dd-default-profile
+  (file-name-as-directory (expand-file-name "dd-profile-default" ecef-test-out-dir)))
+(make-directory ecef-test-dd-default-profile t)
 
 (defvar ecef-test-dd-cert (expand-file-name "cert.pem" ecef-test-dd-dir))
 (defvar ecef-test-dd-key (expand-file-name "key.pem" ecef-test-dd-dir))
@@ -161,10 +167,13 @@ https_srv.serve_forever()
                                          (list (concat "--profile-dir=" ecef-test-dd-profile))))
                  (ecef-remote-debugging-port dbg-port)
                  (ecef-persist-session-cookies t)
-                 (ecef-console-log nil)
+                 (orig-console-log (default-value 'ecef-console-log))
                  (buf (ecef-test-open (concat http-base "/a.html") 25))
                  (vid (buffer-local-value 'ecef--id buf))
                  (xid (buffer-local-value 'ecef--xid buf)))
+            (push (lambda ()
+                    (ignore-errors (customize-set-variable 'ecef-console-log orig-console-log)))
+                  ecef-test--cleanup-fns)
             (ecef-test-await-geom xid (selected-window) 8)
             (ecef-test-await (equal (buffer-local-value 'ecef--title buf) "Page A") 6)
 
@@ -304,7 +313,7 @@ https_srv.serve_forever()
                 (setq exec-path orig-exec-path
                       process-environment orig-env)))
 
-            ;; 3. Remote debugging /json/list + console.error -> *ecef-console* + M-x ecef-devtools
+            ;; 3. Remote debugging /json/list + console log (default-OFF, opt-in, M-x ecef-console) + M-x ecef-devtools
             (let* ((targets (ecef-test-await
                              (let ((j (ecef-test-dd--fetch-json
                                        (format "http://127.0.0.1:%d/json/list" dbg-port))))
@@ -319,6 +328,38 @@ https_srv.serve_forever()
                                 (not (null targets))
                                 (format "port=%d targets=%d" dbg-port (length targets))))
 
+            ;; 3a. ecef-console-log default-OFF (nil): console.error/warn must not create *ecef-console*
+            (when (get-buffer "*ecef-console*")
+              (kill-buffer "*ecef-console*"))
+            (ecef-test-js vid "console.error('DEFAULT_OFF_ERR_99'); console.warn('DEFAULT_OFF_WARN_99'); 1" 0)
+            (ecef-test-sleep 0.5)
+            (ecef-test-report "dd-console-log-default-off"
+                              (and (null ecef-console-log)
+                                   (null (get-buffer "*ecef-console*")))
+                              (format "var=%S buf=%S" ecef-console-log (get-buffer "*ecef-console*")))
+
+            ;; 3b. ecef-console-log opt-in (t) without M-x ecef-console: buffer created automatically
+            (customize-set-variable 'ecef-console-log t)
+            (ecef-test-sleep 0.1)
+            (ecef-test-js vid "console.error('OPTIN_ERR_99'); console.warn('OPTIN_WARN_99'); 1" 0)
+            (let ((optin-ok (ecef-test-await
+                             (when-let* ((cb (get-buffer "*ecef-console*")))
+                               (with-current-buffer cb
+                                 (let ((s (buffer-string)))
+                                   (and (string-match-p "OPTIN_ERR_99" s)
+                                        (string-match-p "OPTIN_WARN_99" s)
+                                        (string-match-p "\\[ERROR\\]" s)
+                                        (string-match-p "\\[WARNING\\]" s)
+                                        s))))
+                             8)))
+              (ecef-test-report "dd-console-log-opt-in"
+                                (not (null optin-ok))
+                                (format "console=%S" (and optin-ok (string-trim optin-ok)))))
+            (customize-set-variable 'ecef-console-log nil)
+            (when (get-buffer "*ecef-console*")
+              (kill-buffer "*ecef-console*"))
+
+            ;; 3c. M-x ecef-console enables forwarding and opens *ecef-console*
             (with-current-buffer buf
               (ecef-console))
             (ecef-test-sleep 0.15)
@@ -334,8 +375,10 @@ https_srv.serve_forever()
               (ecef-test-report "dd-console-error-buffer"
                                 (not (null con-ok))
                                 (format "console=%S" (and con-ok (string-trim con-ok)))))
+            (customize-set-variable 'ecef-console-log nil)
             (when (get-buffer "*ecef-console*")
-              (delete-windows-on (get-buffer "*ecef-console*")))
+              (delete-windows-on (get-buffer "*ecef-console*"))
+              (kill-buffer "*ecef-console*"))
 
             (let ((t-dt (float-time)))
               (with-current-buffer buf (ecef-devtools))
@@ -417,6 +460,46 @@ https_srv.serve_forever()
                                      (string-match-p "sid=persist42" ck)
                                      (string-match-p "sess=tmp99" ck)
                                      (equal ls "v"))
-                                (format "cookie=%S localStorage=%S" ck ls)))))))))
+                                (format "cookie=%S localStorage=%S" ck ls)))
+            (ecef-test-cleanup-views)
+            (ecef-test-sleep 0.2))
+
+          ;; Phase 3: Default-OFF (ecef-persist-session-cookies nil) login -> restart
+          (let* ((http-base (format "http://127.0.0.1:%d" http-port))
+                 (ecef-host-args (append ecef-host-args
+                                         (list (concat "--profile-dir=" ecef-test-dd-default-profile))))
+                 (buf3 (ecef-test-open (concat http-base "/login") 25))
+                 (vid3 (buffer-local-value 'ecef--id buf3)))
+            (ecef-test-await (equal (buffer-local-value 'ecef--title buf3) "Logged In") 8)
+            (let ((ck3 (ecef-test-js vid3 "document.cookie" 0))
+                  (ls3 (ecef-test-js vid3 "localStorage.getItem('k')" 0)))
+              (ecef-test-report "dd-default-login-state-set"
+                                (and (null ecef-persist-session-cookies)
+                                     (stringp ck3)
+                                     (string-match-p "sid=persist42" ck3)
+                                     (string-match-p "sess=tmp99" ck3)
+                                     (equal ls3 "v"))
+                                (format "persist=%S cookie=%S ls=%S"
+                                        ecef-persist-session-cookies ck3 ls3)))
+            ;; Full ecef-host shutdown (triggers FlushStore on shutdown)
+            (ecef-test-cleanup-views)
+            (ecef-test-sleep 0.2))
+
+          ;; Phase 4: Restart host with ecef-persist-session-cookies nil; persistent sid survives, session sess is GONE
+          (let* ((http-base (format "http://127.0.0.1:%d" http-port))
+                 (ecef-host-args (append ecef-host-args
+                                         (list (concat "--profile-dir=" ecef-test-dd-default-profile))))
+                 (buf4 (ecef-test-open (concat http-base "/whoami") 25))
+                 (vid4 (buffer-local-value 'ecef--id buf4)))
+            (ecef-test-await (equal (buffer-local-value 'ecef--title buf4) "WhoAmI") 8)
+            (let ((ck4 (ecef-test-js vid4 "document.getElementById('ck').textContent" 0))
+                  (ls4 (ecef-test-js vid4 "document.getElementById('ls').textContent" 0)))
+              (ecef-test-report "dd-default-session-cookies-dropped-across-restart"
+                                (and (null ecef-persist-session-cookies)
+                                     (stringp ck4)
+                                     (string-match-p "sid=persist42" ck4)
+                                     (not (string-match-p "sess=" ck4))
+                                     (equal ls4 "v"))
+                                (format "cookie=%S localStorage=%S" ck4 ls4)))))))))
 
 ;;; daily-driver.el ends here
