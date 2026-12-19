@@ -397,9 +397,19 @@ bool run_for_device(const char *driver_path, const DeviceSpec &spec) {
     mod_list.modifiers = &linear_mod;
 
     const std::vector<ContractCase> cases = {
-        {"generic",   VA_SURFACE_ATTRIB_USAGE_HINT_GENERIC,   false, DRM_FORMAT_MOD_LINEAR},
-        {"patch9_v2", VA_SURFACE_ATTRIB_USAGE_HINT_GENERIC,   true,  DRM_FORMAT_MOD_LINEAR},
-        {"vpp_write", VA_SURFACE_ATTRIB_USAGE_HINT_VPP_WRITE, false, spec.expected_vpp_write_mod},
+        {"generic",      VA_SURFACE_ATTRIB_USAGE_HINT_GENERIC,
+         false, DRM_FORMAT_MOD_LINEAR},
+        {"x11_patched",  VA_SURFACE_ATTRIB_USAGE_HINT_GENERIC,
+         true,  DRM_FORMAT_MOD_LINEAR},
+        {"vpp_write",    VA_SURFACE_ATTRIB_USAGE_HINT_VPP_WRITE,
+         false, spec.expected_vpp_write_mod},
+        // Native Wayland (Ozone/Wayland under EWM pwayl/pgtk) keeps stock
+        // Chromium 160's {GENERIC | VPP_WRITE} hint without linear forcing;
+        // iHD allocates tiled (Tile4 on MTL/ARL, Y-tiled on ADL-P), which is
+        // expected and optimal because Wayland zwp_linux_dmabuf_v1 carries
+        // the DRM format modifier end-to-end to the compositor.
+        {"wayland_mode", VA_SURFACE_ATTRIB_USAGE_HINT_GENERIC | VA_SURFACE_ATTRIB_USAGE_HINT_VPP_WRITE,
+         false, spec.expected_vpp_write_mod},
     };
 
     bool device_ok = true;

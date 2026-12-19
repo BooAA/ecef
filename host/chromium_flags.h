@@ -105,6 +105,16 @@ inline bool hwVideoDecodeRequested(int argc, char *const *argv, const char *envV
     return envValue && std::strcmp(envValue, "1") == 0;
 }
 
+// True iff ecef-host runs Ozone/X11 (Xorg or Xwayland), where ANGLE/GLX
+// imports VA-API VPP ARGB surfaces through modifier-less DRI3 1.0
+// PixmapFromBuffer. False on native Wayland (--wayland, i.e. pwayl/pgtk + EWM),
+// where Ozone/Wayland imports DMA-BUFs with explicit modifiers via
+// EGL_EXT_image_dma_buf_import_modifiers and zwp_linux_dmabuf_v1.
+inline bool shouldUseImplicitVaapiLayout(const ChromiumFlagOptions &o)
+{
+    return !o.wayland;
+}
+
 inline bool pdfViewerRequested(int argc, char *const *argv, const char *envValue)
 {
     int cliOverride = -1;

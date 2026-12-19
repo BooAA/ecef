@@ -253,5 +253,30 @@
               (delete-directory state-dir t))))
       (delete-file tmp))))
 
+(ert-deftest ecef-test-wayland-flag-controls-implicit-vaapi-layout ()
+  "Verify `--wayland' is passed iff running under EWM (`pwayl'/`pgtk').
+X11 Emacs on Xorg or GNOME Wayland/Xwayland omits `--wayland' (so ecef-host
+sets ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY=1); EWM (`pwayl' and `pgtk') passes
+`--wayland' (so ecef-host unsets ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY)."
+  (let ((ecef-host-args nil)
+        (ecef-allow-no-sandbox nil))
+    ;; 1. X11 Emacs on Xorg: not EWM, no WAYLAND_DISPLAY -> no --wayland.
+    (let ((process-environment (cl-remove-if (lambda (s) (string-prefix-p "WAYLAND_DISPLAY=" s))
+                                             process-environment)))
+      (cl-letf (((symbol-function 'ecef--ewm-p) (lambda () nil)))
+        (should-not (member "--wayland" (ecef--host-start-args)))))
+    ;; 2. X11 Emacs on GNOME Wayland via Xwayland: WAYLAND_DISPLAY set, not EWM -> no --wayland.
+    (let ((process-environment (cons "WAYLAND_DISPLAY=wayland-0" process-environment)))
+      (cl-letf (((symbol-function 'ecef--ewm-p) (lambda () nil)))
+        (should-not (member "--wayland" (ecef--host-start-args)))))
+    ;; 3. pwayl + EWM -> --wayland passed.
+    (let ((process-environment (cons "WAYLAND_DISPLAY=wayland-1" process-environment)))
+      (cl-letf (((symbol-function 'ecef--ewm-p) (lambda () t)))
+        (should (member "--wayland" (ecef--host-start-args)))))
+    ;; 4. pgtk + EWM -> --wayland passed.
+    (let ((process-environment (cons "WAYLAND_DISPLAY=wayland-1" process-environment)))
+      (cl-letf (((symbol-function 'ecef--ewm-p) (lambda () t)))
+        (should (member "--wayland" (ecef--host-start-args)))))))
+
 (provide 'test-ecef-hwdecode)
 ;;; test-ecef-hwdecode.el ends here

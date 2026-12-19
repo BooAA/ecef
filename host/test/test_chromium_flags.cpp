@@ -152,6 +152,21 @@ int main()
         unsetenv("ECEF_TEST_EXTRA_B");
         unsetenv("ECEF_TEST_EXTRA_EMPTY");
     }
+    {
+        // ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY decision:
+        // set iff ecef-host runs Ozone/X11 (Xorg or Xwayland), unset on native Wayland (--wayland).
+        ecef::ChromiumFlagOptions x11Opts;
+        x11Opts.wayland = false;
+        CHECK(ecef::shouldUseImplicitVaapiLayout(x11Opts));
+        auto swX11 = ecef::defaultChromiumSwitches(x11Opts);
+        CHECK(hasSwitch(swX11, "ozone-platform", "x11"));
+
+        ecef::ChromiumFlagOptions wlOpts;
+        wlOpts.wayland = true;
+        CHECK(!ecef::shouldUseImplicitVaapiLayout(wlOpts));
+        auto swWl = ecef::defaultChromiumSwitches(wlOpts);
+        CHECK(hasSwitch(swWl, "ozone-platform", "wayland"));
+    }
     std::printf("ecef-chromium-flags-test: PASS\n");
     return 0;
 }

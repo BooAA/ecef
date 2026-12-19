@@ -46,9 +46,11 @@ def _load_mtl_fixture_expected() -> dict[str, int]:
     if ("ARGB", "GENERIC", "no", "no") in rows:
         expected["generic"] = rows[("ARGB", "GENERIC", "no", "no")]
     if ("ARGB", "GENERIC", "yes", "no") in rows:
-        expected["patch9_v2"] = rows[("ARGB", "GENERIC", "yes", "no")]
+        expected["x11_patched"] = rows[("ARGB", "GENERIC", "yes", "no")]
     if ("ARGB", "VPP_WRITE", "no", "no") in rows:
         expected["vpp_write"] = rows[("ARGB", "VPP_WRITE", "no", "no")]
+    if ("ARGB", "GENERIC|VPP_WRITE", "no", "no") in rows:
+        expected["wayland_mode"] = rows[("ARGB", "GENERIC|VPP_WRITE", "no", "no")]
     return expected
 
 
