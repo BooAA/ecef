@@ -93,12 +93,20 @@ After feature freeze and BEFORE running the final release validation gate, run a
 
 Follow this release flow before pushing or tagging:
 
-1. **RC qualification:** Complete the pre-release cleanup pass, pass `make gate` (`functional`, `journeys`, `performance`, `soak`), and verify `make dist` + `make dist-smoke`.
-2. **Real-hardware field test:** Exercise the RC on real Intel GPU hardware (`iHD_drv_video.so`) as well as target desktop environments.
-3. **Two independent reviews (both must report GO):**
+1. **Per-change cadence & fast vs. nightly gate:**
+   - **Fast gate (`<= 45 min`, per change):** `make lint`, `ctest`, hermetic core suites, remote build host ASan/UBSan/TSan + `ihd-contract`, video/IME/focus core suites, and `tests/wayland-xwayland-session.sh`. Code-quality and release reviews run per change (small batches) rather than accumulating at release time.
+   - **Full gate (`<= 3 h` wall, nightly on `main` whenever new commits land):** quiet `performance` phase runs first exclusively under `flock`; then `functional`, `journeys`, and `soak` run in parallel across private displays `:190–:199` (concurrent xfwm4/EXWM/EWM `pgtk`/`pwayl` soaks) while remote build hosts run sanitizers, fuzzing, `ceftests`, and `make dist`. An RC is a commit that has already passed the nightly full gate plus real-hardware field testing.
+2. **Reviews first (before any on-demand full gate):** When an explicit pre-release full gate is needed, run both independent reviews on that `HEAD` first so design and doc findings are fixed before the multi-hour gate run:
    - **Code-quality and design review:** design integrity, layering, dead code, concurrency/locking, error handling, `WHY` clarity, and patch minimality.
-   - **Release review:** `scripts/check-public.sh` confidentiality audit, scope compliance, test honesty (no unallowlisted skips), docs/`CHANGELOG.md` sync, and tarball/Info-manual artifact verification.
-4. **Release:** Only after both reviews report **GO** and the user explicitly instructs (or pre-authorizes) release, commit, tag, push, and publish via `gh release create`.
+   - **Release review:** `scripts/check-public.sh` confidentiality audit, scope compliance, test honesty (no unallowlisted skips), docs/`CHANGELOG.md` sync, and artifact checks.
+3. **Freeze & full qualification:** Freeze `main`, build the final tarball (`make dist` + `make dist-smoke`), run ONE full four-phase `make gate` (`--retries 0`, zero unallowlisted skips) plus `make test-office` and real-hardware Intel field tests (`X11` and `pwayl`+EWM).
+4. **Post-gate change classification (only real blockers reopen code):**
+   - **Docs / wording / release-notes only:** `make lint` + doc tests; no re-gate.
+   - **Test-only change:** re-run the affected suite(s).
+   - **Small Lisp or host fix (not touching threading, lifecycle, or engine):** re-run affected suites + the `functional` phase.
+   - **Engine, threading, or lifecycle change:** re-run the full four-phase gate.
+   Post-gate review checks only gate evidence, tarball artifact, and confidentiality without reopening settled design.
+5. **Release:** Only after both reviews report **GO** and the user explicitly instructs (or pre-authorizes) release, tag, push, and publish via `gh release create`.
 
 ---
 

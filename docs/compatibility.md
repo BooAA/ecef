@@ -33,7 +33,7 @@ Platform, hardware, and Web API support for `ecef` (Linux `x86_64` with a hardwa
 | Proprietary codecs (H.264 / HEVC / AAC) | Yes (self-built CEF 160; drop-in compatible with stock CEF for free codecs) | Yes |
 | Widevine DRM (EME / L3) | Opt-in, never bundled (`make fetch-widevine` or `make WIDEVINE=1` installs to `${XDG_DATA_HOME:-~/.local/share}/ecef/WidevineCdm`; auto-detects `/opt/google/chrome/WidevineCdm`). Linux L3 software decrypt only; no L1/4K HDR guarantee. | Yes (L3 on Linux; bundled) |
 | VA-API hardware video decode | On by default (`ecef-hardware-video-decode` `'auto`, `AcceleratedVideoDecodeLinuxGL`; `nil` escape hatch for software decode) | Yes |
-| 1080p60 / 4K60 playback | 3.8x CPU reduction at 1080p and 7.7x at 4K vs SW decode; 98.6% 60 Hz pacing parity with Chrome X11 | Yes |
+| 1080p60 / 4K60 playback | 4.3x CPU reduction at 1080p and 8.8x at 4K vs SW decode; 98.6% 60 Hz pacing parity with Chrome X11 | Yes |
 | Audio output | PipeWire / PulseAudio (`AudioService`) | PipeWire / PulseAudio |
 | Audible and active-media tracking | Browser-side `WebContentsObserver` (`cef-audible-state.patch`): live mode-line indicator + hidden-tab freeze exemption | Native |
 | Hidden-buffer behavior | Unrendered + normal background throttling + 1–4 min `MemoryPurgeInBackground` + 5 min freeze for idle tabs; never pauses/freezes audible audio, muted playing video, WebRTC, or active capture | Reference |
