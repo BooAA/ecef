@@ -1,0 +1,326 @@
+# ecef Chromium VA-API engine patch: chromium-vaapi-linear-x11-import.patch
+#
+# Problem:
+#   Hardware VA-API video playback under X11/Xwayland with ANGLE GLX renders
+#   corrupted full-frame horizontal stripes on GPUs whose VA driver chooses
+#   explicit hardware tiling (for example Intel Tile4 on Meteor Lake iHD) for
+#   VPP RGB32 output surfaces.
+#
+# Root cause:
+#   1. Chromium 160 added VaapiWrapper::SurfaceUsageHint::kVideoProcessWrite
+#      alongside kGeneric for PIXEL_FORMAT_ARGB in
+#      VaapiVideoDecoder::AllocateCustomFrame() (for ClearVASurfaceWithVpp).
+#   2. With ANGLE GLX on X11, Chromium selects NativePixmapSupportType::kX11Pixmap
+#      and routes VA-API frames through VaapiImageProcessor (NV12 -> ARGB) and
+#      NativePixmapEGLX11Binding, which calls DRI3 1.0 PixmapFromBuffer without
+#      a DRM format modifier.
+#   3. In Intel media-driver (iHD, media_libva_util.cpp), RGB32 surfaces are
+#      forced to TILING_NONE (LINEAR) only when VA_SURFACE_ATTRIB_USAGE_HINT_VPP_WRITE
+#      is absent (and not encoder). Furthermore, iHD ignores
+#      VASurfaceAttribDRMFormatModifiers in vaCreateSurfaces
+#      (intel/media-driver#1993). Adding kVideoProcessWrite flipped iHD from
+#      LINEAR to Tile4 (0x100000000000009); DRI3 1.0 drops the modifier, and
+#      X11/GLX samples the tiled buffer as linear.
+#
+# Why Chrome / flags fail:
+#   Chrome on Linux X11 with default ANGLE/GLX hits the same kX11Pixmap +
+#   VaapiImageProcessor + DRI3 1.0 PixmapFromBuffer codepath on M160 (only
+#   native Wayland or EGL DMA-BUF import with modifiers avoids it).
+#   Zero-patch flag alternatives all fail: --use-angle=gl-egl fails EGL config
+#   selection, --use-angle=vulkan fails OzoneImageBacking::ProduceSkiaGanesh,
+#   enabling VulkanFromANGLE disables VA-API completely, and disabling hardware
+#   decode violates default-on VA-API policy.
+#
+# Fix & scope:
+#   1. media/gpu/vaapi/vaapi_video_decoder.cc (AllocateCustomFrame / Initialize):
+#      When ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY=1 (X11 mode) and format is
+#      PIXEL_FORMAT_ARGB, restore M158 usage hints ({SurfaceUsageHint::kGeneric},
+#      omitting kVideoProcessWrite) so Intel iHD allocates TILING_NONE (LINEAR)
+#      while keeping ClearVASurfaceWithVpp intact. After exporting the surface,
+#      inspect NativePixmap::GetFormatModifier() on both X11 and native Wayland:
+#      - On X11 (ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY=1, overridable via
+#        ECEF_VAAPI_TEST_FAKE_MODIFIER hex value for CI verification): if the
+#        modifier is neither DRM_FORMAT_MOD_LINEAR nor DRM_FORMAT_MOD_INVALID,
+#        log to stderr, latch g_ecef_hw_decode_unsafe, and fail allocation before
+#        frame 1 so Chromium falls back to software decode instead of displaying
+#        stripes (vendor-agnostic safety net); otherwise log the exported
+#        modifier once.
+#      - On native Wayland (ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY unset): do not force
+#        linear and do not reject tiled modifiers; log the exported modifier once
+#        ("VPP output layout native (modifier 0x...)").
+#   2. media/gpu/vaapi/vaapi_wrapper.cc (CreateSurfaces):
+#      Strictly scoped to ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY=1 &&
+#      va_format == VA_RT_FORMAT_RGB32 (zero LINEAR forcing on native Wayland or
+#      on NV12/P010 decode surfaces): request VASurfaceAttribDRMFormatModifiers =
+#      {DRM_FORMAT_MOD_LINEAR} as defense in depth for drivers that honor it,
+#      falling back cleanly to driver defaults if rejected, and logging the first
+#      ARGB CreateSurfaces call factually to stderr.
+#
+# Verification:
+#   Verified by vaapi_modifier_test.py: confirms exported LINEAR/implicit
+#   modifier during real VA-API playback, and exercises software fallback via
+#   ECEF_VAAPI_TEST_FAKE_MODIFIER=0x0100000000000009.
+#
+# Realistic user impact:
+#   High (unusable video playback with full-frame stripes on affected GPUs
+#   under X11/Xwayland).
+#
+# Upstream status:
+#   Unfixed in Chromium 160.0.8195.19 (NativePixmapEGLX11Binding still imports
+#   via modifier-less DRI3 1.0 PixmapFromBuffer) and intel/media-driver#1993.
+#
+# Drop condition:
+#   Drop once Chromium Ozone/X11 imports DMA-BUFs with explicit DRM format
+#   modifiers (EGL_EXT_image_dma_buf_import_modifiers or DRI3 1.2
+#   PixmapFromBuffers) by default.
+#
+# Target repository: chromium/src
+diff --git a/media/gpu/vaapi/vaapi_video_decoder.cc b/media/gpu/vaapi/vaapi_video_decoder.cc
+index dc65194667..aee5070192 100644
+--- a/media/gpu/vaapi/vaapi_video_decoder.cc
++++ b/media/gpu/vaapi/vaapi_video_decoder.cc
+@@ -11,6 +11,12 @@
+ // This defines some macros which break build, so undefine them here.
+ #undef Status
+ 
++#include <drm_fourcc.h>
++
++#include <atomic>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
+ #include <limits>
+ #include <vector>
+ 
+@@ -62,6 +68,20 @@ namespace media {
+ 
+ namespace {
+ 
++// ecef: Safety net for VaapiWrapper's LINEAR request on VPP output surfaces.
++// When the embedder imports decoded frames without DRM format modifiers (X11
++// DRI3 PixmapFromBuffer; ecef-host sets ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY=1 in
++// X11 mode), only LINEAR or an implicit (INVALID) layout renders reliably. If
++// the driver exports an explicit tiled modifier, latch hardware decode unsafe
++// for this GPU process and fail allocation before frame 1 so Chromium falls back
++// to software decode.
++std::atomic<bool> g_ecef_hw_decode_unsafe{false};
++
++bool EcefRequiresImplicitLayout() {
++  const char* v = std::getenv("ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY");
++  return v && std::strcmp(v, "1") == 0;
++}
++
+ // Size of the timestamp cache, needs to be large enough for frame-reordering.
+ constexpr size_t kTimestampCacheSize = 1024;
+ 
+@@ -185,6 +205,15 @@ void VaapiVideoDecoder::Initialize(const VideoDecoderConfig& config,
+ 
+   pending_init_cb_ = std::move(init_cb);
+ 
++  if (g_ecef_hw_decode_unsafe.load(std::memory_order_acquire)) {
++    LOG(WARNING) << "ecef-vaapi: hw decode disabled for this session "
++                    "(non-linear modifier on implicit-layout X11 import); "
++                    "falling back to software decode";
++    SetState({DecoderStatus::Codes::kUnsupportedConfig,
++              "HW decode disabled due to non-linear X11 import modifier"});
++    return;
++  }
++
+   // Reinitializing the decoder is allowed if there are no pending decodes.
+   if (current_decode_task_ || !decode_task_queue_.empty() ||
+       state_ == State::kExpectingReset) {
+@@ -908,6 +937,11 @@ VaapiVideoDecoder::AllocateCustomFrame(VideoPixelFormat format,
+   DCHECK(!use_linear_buffers);
+   DCHECK(!needs_detiling);
+ 
++  if (format == PIXEL_FORMAT_ARGB && EcefRequiresImplicitLayout() &&
++      g_ecef_hw_decode_unsafe.load(std::memory_order_acquire)) {
++    return base::unexpected(CroStatus::Codes::kFailedToCreateVideoFrame);
++  }
++
+   std::unique_ptr<ScopedVASurface> surface;
+   switch (format) {
+     case PIXEL_FORMAT_NV12: {
+@@ -925,10 +959,21 @@ VaapiVideoDecoder::AllocateCustomFrame(VideoPixelFormat format,
+       break;
+     }
+     case PIXEL_FORMAT_ARGB: {
+-      surface = vaapi_wrapper_->CreateVASurfaceWithUsageHints(
+-          VA_RT_FORMAT_RGB32, coded_size,
+-          {VaapiWrapper::SurfaceUsageHint::kGeneric,
+-           VaapiWrapper::SurfaceUsageHint::kVideoProcessWrite});
++      if (EcefRequiresImplicitLayout()) {
++        // ecef: Restore M158 {kGeneric} hint (omit kVideoProcessWrite) on X11
++        // implicit-layout import. Intel iHD ignores
++        // VASurfaceAttribDRMFormatModifiers in vaCreateSurfaces
++        // (intel/media-driver#1993) and only allocates TILING_NONE (LINEAR) for
++        // RGB32 when VA_SURFACE_ATTRIB_USAGE_HINT_VPP_WRITE is absent.
++        surface = vaapi_wrapper_->CreateVASurfaceWithUsageHints(
++            VA_RT_FORMAT_RGB32, coded_size,
++            {VaapiWrapper::SurfaceUsageHint::kGeneric});
++      } else {
++        surface = vaapi_wrapper_->CreateVASurfaceWithUsageHints(
++            VA_RT_FORMAT_RGB32, coded_size,
++            {VaapiWrapper::SurfaceUsageHint::kGeneric,
++             VaapiWrapper::SurfaceUsageHint::kVideoProcessWrite});
++      }
+       break;
+     }
+     default: {
+@@ -948,6 +993,56 @@ VaapiVideoDecoder::AllocateCustomFrame(VideoPixelFormat format,
+   }
+ 
+   auto pixmap_and_info = std::move(maybe_pixmap_and_info).value();
++
++  if (format == PIXEL_FORMAT_ARGB) {
++    uint64_t modifier = pixmap_and_info->pixmap->GetFormatModifier();
++    if (EcefRequiresImplicitLayout()) {
++      if (const char* fake = std::getenv("ECEF_VAAPI_TEST_FAKE_MODIFIER");
++          fake && fake[0] != '\0') {
++        char* end = nullptr;
++        uint64_t parsed = std::strtoull(fake, &end, 16);
++        if (end != fake) {
++          modifier = parsed;
++        }
++      }
++      if (modifier != DRM_FORMAT_MOD_LINEAR &&
++          modifier != DRM_FORMAT_MOD_INVALID) {
++        LOG(WARNING) << "ecef-vaapi: hw decode disabled: non-linear modifier 0x"
++                     << std::hex << modifier << std::dec
++                     << " on implicit-layout X11 import; falling back to "
++                        "software decode";
++        std::fprintf(stderr,
++                     "ecef-vaapi: hw decode disabled: non-linear modifier 0x%llx "
++                     "on implicit-layout X11 import; falling back to software "
++                     "decode\n",
++                     static_cast<unsigned long long>(modifier));
++        std::fflush(stderr);
++        g_ecef_hw_decode_unsafe.store(true, std::memory_order_release);
++        return base::unexpected(CroStatus::Codes::kFailedToCreateVideoFrame);
++      }
++      static std::atomic<bool> logged_safe{false};
++      if (!logged_safe.exchange(true, std::memory_order_relaxed)) {
++        std::fprintf(stderr,
++                     "ecef-vaapi: VPP output layout safe for X11 import "
++                     "(modifier 0x%llx)\n",
++                     static_cast<unsigned long long>(modifier));
++        std::fflush(stderr);
++      }
++      VLOG(1) << "ecef-vaapi: VPP output layout safe for X11 import (modifier 0x"
++              << std::hex << modifier << std::dec << ")";
++    } else {
++      static std::atomic<bool> logged_native{false};
++      if (!logged_native.exchange(true, std::memory_order_relaxed)) {
++        std::fprintf(stderr,
++                     "ecef-vaapi: VPP output layout native (modifier 0x%llx)\n",
++                     static_cast<unsigned long long>(modifier));
++        std::fflush(stderr);
++      }
++      VLOG(1) << "ecef-vaapi: VPP output layout native (modifier 0x"
++              << std::hex << modifier << std::dec << ")";
++    }
++  }
++
+   scoped_refptr<FrameResource> frame = NativePixmapFrameResource::Create(
+       visible_rect, natural_size, timestamp,
+       gfx::BufferUsage::SCANOUT_VDA_WRITE, std::move(pixmap_and_info->pixmap));
+@@ -956,6 +1051,11 @@ VaapiVideoDecoder::AllocateCustomFrame(VideoPixelFormat format,
+   }
+ 
+   if (!ClearVASurfaceWithVpp(*surface)) {
++    if (format == PIXEL_FORMAT_ARGB) {
++      std::fprintf(stderr,
++                   "ecef-vaapi: ClearVASurfaceWithVpp failed for ARGB\n");
++      std::fflush(stderr);
++    }
+     return base::unexpected(CroStatus::Codes::kFailedToCreateVideoFrame);
+   }
+ 
+diff --git a/media/gpu/vaapi/vaapi_wrapper.cc b/media/gpu/vaapi/vaapi_wrapper.cc
+index dbb178838f..ff0f49b264 100644
+--- a/media/gpu/vaapi/vaapi_wrapper.cc
++++ b/media/gpu/vaapi/vaapi_wrapper.cc
+@@ -18,6 +18,10 @@
+ 
+ #include <algorithm>
+ #include <array>
++#include <atomic>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
+ #include <optional>
+ #include <string>
+ #include <type_traits>
+@@ -3569,13 +3573,67 @@ bool VaapiWrapper::CreateSurfaces(
+                              int32_t>::value,
+                 "The underlying type of SurfaceUsageHint is not int32_t");
+ 
+-  VAStatus va_res;
++  // ecef: On Linux/X11 (ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY=1), VPP RGB32 output
++  // surfaces are exported as DMA-BUFs and imported into GLX via modifier-less
++  // DRI3 PixmapFromBuffer. Request LINEAR for RGB32 ONLY when
++  // ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY=1 (defense in depth for drivers that honor
++  // VASurfaceAttribDRMFormatModifiers), leaving native Wayland and NV12/P010
++  // decode surfaces in the driver's native tiled layout. Fall back cleanly to
++  // driver defaults if VASurfaceAttribDRMFormatModifiers is rejected.
++  const bool implicit_layout_only = [] {
++    const char* v = std::getenv("ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY");
++    return v && std::strcmp(v, "1") == 0;
++  }();
++  const bool want_linear =
++      implicit_layout_only && va_format == VA_RT_FORMAT_RGB32;
++  uint64_t linear_modifier = DRM_FORMAT_MOD_LINEAR;
++  VADRMFormatModifierList modifier_list = {1u, &linear_modifier};
++  std::array<VASurfaceAttrib, 2> attribs{};
++  attribs[0] = attribute;
++  attribs[1].type = VASurfaceAttribDRMFormatModifiers;
++  attribs[1].flags = VA_SURFACE_ATTRIB_SETTABLE;
++  attribs[1].value.type = VAGenericValueTypePointer;
++  attribs[1].value.value.p = &modifier_list;
++
++  VAStatus va_res = VA_STATUS_ERROR_UNKNOWN;
++  size_t attrs_used = 1u;
+   {
+     base::AutoLockMaybe auto_lock(va_lock_.get());
+-    va_res = vaCreateSurfaces(
+-        va_display_, va_format, base::checked_cast<unsigned int>(size.width()),
+-        base::checked_cast<unsigned int>(size.height()), va_surfaces->data(),
+-        num_surfaces, &attribute, 1u);
++    if (want_linear) {
++      attrs_used = 2u;
++      va_res = vaCreateSurfaces(
++          va_display_, va_format, base::checked_cast<unsigned int>(size.width()),
++          base::checked_cast<unsigned int>(size.height()), va_surfaces->data(),
++          num_surfaces, attribs.data(), 2u);
++      if (va_res != VA_STATUS_SUCCESS) {
++        LOG(WARNING) << "ecef-vaapi: VPP output: LINEAR surfaces rejected ("
++                     << vaErrorStr(va_res) << "), using driver default";
++        std::fprintf(stderr,
++                     "ecef-vaapi: VPP output: LINEAR surfaces rejected (%s), "
++                     "using driver default\n",
++                     vaErrorStr(va_res));
++        std::fflush(stderr);
++      }
++    }
++    if (va_res != VA_STATUS_SUCCESS) {
++      attrs_used = 1u;
++      va_res = vaCreateSurfaces(
++          va_display_, va_format, base::checked_cast<unsigned int>(size.width()),
++          base::checked_cast<unsigned int>(size.height()), va_surfaces->data(),
++          num_surfaces, &attribute, 1u);
++    }
++  }
++  if (va_format == VA_RT_FORMAT_RGB32) {
++    static std::atomic<bool> logged_argb_create{false};
++    if (!logged_argb_create.exchange(true, std::memory_order_relaxed)) {
++      std::fprintf(stderr,
++                   "ecef-vaapi: ARGB CreateSurfaces usage_hints=0x%x attrs=%zu "
++                   "linear_req=%d status=%d(%s)\n",
++                   static_cast<unsigned int>(attribute.value.value.i),
++                   attrs_used, want_linear ? 1 : 0, static_cast<int>(va_res),
++                   vaErrorStr(va_res));
++      std::fflush(stderr);
++    }
+   }
+   VA_LOG_ON_ERROR(va_res, VaapiFunctions::kVACreateSurfaces_Allocating);
+   return va_res == VA_STATUS_SUCCESS;

@@ -344,6 +344,11 @@ int main(int argc, char **argv)
         // Wayland sessions (XDG_SESSION_TYPE=wayland) and routes getDisplayMedia
         // through PipeWire / xdg-desktop-portal on GNOME Wayland + Xwayland.
         setenv("GDK_BACKEND", "x11", 1);
+        // WHY: On X11/Xwayland, ANGLE/GLX imports VA-API VPP ARGB surfaces via
+        // modifier-less DRI3 1.0 PixmapFromBuffer.  Tell Chromium's VA-API
+        // safety net that only LINEAR or implicit layouts are safe to display
+        // (overwrite=0 allows explicit env override to "0" if needed).
+        setenv("ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY", "1", 0);
         // Infer GTK_IM_MODULE from XMODIFIERS when unset so Chromium's GtkIMContext
         // uses fcitx5/ibus over D-Bus (supporting cursor spot updates and daemon
         // restarts cleanly), while preserving XIM when XMODIFIERS names another IM.
