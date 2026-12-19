@@ -17,6 +17,18 @@
   (insert "<!doctype html><html><head><meta charset='utf-8'><title>Other Page</title></head>"
           "<body><h1 id='o'>Other View</h1></body></html>"))
 
+(with-temp-file (expand-file-name "raf.html" ecef-test-lc-dir)
+  (insert "<!doctype html><html><head><meta charset='utf-8'><title>RAF Page</title></head>"
+          "<body><canvas id='c' width='320' height='240'></canvas>"
+          "<video id='v' autoplay muted playsinline width='160' height='120'></video>"
+          "<script>"
+          "window.__frames = 0;"
+          "var c = document.getElementById('c'), ctx = c.getContext('2d');"
+          "function draw() { window.__frames++; ctx.fillStyle = (window.__frames % 2) ? '#c0392b' : '#2980b9'; ctx.fillRect(0, 0, c.width, c.height); requestAnimationFrame(draw); }"
+          "requestAnimationFrame(draw);"
+          "try { var v = document.getElementById('v'); if (c.captureStream) { v.srcObject = c.captureStream(30); } } catch (e) {}"
+          "</script></body></html>"))
+
 ;; Wrapper around the real ecef-host with a short renderer heartbeat so the
 ;; renderer-hang test completes quickly without changing production defaults.
 (defvar ecef-test-fast-hb-host
@@ -313,6 +325,55 @@ while True:
                                    hang-js-err (hash-table-count ecef--js-callbacks)
                                    (buffer-local-value 'ecef--insert buf-hang)))))
       (kill-buffer buf-hang))
+
+    ;; 5b. kill-buffer immediately followed by delete-frame on active Canvas/WebRTC/rAF view
+    ;;     (last view closing -> must park X11 container before frame destruction so GPU does not hang)
+    (ecef-stop t)
+    (ecef-test-sleep 0.2)
+    (let* ((f1 (selected-frame))
+           (f2 (make-frame '((width . 80) (height . 28))))
+           (raf-url (format "http://127.0.0.1:%d/raf.html" (cdr srv)))
+           (buf-raf nil)
+           (buf-after nil))
+      (unwind-protect
+          (progn
+            (select-frame-set-input-focus f2)
+            (setq buf-raf (ecef-test-open raf-url 25))
+            (let ((vid-raf (buffer-local-value 'ecef--id buf-raf)))
+              (ecef-test-await-geom (buffer-local-value 'ecef--xid buf-raf)
+                                    (frame-selected-window f2) 8)
+              (ecef-test-await
+               (let ((n (ignore-errors (ecef-test-js vid-raf "window.__frames"))))
+                 (and (integerp n) (>= n 10)))
+               10)
+              (let* ((st-before (ecef-module-stats))
+                     (pid-before (plist-get st-before :host-pid))
+                     (restarts-before (or (plist-get st-before :restarts) 0))
+                     (views-before (hash-table-count ecef--views)))
+                ;; Immediately kill-buffer then delete-frame (<1ms gap)
+                (kill-buffer buf-raf)
+                (delete-frame f2)
+                (select-frame-set-input-focus f1)
+                (setq buf-after (ecef-test-open url 25))
+                (let* ((vid-after (buffer-local-value 'ecef--id buf-after))
+                       (h-after (ecef-test-js vid-after "document.getElementById('h').textContent"))
+                       (st-after (ecef-module-stats))
+                       (pid-after (plist-get st-after :host-pid))
+                       (restarts-after (or (plist-get st-after :restarts) 0))
+                       (restarts-delta (- restarts-after restarts-before)))
+                  (ecef-test-report "kill-buffer-delete-frame-evac"
+                                   (and (= views-before 1)
+                                        (integerp pid-before) (> pid-before 0)
+                                        (eql pid-before pid-after)
+                                        (= restarts-delta 0)
+                                        (equal h-after "Hello Lifecycle"))
+                                   (format "views=%d pid=%S->%S restarts=%d js=%S"
+                                           views-before pid-before pid-after
+                                           restarts-delta h-after))))))
+        (when (buffer-live-p buf-after) (kill-buffer buf-after))
+        (when (buffer-live-p buf-raf) (kill-buffer buf-raf))
+        (when (frame-live-p f2) (ignore-errors (delete-frame f2)))
+        (when (frame-live-p f1) (select-frame-set-input-focus f1))))
 
     ;; 6. Host hang detection -> watchdog kills hung host and restarts it
     (ecef-stop t)

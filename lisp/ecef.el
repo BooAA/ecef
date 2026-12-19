@@ -692,6 +692,9 @@ Each function is called with the progress integer (0 to 100).")
 (defvar ecef--pending-evac-serials nil
   "List of reparent acknowledgement serials awaited during frame evacuation.")
 
+(defvar ecef--pending-destroy-evacs nil
+  "Alist of (FRAME . SERIAL) for killed views awaiting X11 park acks.")
+
 (defvar ecef--js-callbacks (make-hash-table :test 'eql)
   "Map from `EXEC_JS' serial to (BUFFER . CALLBACK).")
 
@@ -2209,6 +2212,17 @@ See docs/DECISIONS.md; can be dropped if Emacs fixes the XIM `XDestroyIC' /
                        (setq ecef--frame nil
                              ecef--geometry nil))))))
              ecef--views)
+    (when ecef--pending-destroy-evacs
+      (let ((keep nil))
+        (dolist (entry ecef--pending-destroy-evacs)
+          (let ((f (car entry))
+                (s (cdr entry)))
+            (cond
+             ((eq f frame)
+              (push s serials))
+             ((frame-live-p f)
+              (push entry keep)))))
+        (setq ecef--pending-destroy-evacs (nreverse keep))))
     ;; Wait briefly for the host to hide and reparent the view(s) to root on
     ;; the X server before Emacs destroys FRAME's X11 window.
     (when (and serials ecef--host-ready (process-live-p ecef--pipe-process))
@@ -2219,7 +2233,10 @@ See docs/DECISIONS.md; can be dropped if Emacs fixes the XIM `XDestroyIC' /
                     (process-live-p ecef--pipe-process)
                     (< (float-time) deadline))
           (accept-process-output ecef--pipe-process 0.02 nil t)))
-      (ecef--drain-xim-key-release frame))))
+      (ecef--drain-xim-key-release frame))
+    (when (and (zerop (hash-table-count ecef--views))
+               (null ecef--pending-destroy-evacs))
+      (remove-hook 'delete-frame-functions #'ecef--delete-frame))))
 
 (defun ecef--install-hooks ()
   "Install global window and frame hooks."
@@ -2232,7 +2249,8 @@ See docs/DECISIONS.md; can be dropped if Emacs fixes the XIM `XDestroyIC' /
   "Remove global window and frame hooks."
   (remove-hook 'window-state-change-functions #'ecef--window-state-change)
   (remove-hook 'window-size-change-functions #'ecef--on-frame-size-change)
-  (remove-hook 'delete-frame-functions #'ecef--delete-frame)
+  (when (null ecef--pending-destroy-evacs)
+    (remove-hook 'delete-frame-functions #'ecef--delete-frame))
   (remove-function after-focus-change-function #'ecef--focus-change)
   (dolist (cell (copy-sequence ecef--pending-frame-restores))
     (ecef--cancel-frame-restore (car cell)))
@@ -2278,6 +2296,17 @@ See docs/DECISIONS.md; can be dropped if Emacs fixes the XIM `XDestroyIC' /
           (setq ecef--shown nil)
           (ignore-errors
             (ecef--send id ecef--cmd-set-visible (list :visible :false))))
+        (when (and (not ecef--toplevel) ecef--frame (frame-live-p ecef--frame)
+                   ecef--host-ready)
+          (let ((serial ecef--next-serial))
+            (setq ecef--next-serial (1+ ecef--next-serial))
+            (push (cons ecef--frame serial) ecef--pending-destroy-evacs)
+            (unless (ignore-errors
+                      (ecef--send id ecef--cmd-reparent
+                                  (list :parent 0 :outer 0)
+                                  serial ecef--flag-essential))
+              (setq ecef--pending-destroy-evacs
+                    (cl-delete serial ecef--pending-destroy-evacs :key #'cdr)))))
         (ignore-errors
           (ecef--send id ecef--cmd-destroy-view nil 0 ecef--flag-essential)))))
   (setq ecef--buffers (delq (current-buffer) ecef--buffers))
@@ -3691,8 +3720,11 @@ When TARGET-BUF is non-nil, fail only callbacks belonging to TARGET-BUF."
     (cancel-timer ecef--ui-drain-timer))
   (setq ecef--host-ready nil
         ecef--pending-evac-serials nil
+        ecef--pending-destroy-evacs nil
         ecef--ui-drain-timer nil
         ecef--ui-queue nil)
+  (when (zerop (hash-table-count ecef--views))
+    (remove-hook 'delete-frame-functions #'ecef--delete-frame))
   (maphash (lambda (_id buf)
              (when (buffer-live-p buf)
                (with-current-buffer buf
@@ -3919,6 +3951,16 @@ Strips HTML tags and uninterpolated `$1'-style placeholders."
 
    ;; Per-view events
    (t
+    (when (and (= type ecef--evt-xwindow) (> serial 0))
+      (when ecef--pending-evac-serials
+        (setq ecef--pending-evac-serials
+              (delq serial ecef--pending-evac-serials)))
+      (when ecef--pending-destroy-evacs
+        (setq ecef--pending-destroy-evacs
+              (cl-delete serial ecef--pending-destroy-evacs :key #'cdr))
+        (when (and (zerop (hash-table-count ecef--views))
+                   (null ecef--pending-destroy-evacs))
+          (remove-hook 'delete-frame-functions #'ecef--delete-frame))))
     (let ((buf (gethash view-id ecef--views)))
       (when (buffer-live-p buf)
         (with-current-buffer buf
@@ -4011,9 +4053,6 @@ Strips HTML tags and uninterpolated `$1'-style placeholders."
                       ecef--muted muted)
                 (force-mode-line-update))))
            ((= type ecef--evt-xwindow)
-            (when (and (> serial 0) ecef--pending-evac-serials)
-              (setq ecef--pending-evac-serials
-                    (delq serial ecef--pending-evac-serials)))
             (let ((xid (plist-get data :xid))
                   (tok (plist-get data :token)))
               (when (and (integerp xid) (> xid 0))

@@ -656,6 +656,9 @@ void View::destroy()
     devToolsCbs_.clear();
     releasePointerLock();
     rejectAllPending();
+    if (!toplevel_ && containerXid_ != None && host_ && host_->x11()) {
+        host_->x11()->parkContainer(containerXid_);
+    }
     if (browser_) {
         browser_->GetHost()->CloseBrowser(true);
     } else if (!browserCreating_) {
