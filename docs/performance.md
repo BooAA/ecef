@@ -26,34 +26,31 @@ The numbers below were collected in quiet `v1.1.0` benchmark sessions (`cpu_busy
 
 | Suite | `ecef` reparent (CEF 160) | `ecef` EXWM (CEF 160) | Google Chrome 159 | Reparent vs Chrome |
 |---|---:|---:|---:|---:|
-| Speedometer 3.1 (runs/min) | 21.15 | 21.06 | 22.94 | 92.2% (-7.8%) |
-| MotionMark 1.3.2 (score) | 3898.5 | 3864.4 | 3636.4 | 107.2% (+7.2%) |
-| JetStream 3.0 (score) | 657.4 | 652.4 | 634.1 | 103.7% (+3.7%) |
+| Speedometer 3.1 (runs/min) | 21.22 | 20.94 | 22.98 | 92.3% (-7.7%) |
+| MotionMark 1.3.2 (score) | 3860.6 | 3960.7 | 3612.9 | 106.9% (+6.9%) |
+| JetStream 3.0 (score) | 649.0 | 647.4 | 614.5 | 105.6% (+5.6%) |
 
-EXWM top-level mode tracks X11 reparent mode within 1% across all three suites (-0.4% Speedometer 3.1, -0.9% MotionMark 1.3.2, -0.8% JetStream 3.0). Enabling Chrome's `thinlto_optimize_max` (`-Wl,--lto-O2`) on `libcef.so` (ADR-014) together with the CEF 160 upgrade keeps `ecef` ahead of Chrome 159 on MotionMark 1.3.2 (+7.2%) and JetStream 3.0 (+3.7%), while Speedometer 3.1 sits at 92.2% of Chrome.
+EXWM top-level mode tracks X11 reparent mode closely across all three suites (-1.3% Speedometer 3.1, +2.6% MotionMark 1.3.2, -0.2% JetStream 3.0). Enabling Chrome's `thinlto_optimize_max` (`-Wl,--lto-O2`) on `libcef.so` (ADR-014) together with the CEF 160 upgrade keeps `ecef` ahead of Chrome 159 on MotionMark 1.3.2 (+6.9%) and JetStream 3.0 (+5.6%), while Speedometer 3.1 sits at 92.3% of Chrome.
 
 ## Stripped `v1.0.0` vs `v1.1.0` A/B comparison (`bench.py`)
 
-7 counterbalanced ABBA pairs (`v1.0.0` CEF 158 vs `v1.1.0` CEF 160, both stripped release bundles, warm fontconfig, `cpu_busy_10s = 1.63%–2.03%`):
+7 counterbalanced ABBA pairs (`v1.0.0` CEF 158 vs `v1.1.0` CEF 160, both stripped release tarballs extracted symmetrically to `/tmp` `tmpfs`, warm fontconfig, `cpu_busy_10s = 0.74%–0.84%`):
 
 | Metric | `v1.0.0` (CEF 158) | `v1.1.0` (CEF 160) | Delta | MWU `p` |
 |---|---:|---:|---:|---:|
-| Total PSS, 5 views (`pss_total_mb`, MB) | 453.21 | 407.00 | -46.21 (-10.2%) | 0.0006 |
-| Browser-only PSS, 5 views (`pss_browser_only_mb`, MB) | 419.31 | 372.99 | -46.32 (-11.0%) | 0.0006 |
-| Browser-only PSS, 1 view (`pss_1view_browser_only_mb`, MB) | 383.31 | 340.69 | -42.62 (-11.1%) | 0.0006 |
-| Host-tree PSS (`pss_host_mb`, MB) | 276.83 | 253.06 | -23.77 (-8.6%) | 0.0006 |
-| Renderer PSS per view (`pss_web_per_view_mb`, MB) | 28.50 | 23.98 | -4.52 (-15.9%) | 0.0006 |
-| Private PSS, `ext4` control (`pss_priv_mb`, MB) | 180.74 | 182.87 | +2.13 (+1.2%) | — |
-| Cold startup, warm fontconfig (`startup_ms`, ms) | 595.6 | 591.2 | -4.4 (-0.7%) | 0.128 |
-| Idle CPU (`idle_cpu_pct`, %) | 1.79% | 1.79% | +0.00 pp | 0.343 |
-| Scroll CPU (`scroll_cpu_pct`, %) | 6.76% | 6.42% | -0.34 pp | 0.142 |
-| Animation CPU (`anim_cpu_pct`, %) | 4.18% | 3.98% | -0.20 pp | 0.867 |
-| 720p video CPU (`video_cpu_pct`, %) | 11.33% | 11.34% | +0.01 pp | 0.779 |
-| 1080p60 H.264 video CPU (`video_h264_cpu_pct`, %) | 8.16% | 7.96% | -0.20 pp | 0.335 |
-| Video dropped frames (`video_pdf_pct`, %) | 0.00% | 0.00% | 0.00 pp | 1.000 |
-| Emacs main-loop max stall (`max_stall_ms`, ms) | 0.04 | 0.03 | -0.01 | 0.003 |
+| Total PSS, 5 views (`pss_total_mb`, MB) | 410.30 | 406.90 | -3.40 (-0.83%) | 0.0041 |
+| Host-tree PSS (`pss_host_mb`, MB) | 256.95 | 252.91 | -4.04 (-1.57%) | 0.0111 |
+| Cold startup, warm fontconfig (`startup_ms`, ms) | 620.0 | 598.7 | -21.3 (-3.44%) | 0.4557 |
+| Warm first paint (`first_paint_ms`, ms) | 43.63 | 36.60 | -7.03 (-16.11%) | 0.3829 |
+| Key-to-present p95 (`key_present_p95_ms`, ms) | 2.19 | 2.08 | -0.11 (-5.02%) | 0.2669 |
+| Idle CPU (`idle_cpu_pct`, %) | 1.79% | 1.79% | +0.00 pp | 1.0000 |
+| Scroll CPU (`scroll_cpu_pct`, %) | 6.65% | 6.65% | +0.00 pp | 0.8322 |
+| Scroll rAF p95 (`scroll_raf_p95_ms`, ms) | 16.80 | 16.80 | +0.00 | 1.0000 |
+| 720p video CPU (`video_cpu_pct`, %) | 11.14% | 11.14% | +0.00 pp | 0.9347 |
+| 1080p60 H.264 video CPU (`video_h264_cpu_pct`, %) | 8.16% | 7.96% | -0.20 pp (-2.45%) | 0.2902 |
+| Video dropped frames (`video_pdf_pct`, %) | 0.00% | 0.00% | +0.00 pp | 1.0000 |
 
-An `ext4` control capture of the stripped `v1.1.0` bundle measured `pss_total_mb = 408.87 MB` (-44.34 MB vs `v1.0.0`) and `pss_priv_mb = 182.87 MB` (+2.13 MB, essentially flat). Roughly 90% of the PSS reduction comes from smaller resident shared file-backed `libcef.so` mappings across the 13-process tree (`275.29 -> 231.71 MB` PSS on `ext4`), while anonymous private memory (`Pss_Anon`) is flat.
+With both bundles extracted symmetrically to the same filesystem (`tmpfs`), `v1.1.0` trims 5-view total PSS by `-3.40 MB` (`-0.83%`, `p = 0.0041`) and host-tree PSS by `-4.04 MB` (`-1.57%`, `p = 0.0111`), with idle, scroll, and video CPU unchanged.
 
 ## Latency, cadence, CPU, and memory (`bench.py`)
 
