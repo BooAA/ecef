@@ -5,10 +5,13 @@
 // request, never at startup.
 #pragma once
 
+#include "vaapi_runtime_state.h"
+
 #include "include/cef_values.h"
 
 #include <X11/Xlib.h>
 #include <functional>
+#include <string>
 
 namespace ecef {
 

@@ -810,6 +810,12 @@ void Host::handleFrame(const IpcFrame &f)
         d->SetDictionary("gl", probeGlInfo(x11_ ? x11_->display() : nullptr));
         d->SetList("drm", probeDrmNodes());
 
+        const VaapiRuntimeState vaRuntime = probeVaapiRuntimeState("", getpid());
+        std::string hwDecodePath = vaRuntime.decodePath;
+        if (hwDecodePath.empty() && (!hwVideoDecode_ || !hwAccel_)) {
+            hwDecodePath = "sw-fallback";
+        }
+
         if (!wayland_ && x11_ && x11_->display()) {
             d->SetDictionary("x11", probeX11Info(x11_->display()));
             x11_->scheduleDrainEvents();
@@ -849,7 +855,19 @@ void Host::handleFrame(const IpcFrame &f)
             }
         };
 
-        collectVaapiDiagnostics(2000, [join, maybeSend](CefRefPtr<CefDictionaryValue> va) {
+        const std::string vaDecodePath = hwDecodePath;
+        const std::string vaVppModifier = vaRuntime.vppModifier;
+        const std::string vaDisabledReason = vaRuntime.disabledReason;
+        collectVaapiDiagnostics(2000, [join, maybeSend, vaDecodePath, vaVppModifier, vaDisabledReason](CefRefPtr<CefDictionaryValue> va) {
+            if (!vaDecodePath.empty()) {
+                va->SetString("decode_path", vaDecodePath);
+            }
+            if (!vaVppModifier.empty()) {
+                va->SetString("vpp_modifier", vaVppModifier);
+            }
+            if (!vaDisabledReason.empty()) {
+                va->SetString("hw_decode_disabled_reason", vaDisabledReason);
+            }
             join->dict->SetDictionary("vaapi", va);
             maybeSend();
         });

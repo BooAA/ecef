@@ -150,7 +150,7 @@ Message type IDs are partitioned into ranges:
 | `517` | `ECEF_EVT_NOTIFICATION` | No | Yes | `{"title":"...","body":"...","origin":"...","tag":"..."}` |
 | `518` | `ECEF_EVT_AUDIO_STATE` | Yes | No | `{"audible":true,"muted":false}` |
 | `519` | `ECEF_EVT_CLOSE_REQUESTED` | No | Yes | `{}` |
-| `520` | `ECEF_EVT_DIAG` | No | No | `{"gl":{"vendor","renderer","version"},"drm":[{"node","vendor","device","driver",...}],"x11":{"vendor","release","DRI3","XWAYLAND",...},"chromium":{"cef","chromium","patch_set","build_id","flags"},"vaapi":{"status","api","vendor","decode_profiles",...},"widevine":{...}}` (`serial` matches `ECEF_CMD_DIAG`) |
+| `520` | `ECEF_EVT_DIAG` | No | No | `{"gl":{"vendor","renderer","version"},"drm":[{"node","vendor","device","driver",...}],"x11":{"vendor","release","DRI3","XWAYLAND",...},"chromium":{"cef","chromium","patch_set","build_id","flags"},"vaapi":{"status","api","vendor","decode_profiles","decode_path","vpp_modifier","hw_decode_disabled_reason"},"widevine":{...}}` (`serial` matches `ECEF_CMD_DIAG`; `vaapi.decode_path`, `vaapi.vpp_modifier`, and `vaapi.hw_decode_disabled_reason` are omitted when absent) |
 | `521` | `ECEF_EVT_PRINT_RESULT` | No | Yes | `{"path":"/path/to/out.pdf","ok":true}` (`serial` matches `ECEF_CMD_PRINT_TO_PDF` or `window.print()` reply) |
 | `522` | `ECEF_EVT_CONSOLE` | No | No | `{"level":"debug"\|"info"\|"warning"\|"error","message":"...","source":"...","line":1}` |
 

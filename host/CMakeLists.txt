@@ -34,6 +34,7 @@ add_executable(ecef-host
     host.cpp
     view.cpp
     diag.cpp
+    vaapi_runtime_state.cpp
     ipc.cpp
     keys.cpp
     x11_embed.cpp
@@ -151,3 +152,8 @@ target_include_directories(ecef-desktop-portal-test PRIVATE "${CMAKE_CURRENT_SOU
 target_compile_options(ecef-desktop-portal-test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 target_link_libraries(ecef-desktop-portal-test PRIVATE ${CMAKE_DL_LIBS})
 add_test(NAME ecef-desktop-portal-test COMMAND ecef-desktop-portal-test)
+
+add_executable(ecef-diag-test test/test_diag.cpp vaapi_runtime_state.cpp)
+target_include_directories(ecef-diag-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_options(ecef-diag-test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+add_test(NAME ecef-diag-test COMMAND ecef-diag-test)

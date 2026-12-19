@@ -1339,6 +1339,9 @@ arrives, or immediately with an error if VIEW-ID is invalid."
 (defvar ecef--diag-callbacks (make-hash-table :test 'eql)
   "Map from DIAG request serial to callback.")
 
+(defvar ecef--last-diag nil
+  "Most recent `ECEF_EVT_DIAG' plist received from the running host.")
+
 (defun ecef--request-diag (callback &optional view-id screenshot-path)
   "Ask the host for bug-report diagnostics; call CALLBACK with a plist.
 CALLBACK receives the decoded `ECEF_EVT_DIAG' payload (GL, DRM, VA-API,
@@ -3679,7 +3682,8 @@ When TARGET-BUF is non-nil, fail only callbacks belonging to TARGET-BUF."
                  (ecef--set-insert nil)
                  (ecef--restore-fullscreen))))
            ecef--views)
-  (setq ecef--focused-buffer nil)
+  (setq ecef--focused-buffer nil
+        ecef--last-diag nil)
   (clrhash ecef--diag-callbacks)
   (ecef--fail-js-callbacks err))
 
@@ -3790,6 +3794,7 @@ Strips HTML tags and uninterpolated `$1'-style placeholders."
 
    ;; DIAG reply (correlated by serial)
    ((= type ecef--evt-diag)
+    (setq ecef--last-diag data)
     (let ((cb (gethash serial ecef--diag-callbacks)))
       (when cb
         (remhash serial ecef--diag-callbacks)
@@ -4317,16 +4322,103 @@ With prefix argument INSERT, insert the version string at point."
       (message "%s" str))
     str))
 
+(defun ecef--default-host-log-file ()
+  "Return the active host log path (`ecef-host-log-file' or default state log)."
+  (if (and (stringp ecef-host-log-file) (not (string-empty-p ecef-host-log-file)))
+      (expand-file-name ecef-host-log-file)
+    (let ((xdg (getenv "XDG_STATE_HOME")))
+      (expand-file-name
+       "ecef/host.log"
+       (if (and (stringp xdg) (not (string-empty-p xdg)))
+           xdg
+         "~/.local/state")))))
+
+(defun ecef--hw-decode-status-from-log ()
+  "Parse current-session VA-API runtime fields from the active host log.
+Returns a canonical `ECEF_EVT_DIAG'-shaped plist `(:vaapi (...))' with
+optional `:decode_path', `:vpp_modifier', and `:hw_decode_disabled_reason',
+or nil when unavailable."
+  (let ((log-file (ecef--default-host-log-file)))
+    (when (and ecef--host-ready
+               (stringp log-file)
+               (file-readable-p log-file))
+      (ignore-errors
+        (with-temp-buffer
+          (insert-file-contents log-file)
+          (let ((start (point-min))
+                disabled path mod)
+            (goto-char (point-max))
+            (when (re-search-backward "^==== ecef-host " nil t)
+              (setq start (point)))
+            (goto-char start)
+            (while (not (eobp))
+              (let ((line (buffer-substring-no-properties
+                           (line-beginning-position) (line-end-position))))
+                (cond
+                 ((string-match "\\(hw decode disabled:[^\r\n]*\\)" line)
+                  (setq disabled (string-trim-right (match-string 1 line))
+                        path "sw-fallback")
+                  (when (string-match "\\(0x[0-9a-fA-F]+\\)" disabled)
+                    (setq mod (downcase (match-string 1 disabled)))))
+                 ((and (or (string-match-p "VPP output layout safe for X11 import" line)
+                           (string-match-p "VPP output layout native" line)
+                           (and (string-match-p "ecef-vaapi:" line)
+                                (string-match-p "modifier 0x" line)))
+                       (string-match "\\(0x[0-9a-fA-F]+\\)" line))
+                  (setq mod (downcase (match-string 1 line)))
+                  (unless disabled
+                    (setq path (cond
+                                ((string-match-p "\\`0x0+\\'" mod) "hw + LINEAR")
+                                ((string-match-p "\\`0x0*ffffffffffffff\\'" mod) "hw + implicit")
+                                (t (concat "hw + " mod))))))))
+              (forward-line 1))
+            (let (va)
+              (when mod (setq va (plist-put va :vpp_modifier mod)))
+              (when path (setq va (plist-put va :decode_path path)))
+              (when disabled
+                (setq va (plist-put va :hw_decode_disabled_reason disabled)))
+              (when va (list :vaapi va)))))))))
+
+(defun ecef--format-hw-video-decode-status (hi diag)
+  "Format the human-readable hardware video decode status from HI and DIAG."
+  (let* ((vaapi-req (and hi (plist-get hi :vaapi_requested)
+                         (not (eq (plist-get hi :vaapi_requested) :false))))
+         (va (and (listp diag) (plist-get diag :vaapi)))
+         (disabled (and (listp va) (plist-get va :hw_decode_disabled_reason)))
+         (disabled (and (stringp disabled) (not (string-empty-p disabled)) disabled))
+         (path (and (listp va) (plist-get va :decode_path)))
+         (path (and (stringp path) (not (string-empty-p path)) path))
+         (mod (and (listp va) (plist-get va :vpp_modifier)))
+         (mod (and (stringp mod) (not (string-empty-p mod)) mod)))
+    (cond
+     (disabled
+      (format "Hardware video decode: disabled (%s; %s)"
+              (or path "sw-fallback") disabled))
+     ((not vaapi-req)
+      "Hardware video decode: disabled (sw-fallback)")
+     ((equal path "hw + LINEAR")
+      (if mod
+          (format "Hardware video decode: enabled (LINEAR VPP, hw + LINEAR, modifier %s)" mod)
+        "Hardware video decode: enabled (LINEAR VPP, hw + LINEAR)"))
+     (path
+      (if mod
+          (format "Hardware video decode: enabled (%s, modifier %s)" path mod)
+        (format "Hardware video decode: enabled (%s)" path)))
+     (t
+      "Hardware video decode: enabled"))))
+
 (defun ecef-info ()
   "Display GPU pipeline, host, module statistics, and current view info."
   (interactive)
   (let* ((st (and (fboundp 'ecef-module-stats) (ignore-errors (ecef-module-stats))))
          (hi ecef--hello-info)
+         (diag (or ecef--last-diag (ecef--hw-decode-status-from-log)))
          (backend (or (plist-get hi :backend) "unknown"))
          (platform (or (plist-get hi :platform) "unknown"))
          (hw (if (plist-get hi :hw_accel) "yes" "no"))
          (vaapi (if (plist-get hi :vaapi_requested) "yes" "no"))
          (pipewire (if (plist-get hi :pipewire) "yes" "no"))
+         (hwdec-str (ecef--format-hw-video-decode-status hi diag))
          (state (or (plist-get st :state) 'unloaded))
          (pid (or (plist-get st :host-pid) 0))
          (restarts (or (plist-get st :restarts) 0))
@@ -4348,10 +4440,10 @@ With prefix argument INSERT, insert the version string at point."
                               (plist-get fds :shm4k))
                     "")))
          (msg (format
-               "ecef: backend=%s platform=%s hw_accel=%s hw_video_decode=%s(%s) pipewire=%s state=%s pid=%d restarts=%d views=%d tx=%d rx=%d dropped=%d coalesced=%d%s%s"
+               "ecef: backend=%s platform=%s hw_accel=%s hw_video_decode=%s(%s) pipewire=%s state=%s pid=%d restarts=%d views=%d tx=%d rx=%d dropped=%d coalesced=%d%s | %s%s"
                backend platform hw ecef-hardware-video-decode vaapi pipewire state pid restarts
                (hash-table-count ecef--views)
-               sent recv dropped coal fd-str
+               sent recv dropped coal fd-str hwdec-str
                (if ecef--id
                    (format " | view=%d zoom=%d%% xid=%s url=%s"
                            ecef--id (round (* 100 (or ecef--zoom 1.0)))
