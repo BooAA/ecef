@@ -349,9 +349,12 @@ while True:
               (let* ((st-before (ecef-module-stats))
                      (pid-before (plist-get st-before :host-pid))
                      (restarts-before (or (plist-get st-before :restarts) 0))
-                     (views-before (hash-table-count ecef--views)))
+                     (toplevel-p (buffer-local-value 'ecef--toplevel buf-raf))
+                     (views-before (hash-table-count ecef--views))
+                     (evacs-after-kill nil))
                 ;; Immediately kill-buffer then delete-frame (<1ms gap)
                 (kill-buffer buf-raf)
+                (setq evacs-after-kill (copy-sequence ecef--pending-destroy-evacs))
                 (delete-frame f2)
                 (select-frame-set-input-focus f1)
                 (setq buf-after (ecef-test-open url 25))
@@ -360,15 +363,20 @@ while True:
                        (st-after (ecef-module-stats))
                        (pid-after (plist-get st-after :host-pid))
                        (restarts-after (or (plist-get st-after :restarts) 0))
-                       (restarts-delta (- restarts-after restarts-before)))
+                       (restarts-delta (- restarts-after restarts-before))
+                       (evac-ok (if toplevel-p
+                                    (null evacs-after-kill)
+                                  (and (= views-before 1)
+                                       (assq f2 evacs-after-kill)))))
                   (ecef-test-report "kill-buffer-delete-frame-evac"
-                                   (and (= views-before 1)
+                                   (and evac-ok
                                         (integerp pid-before) (> pid-before 0)
                                         (eql pid-before pid-after)
                                         (= restarts-delta 0)
                                         (equal h-after "Hello Lifecycle"))
-                                   (format "views=%d pid=%S->%S restarts=%d js=%S"
-                                           views-before pid-before pid-after
+                                   (format "toplevel=%S views=%d evacs=%d pid=%S->%S restarts=%d js=%S"
+                                           toplevel-p views-before (length evacs-after-kill)
+                                           pid-before pid-after
                                            restarts-delta h-after))))))
         (when (buffer-live-p buf-after) (kill-buffer buf-after))
         (when (buffer-live-p buf-raf) (kill-buffer buf-raf))
