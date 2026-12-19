@@ -76,7 +76,7 @@ DIST_ARGS ?=
 WIDEVINE ?= 0
 WIDEVINE_ARGS ?=
 
-.PHONY: all help check version clean-prebuilt fetch-widevine deps test-emacs test-emacs-check $(addprefix test-emacs-,$(TEST_EMACS_VARIANTS)) cef cef-selfbuilt cef-args test lint info docs fuzz fuzz-replay wpt-smoke ceftests dist-smoke test-office gate release-gate bench dist clean
+.PHONY: all help check version clean-prebuilt fetch-widevine deps test-emacs test-emacs-check $(addprefix test-emacs-,$(TEST_EMACS_VARIANTS)) cef cef-selfbuilt cef-args test lint info docs fuzz fuzz-replay wpt-smoke ceftests dist-smoke test-office gate release-gate bench dist va-probe clean
 
 # Detect whether this tree is an up-to-date prebuilt bundle whose BUILD-MANIFEST
 # matches scripts/patches/*.patch and scripts/build-cef.sh's pinned CEF_COMMIT.
@@ -306,6 +306,12 @@ dist:
 	tar -C "$$(dirname "$(DIST_OUT)")" -czf "$(DIST_OUT).tar.gz" "$$(basename "$(DIST_OUT)")"; \
 	(cd "$$(dirname "$(DIST_OUT)")" && sha256sum "$$(basename "$(DIST_OUT)").tar.gz" > "$$(basename "$(DIST_OUT)").tar.gz.sha256"); \
 	echo "dist ready: $(DIST_OUT).tar.gz (+ .sha256)"
+
+va-probe: $(BUILD_DIR)/tools/ecef-va-probe
+
+$(BUILD_DIR)/tools/ecef-va-probe: tools/ecef-va-probe.c
+	@mkdir -p "$(dir $@)"
+	$(CC) -std=c11 -O2 -Wall -Wextra -march=x86-64 -msse3 $< -o $@ -lva -lva-drm
 
 clean:
 	rm -rf "$(BUILD_DIR)" tests/proto-fuzz lisp/*.elc lisp/test/*.elc tests/*.elc doc/ecef.info doc/ecef-dev.info doc/ecef-dev.texi doc/dir
