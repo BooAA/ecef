@@ -1,6 +1,6 @@
 # Engine Patches
 
-`ecef` carries eight narrowly scoped patches against CEF and Chromium, each added only when no command-line flag, CEF setting, or host-side fix exists. Every patch is hashed into `BUILD-MANIFEST` and carries an explicit upstream drop condition.
+`ecef` carries nine narrowly scoped patches against CEF and Chromium, each added only when no command-line flag, CEF setting, or host-side fix exists. Every patch is hashed into `BUILD-MANIFEST` and carries an explicit upstream drop condition.
 
 ---
 
@@ -116,3 +116,17 @@
 **Chrome comparison and verification:** Google Chrome natively supports per-request monitor and window selection in `getDisplayMedia()` and populates `MediaStreamDevice::display_media_info` so `MediaStreamTrack.getSettings().displaySurface` matches the chosen source. This patch adds `CefMediaAccessCallback::ContinueWithDesktopSource(allowed_permissions, desktop_media_id)` and sets `display_media_info`. Verified by `tests/screen-share-source.el` (`screen-share-source@xfwm4` and `screen-share-source@exwm`) and Wayland/Xwayland portal capture tests.
 
 **Drop condition:** Upstream CEF exposes per-request `DesktopMediaID` selection on `CefMediaAccessCallback` (or an equivalent `getDisplayMedia` source selector).
+
+---
+
+## 9. `chromium-vaapi-linear-x11-import.patch` — Request LINEAR VPP ARGB surfaces and guard X11 VA-API import
+
+**What it fixes:** Hardware VA-API video playback under X11/Xwayland on Intel GPUs using `iHD_drv_video.so` (such as Meteor Lake / Gen12.5+) displayed full-frame stripes across the entire video surface in Chromium 160.
+
+**Root cause:** Chromium 160 added `ClearVASurfaceWithVpp(*surface)` in `media/gpu/vaapi/vaapi_video_decoder.cc` and added `VaapiWrapper::SurfaceUsageHint::kVideoProcessWrite` (`VA_SURFACE_ATTRIB_USAGE_HINT_VPP_WRITE`) to `AllocateCustomFrame()` for `PIXEL_FORMAT_ARGB`. On Linux X11 with ANGLE/GLX (`NativePixmapSupportType::kX11Pixmap`), `VaapiImageProcessor` converts NV12 to ARGB and `NativePixmapEGLX11Binding` imports the surface via modifier-less DRI3 1.0 `PixmapFromBuffer()`. Adding `kVideoProcessWrite` caused Intel `iHD` to allocate the RGB32 VPP output surface as Tile4 (`I915_FORMAT_MOD_4_TILED`, `0x0100000000000009`) instead of linear; X11/Xwayland then sampled the tiled buffer as linear, producing full-frame stripes.
+
+**Why non-patch alternatives failed:** Every zero-patch Chromium flag alternative broke either GL or hardware VA-API on X11: `--use-angle=gl-egl` failed with `No suitable EGL configs found`; `--use-angle=vulkan` failed every frame with `OzoneImageBacking::ProduceSkiaGanesh failed to create GL representation`; `--enable-features=Vulkan,DefaultANGLEVulkan,VulkanFromANGLE` silently disabled VA-API completely; and `--disable-accelerated-video-decode` violates default-on hardware video decode. Furthermore, Intel `media-driver` (`iHD`) ignores `VASurfaceAttribDRMFormatModifiers` in `vaCreateSurfaces` (`intel/media-driver#1993`) and only forces `TILING_NONE` (LINEAR) for RGB32 when `VA_SURFACE_ATTRIB_USAGE_HINT_VPP_WRITE` is absent (`media_libva_util.cpp`).
+
+**Chrome comparison and verification:** Chrome on Linux X11 with default ANGLE/GLX hits the same `kX11Pixmap` + `VaapiImageProcessor` + DRI3 1.0 `PixmapFromBuffer()` path on Chromium 160. This patch (1) restores Chromium 158's `{SurfaceUsageHint::kGeneric}` (omitting `kVideoProcessWrite`) for `PIXEL_FORMAT_ARGB` strictly when `ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY=1` (X11 mode) while keeping `ClearVASurfaceWithVpp` intact, (2) requests `DRM_FORMAT_MOD_LINEAR` via `VASurfaceAttribDRMFormatModifiers` for `VA_RT_FORMAT_RGB32` strictly when `ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY=1` as defense in depth (zero LINEAR forcing on native Wayland or NV12/P010 decoder reference surfaces), and (3) logs the actual post-export `GetFormatModifier()` factually on both X11 and native Wayland, with an X11 runtime safety net (`ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY=1`) that falls back cleanly to software decode if a driver ever exports a non-linear explicit modifier. Verified by `tests/vaapi/vaapi_modifier_test.py` (both live exported `LINEAR`/implicit modifier and forced `ECEF_VAAPI_TEST_FAKE_MODIFIER=0x0100000000000009` software fallback).
+
+**Drop condition:** Upstream Chromium's X11 Ozone/ANGLE path imports DMA-bufs with explicit DRM format modifiers (`EGL_EXT_image_dma_buf_import_modifiers` or DRI3 1.2 `PixmapFromBuffers`).

@@ -2,7 +2,7 @@
 
 End-to-end checklist for qualifying, packaging, and publishing an `ecef` release.
 
-**Hard rule:** Commit, tag, push (`git`), and publish GitHub releases (`gh release create`) ONLY when the user explicitly instructs you to.
+**Hard rule:** Commit, tag, push (`git`), and publish GitHub releases (`gh release create`) ONLY when the user explicitly instructs you to (or pre-authorizes releasing once all checks pass). See [docs/agents/maintenance.md](maintenance.md) for the standing maintenance-mode quality bar.
 
 ---
 
@@ -25,10 +25,20 @@ Outputs:
 - Logs, screenshots, and user-journey videos: `$XDG_CACHE_HOME/ecef/release-gate/<ver>/`
 
 **Phase pass bar (all four must be green):**
-- **`functional`:** `make lint` clean, CTest 100%, core hermetic suites 100% (including `wpt-smoke`, 0 retries), `fuzz-replay`, `ceftests` (761 Alloy non-OSR tests), `dist-smoke`, ASan+UBSan E2E 100%, TSan E2E 100% (0 races), `proto-fuzz` 600 s (0 crashes), extended suites 100% (including `pwayl` and PGTK EWM and EXWM), `--wm` matrix 100%. Automatic Crashpad/coredump/log crash detection and pre-kill hang backtraces in `tests/run-test.sh`.
+- **`functional`:** `make lint` clean (including `doc-sync-test` and `doc-dev-test.py`), CTest 100%, core hermetic suites 100% (including `wpt-smoke` and `vaapi-modifier`, 0 retries), `fuzz-replay`, `ceftests` (761 Alloy non-OSR tests), `dist-smoke` (verifying both `doc/ecef.info` and `doc/ecef-dev.info`), ASan+UBSan E2E 100%, TSan E2E 100% (0 races), `proto-fuzz` 600 s (0 crashes), extended suites 100% (including `pwayl` and PGTK EWM, EXWM, and `tests/vaapi/ihd_contract_test.py`), `--wm` matrix 100%, and the real Wayland+Xwayland session suite (`tests/wayland-xwayland-session.sh` in the `release` profile). Automatic Crashpad/coredump/log crash detection and pre-kill hang backtraces in `tests/run-test.sh`.
 - **`journeys`:** All 17 recorded 30 fps user journeys pass frame/SSIM visual scoring.
-- **`performance`:** Quiet-locked interleaved benchmarks (`bench.py`, `bench-chrome.py`, `bench-std.py`, `bench-power.py`) pass Mann-Whitney U (`p < 0.05` & >5% regression fails) and PSS memory budgets against previous release or `tests/baselines.json`.
-- **`soak`:** 60 min X11 soak, 2000-step `focus-fuzz` across WMs, 600 s PGTK + `pwayl` EWM soaks; steady-state RSS/PSS/FD/memfd/X-resource growth <= 5%.
+- **`performance`:** Quiet-locked interleaved benchmarks (`bench.py`, `bench-chrome.py`, `bench-std.py`, `bench-power.py`) compared against the previous tagged release (and `tests/baselines.json`); Mann-Whitney U (`p < 0.05` & >5% regression fails) and total/per-view PSS memory budgets pass with no unexplained regressions.
+- **`soak`:** 60 min X11 soak, 2000-step `focus-fuzz` across WMs, 600 s PGTK + `pwayl` EWM soaks; steady-state RSS/PSS/FD/memfd/X-resource growth <= 5% vs previous-release baseline.
+
+**No silent coverage loss & hardware-path assertions:**
+- **Loud skips:** Any `SKIP` in a required suite fails the release gate unless explicitly listed in `SKIP_ALLOWLIST` in `tests/release-gate.py` with a written reason. The gate summary (`summary.json`), HTML report, and console output list every skip.
+- **Hardware-path assertions:** Hardware-accelerated tests must assert the actual runtime path and modifier taken (e.g. `tests/vaapi/vaapi_modifier_test.py` asserting `hw + LINEAR`, `hw + implicit`, or `sw-fallback`, exported DRM modifier, and forced non-linear modifier safety net via `ECEF_EVT_DIAG` and `M-x ecef-info`).
+
+**Required CEF / Chromium engine-upgrade checks (before declaring any RC):**
+Whenever a release bumps the pinned CEF or Chromium version, all checks in [docs/agents/cef-upgrade.md](cef-upgrade.md) are mandatory before declaring an RC, including:
+1. **VA-API path and modifier report:** Run `tests/vaapi/vaapi_modifier_test.py` and record the active decode path (`hw + LINEAR`, `hw + implicit`, or `sw-fallback`), exported VPP DRM format modifier, and forced non-linear modifier safety-net result (`ECEF_EVT_DIAG` + `M-x ecef-info`).
+2. **Pinned Intel `iHD` contract check:** Run `tests/vaapi/ihd_contract_test.py` against pinned `iHD_drv_video.so` + `libigdgmm.so.12` (and use `tools/ecef-va-probe` when inspecting GPU hardware directly).
+3. **Real-hardware Intel field test:** Verify hardware VA-API video playback (X11/Xwayland) on real Intel GPU hardware (`iHD_drv_video.so`) before declaring an RC, because AMD `radeonsi` carries tiling metadata out-of-band in kernel BO metadata and can mask modifier-less DRI3 import regressions.
 
 ---
 
@@ -46,6 +56,7 @@ Verify the generated tarball before publishing:
    - `make` prints "already built" + Emacs `load-path` snippet and exits 0.
    - `make check` passes (`scripts/check-runtime.sh`, `SHA256SUMS`, `ecef-host --version`).
    - `make version` matches the release tag, CEF pin, and `patch_set_sha256_16`.
+   - Both `doc/ecef.info` and `doc/ecef-dev.info` (plus `doc/dir`) are present and readable (verified by `make dist` and `make dist-smoke`).
 3. Portability audit (`scripts/pack-upload.sh` enforces automatically):
    - `$ORIGIN` `RUNPATH` on `ecef-host` and `ecef-helper`; zero build-host paths.
    - Zero AVX-512 instructions (`objdump` check); glibc compatible with pinned Debian 13 baseline.
@@ -72,23 +83,36 @@ After feature freeze and BEFORE running the final release validation gate, run a
 1. **Dead code:** remove unused functions, `defcustom`s, `defvar`s, commands, protocol messages, CLI flags/env vars, and unused test helpers/fixtures (using byte-compiler unused warnings, `clang -Wunused`, grep cross-references, and protocol cross-checks).
 2. **Cycle mess:** deduplicate repeated logic, remove leftover debug logging, add `WHY` + removal conditions to any temporary workarounds, resolve or prune stale TODOs, simplify overly complex paths, and normalize naming.
 3. **Docs/code consistency:** verify `README.md`, `docs/`, and Info manuals match actual commands/options/behaviour (`make lint` / `doc-sync-test`), update `CHANGELOG.md`, and record architecture decisions in `docs/DECISIONS.md`.
-4. **Tests:** confirm zero skipped/quarantined hermetic tests, zero flaky tests, and end-to-end outcome assertions for every new feature.
-5. **Regression A/B:** run a quick quiet A/B against the previous release on headline metrics to catch accidental regressions.
-6. **Git history review:** confirm one logical change per commit, fixups squashed, clean messages with no process narrative, and `scripts/check-public.sh` passing cleanly.
+4. **Tests:** confirm zero unallowlisted skips (`SKIP_ALLOWLIST` only, with written reasons), zero quarantined hermetic tests, zero flaky tests, hardware-path assertions active, and end-to-end outcome assertions for every feature.
+5. **Regression baseline comparison:** run the full comparison against the previous tagged release (functional gate, quiet interleaved A/B performance, memory PSS, and soak) to ensure no unexplained regression ships.
+6. **Git history & scope check:** confirm linear history, one logical change per commit, fixups squashed, clean messages with no process narrative, patch releases (`v1.1.x`) carrying fixes only, and `scripts/check-public.sh` passing cleanly.
 
 ---
 
-## 5. Pre-Tag Hygiene
+## 5. Dual Independent Reviews & RC Flow
+
+Follow this release flow before pushing or tagging:
+
+1. **RC qualification:** Complete the pre-release cleanup pass, pass `make gate` (`functional`, `journeys`, `performance`, `soak`), and verify `make dist` + `make dist-smoke`.
+2. **Real-hardware field test:** Exercise the RC on real Intel GPU hardware (`iHD_drv_video.so`) as well as target desktop environments.
+3. **Two independent reviews (both must report GO):**
+   - **Code-quality and design review:** design integrity, layering, dead code, concurrency/locking, error handling, `WHY` clarity, and patch minimality.
+   - **Release review:** `scripts/check-public.sh` confidentiality audit, scope compliance, test honesty (no unallowlisted skips), docs/`CHANGELOG.md` sync, and tarball/Info-manual artifact verification.
+4. **Release:** Only after both reviews report **GO** and the user explicitly instructs (or pre-authorizes) release, commit, tag, push, and publish via `gh release create`.
+
+---
+
+## 6. Pre-Tag Hygiene
 
 1. Bump version in `Makefile` (`ECEF_VERSION`), `CMakeLists.txt`, `lisp/ecef.el`, and `host/`.
 2. Update `CHANGELOG.md` with exact `CEF <x> / Chromium <y>, patch_set <z>` and security notes.
 3. Capture and optimize 2–3 screenshots in `docs/screenshots/` (split beside code, link hints, optionally EWM/video, neutral public page, `<= 300 KB` each) and link them in `README.md`. **Fail the release check if `README.md` still has a screenshot TODO or references any missing image file.**
-4. Verify `make lint && make test` and a clean confidentiality grep across tracked files.
-5. Wait for explicit user approval before `git commit`, `git tag`, `git push`, and `gh release create`.
+4. Verify `make lint && make test` and a clean `scripts/check-public.sh --tree` / `--range` across tracked files and commit messages.
+5. Wait for explicit user approval (and dual **GO** reviews) before `git commit`, `git tag`, `git push`, and `gh release create`.
 
 ---
 
-## 6. Release Notes Template
+## 7. Release Notes Template
 
 Use this template when drafting GitHub release notes:
 

@@ -45,9 +45,22 @@ Apply a CEF/Chromium patch ONLY when no Chromium flag, CEF setting, or host-side
    ```
    Confirm `CMakeLists.txt` prints the new `build_id` and accepts `BUILD-MANIFEST` without `-DECEF_ALLOW_STOCK_CEF=ON`.
 6. **Qualify with full gate (`functional,journeys,performance,soak`):**
-   - Run `make gate` (`functional` + sanitizers + EWM `pwayl`/PGTK + EXWM + `journeys` + quiet `performance` interleaved against previous CEF + `soak`).
-   - Verify VA-API hardware decode (`video-pixels`, `hwdec-mse`, `vaapi-modifier`) and sandbox (`sandbox`).
+   - Run `make gate` (`functional` + sanitizers + EWM `pwayl`/PGTK + EXWM + Wayland/Xwayland session + `journeys` + quiet `performance` interleaved against previous CEF + `soak`).
+   - Verify VA-API hardware decode (`video-pixels`, `hwdec-mse`, `vaapi-modifier`), pinned Intel `iHD` contract (`tests/vaapi/ihd_contract_test.py`), and sandbox (`sandbox`).
 7. **Update documentation:**
    - Record `CEF <x> / Chromium <y>, patch_set <z>` and Chromium security/CVE notes in `CHANGELOG.md`.
    - Update engine version references in `README.md`, `docs/building.md`, `docs/patches.md`, and `docs/compatibility.md`.
    - Record any dropped or newly added patches in `docs/patches.md` and `docs/DECISIONS.md`.
+
+---
+
+## 3. Mandatory Engine Upgrade Checklist (Before Declaring an RC)
+
+Every CEF or Chromium bump must complete all six checks before declaring a release candidate:
+
+1. **Full release gate green:** `make gate` passes all four phases (`functional`, `journeys`, `performance`, `soak`) with zero unallowlisted skips (`SKIP_ALLOWLIST` in `tests/release-gate.py`).
+2. **VA-API path and modifier report:** Run `tests/vaapi/vaapi_modifier_test.py` and record the active decode path (`hw + LINEAR`, `hw + implicit`, or `sw-fallback`), exported VPP DRM format modifier, and forced non-linear modifier safety-net check (`ECEF_EVT_DIAG` and `M-x ecef-info`).
+3. **Pinned Intel `iHD` contract test:** Run `tests/vaapi/ihd_contract_test.py` against pinned unmodified `iHD_drv_video.so` + `libigdgmm.so.12` (`tests/env/versions.mk`) to confirm `VA_RT_FORMAT_RGB32` surface modifiers across Intel GPU PCI IDs.
+4. **Real-hardware Intel field test:** Verify hardware VA-API video playback under X11/Xwayland on real Intel GPU hardware (`iHD_drv_video.so`), using `tools/ecef-va-probe` (`make va-probe`) if inspecting driver surface allocation directly.
+5. **Quiet A/B vs previous release:** Run interleaved `bench.py`, `bench-std.py`, `bench-chrome.py`, and `bench-power.py` under `${ECEF_PERF_LOCK:-/tmp/ecef-perf.lock}` against the previous release build; confirm no unexplained latency, CPU%, GPU%, or total/per-view PSS memory regression.
+6. **Rebase review of every patch in `scripts/patches/`:** Audit every patch's drop condition against the new CEF/Chromium baseline, verify minimal diff scope and updated 6-point evidence headers, synchronize `docs/patches.md`, and pass `make ceftests`.

@@ -143,7 +143,7 @@ Building Chromium/CEF from source requires 100+ GB of disk and several hours, wh
 **Rejected alternatives:**
 - *A second stripped-down "user Makefile" generated only for tarballs:* Splits build logic and prevents rebuilding a release tarball from source after `make clean-prebuilt`.
 - *A separate prebuilt-SDK release asset:* Creates version-skew traps whenever `main` advances its CEF pin or patches ahead of the last tagged release.
-- *Silently falling back to stock prebuilt CEF:* Silently drops proprietary codecs and all eight required patches.
+- *Silently falling back to stock prebuilt CEF:* Silently drops proprietary codecs and all nine required patches.
 
 **Evidence:** `CMakeLists.txt`, `Makefile`, `scripts/build-cef.sh`, and `scripts/pack-upload.sh` relocation and portability audit.
 
@@ -177,9 +177,9 @@ Loading C++, GLib, or CEF into Emacs risks allocator, symbol, and signal conflic
 
 ---
 
-## ADR-013: Carry only eight minimal CEF/Chromium patches with strict drop conditions
+## ADR-013: Carry only nine minimal CEF/Chromium patches with strict drop conditions
 
-`ecef` applies engine patches only when no Chromium flag, config option, or host-side workaround can solve the problem without observable side effects or regressions. The eight maintained patches (`cef-audible-state.patch`, `cef-autoplay-policy.patch`, `cef-native-browser-apis.patch`, `cef-x11-window-destroy-order.patch`, `chromium-angle-glx-window-check.patch`, `chromium-x11-window-click-isolation.patch`, `cef-thinlto-optimize-max.patch`, and `cef-desktop-capture-source.patch`) are documented in full with root causes, rejected alternatives, Chrome comparisons, and drop conditions in [patches.md](patches.md).
+`ecef` applies engine patches only when no Chromium flag, config option, or host-side workaround can solve the problem without observable side effects or regressions. The nine maintained patches (`cef-audible-state.patch`, `cef-autoplay-policy.patch`, `cef-native-browser-apis.patch`, `cef-x11-window-destroy-order.patch`, `chromium-angle-glx-window-check.patch`, `chromium-x11-window-click-isolation.patch`, `cef-thinlto-optimize-max.patch`, `cef-desktop-capture-source.patch`, and `chromium-vaapi-linear-x11-import.patch`) are documented in full with root causes, rejected alternatives, Chrome comparisons, and drop conditions in [patches.md](patches.md).
 
 ---
 
@@ -252,3 +252,22 @@ To keep `ecef` focused on being a minimal, reproducible Chromium embedding layer
 - *Bookmarks & `desktop-save-mode`:* `ecef` keeps browser-chrome and session management minimal and Elisp-controlled; users who want persistent URL bookmarks or session restoration can compose lightweight handlers around `ecef-url` and `ecef-browse-url` without coupling `ecef-mode` to global bookmark or desktop-restore state.
 - *Theme-driven `prefers-color-scheme` sync:* Driving Chromium's DevTools media-emulation override from Emacs `enable-theme-functions` / `background-mode` couples web page rendering to Emacs frame aesthetics (which often differ from a user's preferred web appearance and vary across frames), whereas Chromium already honors the desktop environment's native portal/GTK color-scheme preference.
 - *Pinned Rust in `tests/env/test-emacs.sh`:* Bypassing the private pinned rustup toolchain introduces distro-dependent `rustc` drift and non-reproducible EWM compositor builds; keeping a single pinned toolchain preserves hermetic test-environment reproducibility.
+
+---
+
+## ADR-019: Request LINEAR VA-API VPP ARGB surfaces and enforce an X11 modifier safety net
+
+Upgrading from Chromium 158 to Chromium 160 introduced full-frame video stripes during hardware VA-API playback on Intel Meteor Lake (`iHD_drv_video.so`) under X11/Xwayland, while AMD (`radeonsi`) still rendered valid pixels because AMD carries tiling metadata out-of-band in kernel BO metadata.
+
+**Root cause:** Chromium 160 added `ClearVASurfaceWithVpp(*surface)` to zero-initialize newly allocated VA surfaces and added `VaapiWrapper::SurfaceUsageHint::kVideoProcessWrite` to `VaapiVideoDecoder::AllocateCustomFrame()` for `PIXEL_FORMAT_ARGB`. On X11 ANGLE/GLX (`NativePixmapSupportType::kX11Pixmap`), `VaapiImageProcessor` converts NV12 to ARGB and `NativePixmapEGLX11Binding` imports the buffer via modifier-less DRI3 1.0 `PixmapFromBuffer()`. With `kVideoProcessWrite`, Intel `iHD` allocates RGB32 surfaces as Tile4 (`I915_FORMAT_MOD_4_TILED`, `0x0100000000000009`), which X11/Xwayland then samples as linear.
+
+**Decision:** Carry `scripts/patches/chromium-vaapi-linear-x11-import.patch` plus host/Lisp diagnostic plumbing:
+1. When `ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY=1` (X11 mode), restore Chromium 158's `{SurfaceUsageHint::kGeneric}` (omitting `kVideoProcessWrite`) for `PIXEL_FORMAT_ARGB` in `AllocateCustomFrame()` while keeping `ClearVASurfaceWithVpp(*surface)` intact, because Intel `iHD` ignores `VASurfaceAttribDRMFormatModifiers` in `vaCreateSurfaces` (`intel/media-driver#1993`) and only forces `TILING_NONE` (LINEAR) for RGB32 when `VA_SURFACE_ATTRIB_USAGE_HINT_VPP_WRITE` is absent (`media_libva_util.cpp`).
+2. As defense in depth for drivers that honor `VASurfaceAttribDRMFormatModifiers`, also request `DRM_FORMAT_MOD_LINEAR` for `VA_RT_FORMAT_RGB32` (leaving NV12/P010 decoder reference surfaces in native tiled layout), falling back cleanly to driver defaults if rejected.
+3. In X11 mode (`!wayland`), `ecef-host` sets `ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY=1` before `CefInitialize()`. If any driver still exports an explicit non-linear modifier, the safety net logs unconditionally to stderr, latches software fallback before the first frame (never displaying stripes), and surfaces the active decode path (`hw + LINEAR`, `hw + implicit`, or `sw-fallback`), VPP modifier, and disabled reason in `ECEF_EVT_DIAG` and `M-x ecef-info`.
+4. Gate both the live `LINEAR` surface allocation and the forced Tile4 (`ECEF_VAAPI_TEST_FAKE_MODIFIER=0x0100000000000009`) safety net in `tests/vaapi/vaapi_modifier_test.py` on every GPU.
+
+**Alternatives rejected:**
+- *Zero-patch Chromium flags:* `--use-angle=gl-egl` fails EGL config selection on X11; `--use-angle=vulkan` fails `OzoneImageBacking::ProduceSkiaGanesh` on every video frame; `--enable-features=Vulkan,DefaultANGLEVulkan,VulkanFromANGLE` silently disables VA-API; `--disable-accelerated-video-decode` violates default-on hardware video decode.
+- *`VASurfaceAttribDRMFormatModifiers` alone without omitting `kVideoProcessWrite`:* Tested on Intel Meteor Lake (`iHD`); `iHD` ignores `VASurfaceAttribDRMFormatModifiers` (`intel/media-driver#1993`) and still allocated Tile4 (`0x0100000000000009`), causing the safety net to fall back to software decode instead of hardware decode.
+- *Upgrade `NativePixmapEGLX11Binding` to DRI3 1.2 `PixmapFromBuffers`:* Higher risk across Xorg/Xwayland/GLX driver combinations and lacks a software-fallback safety net; better pursued upstream.

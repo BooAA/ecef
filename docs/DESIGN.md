@@ -15,7 +15,7 @@ This manual documents how `ecef` works internally, why it is designed the way it
 - [building.md](building.md) — Pinned CEF/Chromium build, GN flags, unified `Makefile`, `BUILD-MANIFEST` verification, reproducibility, and relocatable release packaging.
 - [testing.md](testing.md) — Unit tests, protocol fuzzing, private GPU X11 and EWM Wayland harnesses, core and extended E2E suites, sanitizers, and the release gate (`functional`, `journeys`, `performance`, `soak`).
 - [performance.md](performance.md) — Quiet-machine measurement rules (CPU%, GPU%, interleaved A/B, PSS vs. RSS), verified benchmark numbers against Google Chrome, and trade-offs.
-- [patches.md](patches.md) — Each of the eight patches in `scripts/patches/`: root cause, rejected workarounds, Chrome comparison, verification, and drop conditions.
+- [patches.md](patches.md) — Each of the nine patches in `scripts/patches/`: root cause, rejected workarounds, Chrome comparison, verification, and drop conditions.
 - [compatibility.md](compatibility.md) — Platform matrix, Web API coverage, media/DRM support, and explicit scope boundaries.
 - [DECISIONS.md](DECISIONS.md) — Architecture decision records covering accepted designs and rejected approaches with evidence.
 - [glossary.md](glossary.md) — Short definitions of Emacs, X11/Wayland, and Chromium terms.

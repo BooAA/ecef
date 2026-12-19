@@ -18,7 +18,7 @@ The numbers below were collected in quiet `v1.1.0` benchmark sessions (`cpu_busy
 - CPU: AMD Threadripper PRO 3945WX (12C / 24T)
 - GPU: AMD Radeon PRO WX 3200 (`radeonsi` Polaris 12 ACO, Mesa 26.1.6)
 - OS: Debian testing, Linux `x86_64`, X11 Emacs
-- Engine: self-built CEF `160.1.0+g2ac1e63+chromium-160.0.8195.19` / Chromium `160.0.8195.19` (`patch_set 3d62e6240584cb1a`, 8 patches incl. `cef-thinlto-optimize-max.patch`, proprietary codecs + VA-API)
+- Engine: self-built CEF `160.1.0+g2ac1e63+chromium-160.0.8195.19` / Chromium `160.0.8195.19` (`patch_set 908181726b996f81`, 9 patches incl. `cef-thinlto-optimize-max.patch` and `chromium-vaapi-linear-x11-import.patch`, proprietary codecs + VA-API)
 
 ## Standard browser benchmarks (`bench-std.py`)
 
