@@ -106,6 +106,7 @@ PROFILE_CONFIGS: dict[str, dict] = {
         "ewm_sample_sec": 5.0,
         "ewm_focus_fuzz": False,
         "check_soak_growth": False,
+        "wayland_session": False,
     },
     "fast": {
         "full_suites": True,
@@ -124,6 +125,7 @@ PROFILE_CONFIGS: dict[str, dict] = {
         "ewm_sample_sec": 15.0,
         "ewm_focus_fuzz": True,
         "check_soak_growth": True,
+        "wayland_session": False,
     },
     "nightly": {
         "full_suites": True,
@@ -142,6 +144,7 @@ PROFILE_CONFIGS: dict[str, dict] = {
         "ewm_sample_sec": 15.0,
         "ewm_focus_fuzz": True,
         "check_soak_growth": True,
+        "wayland_session": False,
     },
     "release": {
         "full_suites": True,
@@ -160,9 +163,43 @@ PROFILE_CONFIGS: dict[str, dict] = {
         "ewm_sample_sec": 15.0,
         "ewm_focus_fuzz": True,
         "check_soak_growth": True,
+        "wayland_session": True,
     },
 }
 PROFILE_CONFIGS["full"] = PROFILE_CONFIGS["release"]
+
+WAYLAND_SESSION_SUITES: tuple[str, ...] = (
+    "video-pixels",
+    "hwdec-mse",
+    "screen-share-source",
+    "cuj5",
+    "ime",
+)
+
+# Explicit allowlist of permitted skips (suite or check name -> written reason).
+# Any SKIP in a required suite/check not listed here is counted as a FAIL.
+SKIP_ALLOWLIST: dict[str, str] = {
+    "cryptpad-rootless-config": (
+        "CryptPad container requires custom config.js/infra.js "
+        "(CPAD_MAIN_DOMAIN, CPAD_SANDBOX_DOMAIN, httpAddress) and ~30s npm build"
+    ),
+    "drm-widevine": (
+        "Optional Widevine L3 EME suite; skipped when user-installed "
+        "libwidevinecdm.so is absent (CDM is never bundled)"
+    ),
+    "video-pixels-av1-1080p": (
+        "Optional AV1 clip/codec; skipped when libsvtav1 or VA-API AV1 decode is absent"
+    ),
+    "video-pixels-hevc-1080p": (
+        "Optional HEVC clip/codec; skipped when libx265 or VA-API HEVC decode is absent"
+    ),
+    "meet_live": (
+        "Live-network Google Meet CUJ skipped when unauthenticated Meet login wall is presented"
+    ),
+    "ihd-contract": (
+        "Intel iHD_drv_video.so absent locally and tests/env/cache/ihd-26.1.6/ not fetched"
+    ),
+}
 
 # Extended platform/safety suites already covered by journeys (recorded CUJs)
 # or soak (full soaks/focus-fuzz) when those phases are part of the run.
@@ -543,6 +580,179 @@ def parse_result_counts(out_dir: Path, result_name: str) -> tuple[int, int, list
 
 
 # ---------------------------------------------------------------------------
+# Loud Skips policy & audit helpers
+# ---------------------------------------------------------------------------
+
+def lookup_skip_allowlist(check: str, suite: str = "") -> str | None:
+    """Return written allowlist reason if (suite, check) is permitted to skip, else None."""
+    check = (check or "").strip()
+    suite = (suite or "").strip()
+    suite_base = suite.split("@", 1)[0] if suite else ""
+    candidates: list[str] = []
+    if check:
+        candidates.append(check)
+    if suite and check:
+        candidates.append(f"{suite}:{check}")
+    if suite_base and check and suite_base != suite:
+        candidates.append(f"{suite_base}:{check}")
+    if suite and (not check or check in (suite, suite_base)):
+        candidates.append(suite)
+    if suite_base and (not check or check in (suite, suite_base)):
+        candidates.append(suite_base)
+    for key in candidates:
+        if key in SKIP_ALLOWLIST:
+            return SKIP_ALLOWLIST[key]
+    return None
+
+
+def _parse_skip_line(line: str, default_suite: str = "") -> tuple[str, str, str] | None:
+    """Parse a SKIP line from .result or runner log into (suite, check, reason)."""
+    s = line.strip()
+    if s.startswith("[SKIP] "):
+        rest = s[7:].strip()
+        parts = rest.split()
+        # Format from cuj/runner.py: "[SKIP] ecef/xfwm4/scale1 meet_live (0.5s) SKIP ..."
+        if len(parts) >= 2 and "/" in parts[0]:
+            check = parts[1]
+            reason = " ".join(parts[2:]).strip()
+            return (default_suite or "cuj"), check, reason
+        return (default_suite or "cuj"), (parts[0] if parts else "cuj"), rest
+    if s.startswith("SKIP:"):
+        reason = s[5:].strip()
+        suite_name = default_suite or "unknown"
+        return suite_name, suite_name, reason
+    if s.startswith("SKIP "):
+        rest = s[5:].strip()
+        parts = rest.split(None, 1)
+        check = parts[0] if parts else (default_suite or "unknown")
+        reason = parts[1].strip() if len(parts) > 1 else ""
+        suite_name = default_suite or check
+        return suite_name, check, reason
+    return None
+
+
+def _collect_skips_from_dir(out_dir: Path, phase: str, default_suite: str = "") -> list[dict]:
+    """Collect check-level SKIP entries from all .result files (and ceftests.xml) under out_dir."""
+    raw: list[dict] = []
+    if not out_dir or not out_dir.is_dir():
+        return raw
+    for res_file in sorted(out_dir.rglob("*.result")):
+        try:
+            rel_parts = res_file.relative_to(out_dir).parts
+        except ValueError:
+            rel_parts = ()
+        if len(rel_parts) >= 2 and rel_parts[0] != "results":
+            suite_hint = rel_parts[0]
+        else:
+            suite_hint = default_suite or res_file.stem
+        for line in res_file.read_text(errors="replace").splitlines():
+            parsed = _parse_skip_line(line, suite_hint)
+            if parsed:
+                suite, check, reason = parsed
+                raw.append({"phase": phase, "suite": suite, "check": check, "reason": reason})
+
+    cef_xml = out_dir / "ceftests.xml"
+    if cef_xml.is_file():
+        import xml.etree.ElementTree as ET
+        try:
+            root = ET.parse(cef_xml).getroot()
+            for tc in root.iter("testcase"):
+                sk = tc.find("skipped")
+                if sk is not None:
+                    cname = tc.attrib.get("classname", "")
+                    tname = tc.attrib.get("name", "")
+                    check = f"{cname}.{tname}".strip(".") or "ceftests-skipped"
+                    msg = (sk.attrib.get("message") or sk.text or "gtest skipped").strip()
+                    raw.append({"phase": phase, "suite": "ceftests", "check": check, "reason": msg})
+        except ET.ParseError:
+            pass
+    return raw
+
+
+def _collect_skips_from_flake_recs(recs: list[dict], phase: str) -> list[dict]:
+    raw: list[dict] = []
+    for rec in recs:
+        suite = str(rec.get("suite") or "unknown")
+        base_suite = suite.split("@", 1)[0]
+        skip_lines = rec.get("skip_lines") or []
+        parsed_any = False
+        for sl in skip_lines:
+            parsed = _parse_skip_line(str(sl), suite)
+            if parsed:
+                s_name, chk, rsn = parsed
+                raw.append({"phase": phase, "suite": s_name, "check": chk, "reason": rsn})
+                parsed_any = True
+        if rec.get("status") == "SKIP" and not parsed_any:
+            raw.append({
+                "phase": phase,
+                "suite": suite,
+                "check": base_suite,
+                "reason": str(rec.get("skip_reason") or "skipped"),
+            })
+    return raw
+
+
+def classify_skips(raw_skips: list[dict]) -> list[dict]:
+    """Deduplicate and classify raw skip records against SKIP_ALLOWLIST."""
+    dedup: dict[tuple[str, str, str], dict] = {}
+    for item in raw_skips:
+        phase = str(item.get("phase") or "unknown")
+        suite = str(item.get("suite") or "unknown")
+        check = str(item.get("check") or suite)
+        reason = str(item.get("reason") or "").strip()
+        key = (phase, suite, check)
+        if key not in dedup or (reason and not dedup[key]["reason"]):
+            dedup[key] = {"phase": phase, "suite": suite, "check": check, "reason": reason}
+
+    classified: list[dict] = []
+    for (_phase, _suite, _check), entry in dedup.items():
+        allow_reason = lookup_skip_allowlist(entry["check"], entry["suite"])
+        classified.append({
+            "phase": entry["phase"],
+            "suite": entry["suite"],
+            "check": entry["check"],
+            "reason": entry["reason"],
+            "allowlisted": allow_reason is not None,
+            "allowlist_reason": allow_reason or "",
+            "status": "ALLOWLISTED" if allow_reason is not None else "FAIL",
+        })
+    return classified
+
+
+def summarize_skips(phases_out: dict[str, dict]) -> dict:
+    """Aggregate classified skips across all phases and enforce SKIP_ALLOWLIST."""
+    raw_all: list[dict] = []
+    for pdata in phases_out.values():
+        if isinstance(pdata, dict):
+            raw_all.extend(pdata.get("skips") or [])
+    entries = classify_skips(raw_all)
+    allow_cnt = sum(1 for e in entries if e["allowlisted"])
+    unallow_cnt = sum(1 for e in entries if not e["allowlisted"])
+    return {
+        "total_skips": len(entries),
+        "allowlisted_count": allow_cnt,
+        "unallowlisted_count": unallow_cnt,
+        "passed": unallow_cnt == 0,
+        "entries": entries,
+    }
+
+
+def format_skip_summary_lines(skip_policy: dict) -> list[str]:
+    """Format console summary lines always listing skip count, entries, and reasons."""
+    lines = [
+        f"Skips: {skip_policy['total_skips']} total "
+        f"({skip_policy['allowlisted_count']} allowlisted, "
+        f"{skip_policy['unallowlisted_count']} unallowlisted)"
+    ]
+    for e in skip_policy.get("entries", []):
+        tag = "ALLOWLISTED" if e["allowlisted"] else "UNALLOWLISTED -> FAIL"
+        why = e["allowlist_reason"] if e["allowlisted"] else (e["reason"] or "no reason given")
+        extra = f" (detail: {e['reason']})" if (e["allowlisted"] and e["reason"]) else ""
+        lines.append(f"  [SKIP {tag}] {e['phase']}/{e['suite']}/{e['check']}: {why}{extra}")
+    return lines
+
+
+# ---------------------------------------------------------------------------
 # Flake tracker
 # ---------------------------------------------------------------------------
 
@@ -756,6 +966,18 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
     logs_dir.mkdir(parents=True, exist_ok=True)
     items: list[dict] = []
     all_backtraces: list[str] = []
+    phase_raw_skips: list[dict] = []
+
+    def _finalize_item_skips(item: dict, raw_skips: list[dict]) -> dict:
+        classified = classify_skips(raw_skips)
+        if classified:
+            item["skips"] = classified
+            phase_raw_skips.extend(classified)
+            unallow = [s for s in classified if not s["allowlisted"]]
+            if unallow:
+                item["status"] = "FAIL"
+                item["unallowlisted_skips"] = [f"{s['suite']}/{s['check']}" for s in unallow]
+        return item
 
     base_env = os.environ.copy()
     base_env["ECEF_TEST_DISPLAYS"] = " ".join(displays)
@@ -820,13 +1042,15 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
             rc, dur = run_cmd_logged(herm_cmd, log_hermetic, env=herm_env)
         art = harvest_artifacts(herm_out, art_dir / "artifacts" / "functional-hermetic", art_dir)
         all_backtraces.extend(art["backtraces"])
-        items.append({
+        herm_recs = _read_flake_jsonl(herm_fh)
+        herm_skips = _collect_skips_from_flake_recs(herm_recs, "functional") + _collect_skips_from_dir(herm_out, "functional")
+        items.append(_finalize_item_skips({
             "name": "hermetic-suites", "status": "PASS" if rc == 0 else "FAIL",
             "rc": rc, "attempts": 1, "live_net": False, "duration_s": dur,
-            "suites": _read_flake_jsonl(herm_fh),
+            "suites": herm_recs,
             "log": str(log_hermetic.relative_to(art_dir)),
             "backtraces": art["backtraces"],
-        })
+        }, herm_skips))
 
     # 4. Sanitizers (0 retries): ASan+UBSan, then TSan on module + host (CTest + hermetic E2E)
     for san, item_name, log_name in (("address,undefined", "san-address-undefined", "san-asan-ubsan.log"),
@@ -842,13 +1066,15 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
         )
         art_san = harvest_artifacts(san_out, art_dir / "artifacts" / f"functional-{tag}", art_dir)
         all_backtraces.extend(art_san["backtraces"])
-        items.append({
+        san_recs = _read_flake_jsonl(san_fh)
+        san_skips = _collect_skips_from_flake_recs(san_recs, "functional") + _collect_skips_from_dir(san_out, "functional")
+        items.append(_finalize_item_skips({
             "name": item_name, "status": "PASS" if rc == 0 else "FAIL",
             "rc": rc, "attempts": 1, "live_net": False, "duration_s": dur,
-            "suites": _read_flake_jsonl(san_fh),
+            "suites": san_recs,
             "log": str(log_san.relative_to(art_dir)),
             "backtraces": art_san["backtraces"],
-        })
+        }, san_skips))
 
     cfg = profile_config(args.profile)
     phases_raw = getattr(args, "phases", "functional,journeys,performance,soak")
@@ -902,11 +1128,12 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
             cef_cmd = ["bash", str(ceftests_sh), "--dry-run", "--display", cef_disp, "--out", str(cef_out)]
             print("  [functional] ceftests (smoke --dry-run)...", flush=True)
         rc_cef, dur_cef = run_cmd_logged(cef_cmd, log_cef, env=base_env)
-        items.append({
+        cef_skips = _collect_skips_from_dir(cef_out, "functional", default_suite="ceftests")
+        items.append(_finalize_item_skips({
             "name": "ceftests", "status": "PASS" if rc_cef == 0 else "FAIL",
             "rc": rc_cef, "attempts": 1, "live_net": False, "duration_s": dur_cef,
             "log": str(log_cef.relative_to(art_dir)),
-        })
+        }, cef_skips))
 
     # 5c. Tarball boot smoke (relocatable extract -> no-op make -> make check -> GPU first paint)
     dist_smoke_py = SCRIPT_DIR / "test_dist_smoke.py"
@@ -929,6 +1156,45 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
             "name": "dist-smoke", "status": "PASS" if rc_ds == 0 else "FAIL",
             "rc": rc_ds, "attempts": 1, "live_net": False, "duration_s": dur_ds,
             "log": str(log_ds.relative_to(art_dir)),
+        })
+
+    # 5d. Pinned mock-i915 Intel iHD VA-API tiling contract test
+    ihd_py = SCRIPT_DIR / "vaapi" / "ihd_contract_test.py"
+    if ihd_py.is_file():
+        log_ihd = logs_dir / "ihd-contract.log"
+        print("  [functional] ihd-contract (mock-i915 MTL/ARL/ADL)...", flush=True)
+        rc_ihd, dur_ihd = run_cmd_logged(["python3", str(ihd_py)], log_ihd, env=base_env)
+        ihd_skips = (
+            [{
+                "phase": "functional",
+                "suite": "ihd-contract",
+                "check": "ihd-contract",
+                "reason": (log_ihd.read_text(errors="replace").strip().splitlines() or ["missing iHD"])[-1],
+            }]
+            if rc_ihd == 77 else []
+        )
+        phase_raw_skips.extend(ihd_skips)
+        items.append(_finalize_item_skips({
+            "name": "ihd-contract",
+            "status": "PASS" if rc_ihd == 0 else ("SKIP" if rc_ihd == 77 else "FAIL"),
+            "rc": rc_ihd, "attempts": 1, "live_net": False, "duration_s": dur_ihd,
+            "log": str(log_ihd.relative_to(art_dir)),
+        }, ihd_skips))
+
+    # 5e. VA-API VPP modifier & forced-Tile4 sw-fallback test
+    vaapi_mod_py = SCRIPT_DIR / "vaapi" / "vaapi_modifier_test.py"
+    if vaapi_mod_py.is_file():
+        log_vm = logs_dir / "vaapi-modifier.log"
+        vm_disp = args.displays.split()[0] if args.displays and args.displays.split() else ":190"
+        print(f"  [functional] vaapi-modifier (LINEAR/implicit + forced Tile4 fallback on {vm_disp})...", flush=True)
+        rc_vm, dur_vm = run_cmd_logged(
+            ["python3", str(vaapi_mod_py), "--display", vm_disp], log_vm, env=base_env
+        )
+        items.append({
+            "name": "vaapi-modifier",
+            "status": "PASS" if rc_vm == 0 else "FAIL",
+            "rc": rc_vm, "attempts": 1, "live_net": False, "duration_s": dur_vm,
+            "log": str(log_vm.relative_to(art_dir)),
         })
 
     # 6. Extended platform/safety suites (stress, EXWM, EWM PGTK/pwayl, media, live-net)
@@ -1010,7 +1276,8 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
         }
         if excluded_ext:
             ext_item["excluded_suites"] = excluded_ext
-        items.append(ext_item)
+        ext_skips = _collect_skips_from_flake_recs(ext_recs, "functional") + _collect_skips_from_dir(ext_out, "functional")
+        items.append(_finalize_item_skips(ext_item, ext_skips))
 
         # 7. Real-WM focus matrix (full suites): mutter-like on WM-sensitive suites
         #    (xfwm4 click-to-focus already ran in hermetic-suites; @exwm already ran in extended-suites).
@@ -1032,21 +1299,58 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
             rc_wm, dur_wm = run_cmd_logged(wm_cmd, log_wm, env=wm_env)
             art_wm = harvest_artifacts(wm_out, art_dir / "artifacts" / "functional-wm-matrix", art_dir)
             all_backtraces.extend(art_wm["backtraces"])
-            items.append({
+            wm_recs = _read_flake_jsonl(wm_fh)
+            wm_skips = _collect_skips_from_flake_recs(wm_recs, "functional") + _collect_skips_from_dir(wm_out, "functional")
+            items.append(_finalize_item_skips({
                 "name": "wm-matrix",
                 "status": "PASS" if rc_wm == 0 else "FAIL",
                 "rc": rc_wm, "attempts": 1, "live_net": False,
-                "duration_s": dur_wm, "suites": _read_flake_jsonl(wm_fh),
+                "duration_s": dur_wm, "suites": wm_recs,
                 "log": str(log_wm.relative_to(art_dir)),
                 "backtraces": art_wm["backtraces"],
-            })
+            }, wm_skips))
 
-    verdict = "PASS" if all(it["status"] in ("PASS", "FLAKY", "QUAR") for it in items) else "FAIL"
+        # 8. Real Wayland-session tier (gnome-shell/mutter/weston + Xwayland with WAYLAND_DISPLAY set)
+        wl_sh = SCRIPT_DIR / "wayland-xwayland-session.sh"
+        if cfg.get("wayland_session") and wl_sh.is_file():
+            log_wl = logs_dir / "wayland-session.log"
+            wl_out = scratch_dir / "functional-wayland-session"
+            wl_fh = logs_dir / "wayland-session-flake.jsonl"
+            wl_disp = displays[0] if displays else ":190"
+            print(f"  [functional] wayland-session (WAYLAND_DISPLAY + Xwayland {wl_disp}: {', '.join(WAYLAND_SESSION_SUITES)})...", flush=True)
+            wl_cmd = [
+                "bash", str(wl_sh),
+                "--display", wl_disp,
+                "--emacs", args.emacs,
+                "--out", str(wl_out),
+                "--flake-history", str(wl_fh),
+                *WAYLAND_SESSION_SUITES,
+            ]
+            rc_wl, dur_wl = run_cmd_logged(wl_cmd, log_wl, env=base_env)
+            art_wl = harvest_artifacts(wl_out, art_dir / "artifacts" / "functional-wayland-session", art_dir)
+            all_backtraces.extend(art_wl["backtraces"])
+            wl_recs = _read_flake_jsonl(wl_fh)
+            wl_skips = _collect_skips_from_flake_recs(wl_recs, "functional") + _collect_skips_from_dir(wl_out, "functional")
+            items.append(_finalize_item_skips({
+                "name": "wayland-session",
+                "status": "PASS" if rc_wl == 0 else "FAIL",
+                "rc": rc_wl, "attempts": 1, "live_net": False,
+                "duration_s": dur_wl, "suites": wl_recs,
+                "log": str(log_wl.relative_to(art_dir)),
+                "backtraces": art_wl["backtraces"],
+            }, wl_skips))
+
+    phase_skips = classify_skips(phase_raw_skips)
+    verdict = "PASS" if (
+        all(it["status"] in ("PASS", "FLAKY", "QUAR", "SKIP") for it in items)
+        and all(s["allowlisted"] for s in phase_skips)
+    ) else "FAIL"
     print(f"  [functional] Verdict: {verdict} ({time.monotonic() - t0:.1f}s)", flush=True)
     return {
         "verdict": verdict,
         "duration_s": round(time.monotonic() - t0, 2),
         "items": items,
+        "skips": phase_skips,
         "backtraces": all_backtraces,
     }
 
@@ -1365,6 +1669,7 @@ def run_journeys(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
     if journey_filter:
         journey_specs = [s for s in journey_specs if any(s["id"] == f or s["id"].startswith(f"{f}-") for f in journey_filter)]
     cuj_results: list[dict] = []
+    phase_raw_skips: list[dict] = []
     for spec in journey_specs:
         cid = spec["id"]
         max_retries = MAX_LIVE_RETRIES if spec["live_net"] else 0
@@ -1381,6 +1686,7 @@ def run_journeys(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
         passes = nfail = 0
         fail_lines: list[str] = []
         attempt_fails: list[dict] = []
+        cuj_skips: list[dict] = []
 
         for attempt in range(1, max_retries + 2):
             attempts = attempt
@@ -1388,7 +1694,20 @@ def run_journeys(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
                 spec, disp, out_dir, mp4_path, log_path, args.emacs, fps, dm
             )
             total_dur += dur
-            ok = (rc == 0 and nfail == 0 and passes > 0)
+            raw_skips = _collect_skips_from_dir(out_dir, "journeys", default_suite=spec["suite"])
+            if spec["suite"] == "cuj" and log_path.is_file():
+                for line in log_path.read_text(errors="replace").splitlines():
+                    parsed = _parse_skip_line(line, spec["suite"])
+                    if parsed:
+                        s_name, chk, rsn = parsed
+                        raw_skips.append({"phase": "journeys", "suite": s_name, "check": chk, "reason": rsn})
+            cuj_skips = classify_skips(raw_skips)
+            unallow = [s for s in cuj_skips if not s["allowlisted"]]
+            if unallow:
+                for u in unallow:
+                    fail_lines.append(f"FAIL unallowlisted-skip {u['suite']}/{u['check']}: {u['reason']}")
+                nfail = len(fail_lines)
+            ok = (rc == 0 and nfail == 0 and passes > 0 and not unallow)
             if ok:
                 break
             if attempt <= max_retries:
@@ -1403,6 +1722,7 @@ def run_journeys(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
                 attempt_fails.append({"attempt": attempt, "rc": rc, "fail_lines": fail_lines[:10]})
                 print(f"    [RETRY {attempt}/{max_retries}] {cid} failed (rc={rc})", flush=True)
 
+        phase_raw_skips.extend(cuj_skips)
         status = "PASS" if (ok and attempts == 1) else ("FLAKY" if ok else "FAIL")
         if status == "FLAKY":
             flakes.record("journeys", cid, attempts, spec["live_net"], "; ".join(fail_lines[:3]))
@@ -1431,6 +1751,7 @@ def run_journeys(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
             "passes": passes,
             "fails": nfail,
             "fail_lines": fail_lines[:10],
+            "skips": cuj_skips,
             "retried_attempts": attempt_fails,
             "duration_s": round(total_dur, 2),
             "video": str(mp4_path.relative_to(art_dir)) if mp4_path.is_file() else None,
@@ -1444,12 +1765,17 @@ def run_journeys(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
               f"FVC={visual.get('fvc_ms', '?')}ms SI={visual.get('si_ms', '?')}ms "
               f"LVC={visual.get('lvc_ms', '?')}ms ({total_dur:.1f}s)", flush=True)
 
-    verdict = "PASS" if all(c["status"] in ("PASS", "FLAKY") for c in cuj_results) else "FAIL"
+    phase_skips = classify_skips(phase_raw_skips)
+    verdict = "PASS" if (
+        all(c["status"] in ("PASS", "FLAKY") for c in cuj_results)
+        and all(s["allowlisted"] for s in phase_skips)
+    ) else "FAIL"
     print(f"  [journeys] Verdict: {verdict} ({time.monotonic() - t0:.1f}s)", flush=True)
     return {
         "verdict": verdict,
         "duration_s": round(time.monotonic() - t0, 2),
         "cujs": cuj_results,
+        "skips": phase_skips,
     }
 
 
@@ -2900,6 +3226,7 @@ def run_soak(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
     cfg = profile_config(args.profile)
     disp = dm.pick_display()
     backtraces: list[str] = []
+    soak_raw_skips: list[dict] = []
 
     def _run_x11_soak(mode_tag: str, wm_mode: str, minutes: float,
                       sample_s: float, csv_name: str, svg_name: str) -> dict:
@@ -2936,8 +3263,12 @@ def run_soak(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
         backtraces.extend(art["backtraces"])
         g_ok = (all(c["ok"] for c in g_checks)
                 if (cfg["check_soak_growth"] and len(rows) >= 8) else True)
-        skipped = (rc_s == 0 and fails == 0 and passes == 0 and bool(skips))
-        ok = (rc_s == 0 and fails == 0 and (passes > 0 or skipped) and g_ok)
+        raw_skips = _collect_skips_from_dir(s_out, "soak", default_suite=f"soak-{mode_tag}")
+        classified_skips = classify_skips(raw_skips)
+        soak_raw_skips.extend(classified_skips)
+        unallow = [s for s in classified_skips if not s["allowlisted"]]
+        skipped = (rc_s == 0 and fails == 0 and passes == 0 and bool(skips) and not unallow)
+        ok = (rc_s == 0 and fails == 0 and (passes > 0 or skipped) and g_ok and not unallow)
         return {
             "mode": mode_tag,
             "status": "SKIP" if skipped else ("PASS" if ok else "FAIL"),
@@ -2949,6 +3280,7 @@ def run_soak(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
             "passes": passes,
             "fails": fails,
             "fail_lines": fail_lines[:10],
+            "skips": classified_skips,
             "growth_ok": g_ok,
             "growth_checks": g_checks,
             "csv": str(c_path.relative_to(rel_dir)),
@@ -2998,12 +3330,16 @@ def run_soak(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
             p_cnt, f_cnt, f_lines, skips = parse_result_counts(ff_out, "focus-fuzz")
             art_ff = harvest_artifacts(ff_out, art_dir / "artifacts" / f"soak-focus-fuzz-{mode}", art_dir)
             backtraces.extend(art_ff["backtraces"])
-            skipped = (rc_ff == 0 and f_cnt == 0 and p_cnt == 0 and bool(skips))
-            ff_ok = (rc_ff == 0 and f_cnt == 0 and (p_cnt > 0 or skipped))
+            ff_skips = classify_skips(_collect_skips_from_dir(ff_out, "soak", default_suite=f"focus-fuzz-{mode}"))
+            soak_raw_skips.extend(ff_skips)
+            ff_unallow = [s for s in ff_skips if not s["allowlisted"]]
+            skipped = (rc_ff == 0 and f_cnt == 0 and p_cnt == 0 and bool(skips) and not ff_unallow)
+            ff_ok = (rc_ff == 0 and f_cnt == 0 and (p_cnt > 0 or skipped) and not ff_unallow)
             fuzz_results.append({
                 "mode": mode, "steps": fuzz_steps,
                 "status": "SKIP" if skipped else ("PASS" if ff_ok else "FAIL"),
                 "rc": rc_ff, "passes": p_cnt, "fails": f_cnt, "fail_lines": f_lines[:10],
+                "skips": ff_skips,
                 "duration_s": dur_ff, "log": str(ff_log.relative_to(art_dir)),
                 "backtraces": art_ff["backtraces"],
             })
@@ -3030,10 +3366,16 @@ def run_soak(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
             es_out.mkdir(parents=True, exist_ok=True)
             es_log = logs_dir / f"ewm-soak-{ws}.log"
             if not eb or not os.access(eb, os.X_OK):
+                miss_skips = classify_skips([{
+                    "phase": "soak", "suite": f"ewm-soak-{ws}",
+                    "check": f"ewm-soak-{ws}", "reason": f"{env_var} binary missing or not executable",
+                }])
+                soak_raw_skips.extend(miss_skips)
                 ewm_soak_results.append({
-                    "ws": ws, "secs": ewm_soak_secs, "status": "SKIP",
+                    "ws": ws, "secs": ewm_soak_secs,
+                    "status": "SKIP" if all(s["allowlisted"] for s in miss_skips) else "FAIL",
                     "rc": 0, "passes": 0, "fails": 0,
-                    "fail_lines": [], "duration_s": 0.0,
+                    "fail_lines": [], "skips": miss_skips, "duration_s": 0.0,
                     "log": None, "backtraces": [],
                 })
                 continue
@@ -3059,13 +3401,16 @@ def run_soak(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
                             if (cfg["check_soak_growth"] and len(es_rows) >= 8 and es_growth_checks) else True)
             art_es = harvest_artifacts(es_out, art_dir / "artifacts" / f"soak-ewm-{ws}", art_dir)
             backtraces.extend(art_es["backtraces"])
-            es_skipped = (rc_es == 0 and ef_cnt == 0 and ep_cnt == 0 and bool(eskips))
-            es_ok = (rc_es == 0 and ef_cnt == 0 and (ep_cnt > 0 or es_skipped) and es_growth_ok)
+            es_skips = classify_skips(_collect_skips_from_dir(es_out, "soak", default_suite=f"ewm-soak-{ws}"))
+            soak_raw_skips.extend(es_skips)
+            es_unallow = [s for s in es_skips if not s["allowlisted"]]
+            es_skipped = (rc_es == 0 and ef_cnt == 0 and ep_cnt == 0 and bool(eskips) and not es_unallow)
+            es_ok = (rc_es == 0 and ef_cnt == 0 and (ep_cnt > 0 or es_skipped) and es_growth_ok and not es_unallow)
             ewm_soak_results.append({
                 "ws": ws, "secs": ewm_soak_secs,
                 "status": "SKIP" if es_skipped else ("PASS" if es_ok else "FAIL"),
                 "rc": rc_es, "passes": ep_cnt, "fails": ef_cnt,
-                "fail_lines": ef_lines[:10], "duration_s": dur_es,
+                "fail_lines": ef_lines[:10], "skips": es_skips, "duration_s": dur_es,
                 "sample_count": len(es_rows),
                 "growth_ok": es_growth_ok,
                 "growth_checks": es_growth_checks,
@@ -3089,20 +3434,26 @@ def run_soak(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
                 ep, ef, efl, eskip = parse_result_counts(eff_out, "ewm-focus-fuzz")
                 art_eff = harvest_artifacts(eff_out, art_dir / "artifacts" / f"soak-focus-fuzz-ewm-{ws}", art_dir)
                 backtraces.extend(art_eff["backtraces"])
-                eff_skipped = (rc_eff == 0 and ef == 0 and ep == 0 and bool(eskip))
-                eff_ok = (rc_eff == 0 and ef == 0 and (ep > 0 or eff_skipped))
+                eff_skips = classify_skips(_collect_skips_from_dir(eff_out, "soak", default_suite=f"focus-fuzz-ewm-{ws}"))
+                soak_raw_skips.extend(eff_skips)
+                eff_unallow = [s for s in eff_skips if not s["allowlisted"]]
+                eff_skipped = (rc_eff == 0 and ef == 0 and ep == 0 and bool(eskip) and not eff_unallow)
+                eff_ok = (rc_eff == 0 and ef == 0 and (ep > 0 or eff_skipped) and not eff_unallow)
                 fuzz_results.append({
                     "mode": f"ewm-{ws}", "steps": fuzz_steps,
                     "status": "SKIP" if eff_skipped else ("PASS" if eff_ok else "FAIL"),
                     "rc": rc_eff, "passes": ep, "fails": ef, "fail_lines": efl[:10],
+                    "skips": eff_skips,
                     "duration_s": dur_eff, "log": str(eff_log.relative_to(art_dir)),
                     "backtraces": art_eff["backtraces"],
                 })
 
+    phase_skips = classify_skips(soak_raw_skips)
     verdict = "PASS" if (
         soak_ok
         and all(f["status"] in ("PASS", "SKIP") for f in fuzz_results)
         and all(e["status"] in ("PASS", "SKIP") for e in ewm_soak_results)
+        and all(s["allowlisted"] for s in phase_skips)
     ) else "FAIL"
     print(f"  [soak] Verdict: {verdict} (reparent={rep_soak['status']}, exwm={exwm_soak['status']}, "
           f"samples={len(merged_rows)}, {time.monotonic() - t0:.1f}s)", flush=True)
@@ -3113,6 +3464,7 @@ def run_soak(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
         "soak_exwm": exwm_soak,
         "focus_fuzz": fuzz_results,
         "ewm_soak": ewm_soak_results,
+        "skips": phase_skips,
         "backtraces": backtraces,
     }
 
@@ -3125,6 +3477,7 @@ def _badge(status: str) -> str:
     cls = {
         "PASS": "ok", "IMPROVED": "ok", "BASELINE": "neutral",
         "FLAKY": "warn", "QUAR": "warn", "SKIP": "neutral",
+        "ALLOWLISTED": "warn",
         "FAIL": "bad", "REGRESSION": "bad", "INFO-WORSE": "warn",
     }.get(status, "neutral")
     return f'<span class="badge {cls}">{html.escape(status)}</span>'
@@ -3145,6 +3498,7 @@ def render_html_report(summary: dict, rel_dir: Path, art_dir: Path | None = None
     verdict = summary["verdict"]
     phases = summary["phases"]
     fp = summary["flake_policy"]
+    sp = summary.get("skip_policy") or summarize_skips(phases)
     if art_dir is None and summary.get("artifacts_dir"):
         art_dir = Path(summary["artifacts_dir"])
 
@@ -3265,6 +3619,17 @@ def render_html_report(summary: dict, rel_dir: Path, art_dir: Path | None = None
             f'<div>{_badge("WARN")}</div></div>'
         )
 
+    skip_rows = []
+    for sk in sp.get("entries", []):
+        skip_rows.append(
+            f"<tr><td>{html.escape(sk.get('phase', ''))}</td>"
+            f"<td><code>{html.escape(sk.get('suite', ''))}</code></td>"
+            f"<td><code>{html.escape(sk.get('check', ''))}</code></td>"
+            f"<td>{_badge(sk.get('status', 'FAIL'))}</td>"
+            f"<td>{html.escape(sk.get('reason', '') or '—')}</td>"
+            f"<td>{html.escape(sk.get('allowlist_reason', '') or 'NOT IN SKIP_ALLOWLIST (FAIL)')}</td></tr>"
+        )
+
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <title>ecef Release Gate — {html.escape(ver)}</title>
@@ -3296,7 +3661,8 @@ def render_html_report(summary: dict, rel_dir: Path, art_dir: Path | None = None
       Timestamp: {html.escape(summary['timestamp'])} ·
       Duration: {summary['duration_s']:.1f}s ·
       Prev: <code>{html.escape(str(summary.get('prev_version') or 'none'))}</code> ·
-      Flakes: {fp['flaky_count']}/{fp['max_flaky']} {_badge('PASS' if fp['passed'] else 'FAIL')}
+      Flakes: {fp['flaky_count']}/{fp['max_flaky']} {_badge('PASS' if fp['passed'] else 'FAIL')} ·
+      Skips: {sp['total_skips']} ({sp['allowlisted_count']} allowlisted, {sp['unallowlisted_count']} unallowlisted) {_badge('PASS' if sp['passed'] else 'FAIL')}
     </div>
   </div>
   <div style="font-size:18px">{_badge(verdict)}</div>
@@ -3351,6 +3717,13 @@ def render_html_report(summary: dict, rel_dir: Path, art_dir: Path | None = None
   <table><thead><tr><th>Mode</th><th>Steps</th><th>Status</th><th>Pass/Fail</th><th>Duration</th><th>Log</th></tr></thead>
   <tbody>{"".join(ff_rows) or '<tr><td colspan="6">Skipped</td></tr>'}</tbody></table>
   {ewm_soak_section}
+</section>
+
+<section>
+  <h2>Skips &amp; Allowlist Audit</h2>
+  <p class="meta">Total skips: {sp['total_skips']} ({sp['allowlisted_count']} allowlisted, {sp['unallowlisted_count']} unallowlisted) {_badge('PASS' if sp['passed'] else 'FAIL')}</p>
+  <table><thead><tr><th>Phase</th><th>Suite</th><th>Check</th><th>Status</th><th>Runtime Reason</th><th>Allowlist Reason</th></tr></thead>
+  <tbody>{"".join(skip_rows) or '<tr><td colspan="6">0 skips</td></tr>'}</tbody></table>
 </section>
 
 <p class="meta">Raw JSON: <a href="summary.json">summary.json</a></p>
@@ -3575,8 +3948,9 @@ def main() -> int:
         if auto_scratch:
             shutil.rmtree(scratch_dir, ignore_errors=True)
 
+    skip_policy = summarize_skips(phases_out)
     phase_ok = all(p.get("verdict") == "PASS" for p in phases_out.values())
-    overall = "PASS" if (phase_ok and flakes.passed) else "FAIL"
+    overall = "PASS" if (phase_ok and flakes.passed and skip_policy["passed"]) else "FAIL"
 
     summary = {
         "schema_version": "1.0",
@@ -3594,6 +3968,7 @@ def main() -> int:
             "nproc": os.cpu_count() or 1,
         },
         "flake_policy": flakes.to_dict(),
+        "skip_policy": skip_policy,
         "test_env": test_env_info,
         "phases": phases_out,
     }
@@ -3604,6 +3979,8 @@ def main() -> int:
     report_path.write_text(render_html_report(summary, rel_dir, art_dir=art_dir), encoding="utf-8")
 
     print(f"\n==== RELEASE GATE {overall} ({summary['duration_s']:.1f}s) ====", flush=True)
+    for skip_line in format_skip_summary_lines(skip_policy):
+        print(f"  {skip_line}", flush=True)
     print(f"  summary:   {summary_path}", flush=True)
     print(f"  report:    {report_path}", flush=True)
     print(f"  artifacts: {art_dir}", flush=True)

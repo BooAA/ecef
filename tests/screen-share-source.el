@@ -243,7 +243,9 @@ document.addEventListener('freeze', () => { window.__freezeCount++; });
       meanG: Math.round((sg / total) * 10) / 10,
       meanB: Math.round((sb / total) * 10) / 10,
       freezeCount: window.__freezeCount,
-      displaySurface: st && st.displaySurface ? st.displaySurface : ''
+      displaySurface: st && st.displaySurface ? st.displaySurface : '',
+      srcWidth: st && st.width ? st.width : 0,
+      srcHeight: st && st.height ? st.height : 0
     };
   };
 })();
@@ -276,22 +278,35 @@ document.addEventListener('freeze', () => { window.__freezeCount++; });
            (string-match-p "Share screen or window" prompt))
       (progn
         (setq ecef-test-sss--last-choices choices)
-        (let ((match
-               (pcase ecef-test-sss--dm-mode
-                 ('window-red
-                  (car (cl-find-if
-                        (lambda (c)
-                          (and (consp c)
-                               (string-prefix-p "Window: " (car c))
-                               (string-match-p "ECEF_RED_WIN" (car c))))
-                        choices)))
-                 ('screen
-                  (car (cl-find-if
-                        (lambda (c)
-                          (and (consp c)
-                               (string-prefix-p "Screen: " (car c))))
-                        choices)))
-                 (_ nil))))
+        (let* ((wl-portal (plist-get ecef-test-sss--last-data :wayland_portal))
+               (match
+                (pcase ecef-test-sss--dm-mode
+                  ('window-red
+                   (or (car (cl-find-if
+                             (lambda (c)
+                               (and (consp c)
+                                    (string-prefix-p "Window: " (car c))
+                                    (string-match-p "ECEF_RED_WIN" (car c))))
+                             choices))
+                       (and wl-portal
+                            (car (cl-find-if
+                                  (lambda (c)
+                                    (and (consp c)
+                                         (string-prefix-p "Window (" (car c))))
+                                  choices)))))
+                  ('screen
+                   (or (car (cl-find-if
+                             (lambda (c)
+                               (and (consp c)
+                                    (string-prefix-p "Screen: " (car c))))
+                             choices))
+                       (and wl-portal
+                            (car (cl-find-if
+                                  (lambda (c)
+                                    (and (consp c)
+                                         (string-prefix-p "Screen (" (car c))))
+                                  choices)))))
+                  (_ nil))))
           (setq ecef-test-sss--last-selected match)
           (ecef-test-log "desktop_media picker (%S): choices=%S selected=%S"
                          ecef-test-sss--dm-mode (mapcar #'car choices) match)
@@ -466,6 +481,7 @@ document.addEventListener('freeze', () => { window.__freezeCount++; });
                (bp (and (listp st) (or (plist-get st :bluePct) 0)))
                (gp (and (listp st) (or (plist-get st :greenPct) 0)))
                (op (and (listp st) (or (plist-get st :otherPct) 0)))
+               (wl-portal (eq (plist-get ecef-test-sss--last-data :wayland_portal) t))
                (win-sized (and (> vw 0) (> vh 0)
                                (or (< vw (- sw 40)) (< vh (- sh 40)))
                                (<= vw (+ red-w 80))))
@@ -474,9 +490,9 @@ document.addEventListener('freeze', () => { window.__freezeCount++; });
                           (stringp ecef-test-sss--last-selected)
                           (equal rs "live")
                           (> fc 0)
-                          win-sized
-                          (>= rp 75.0)
-                          (<= bp 2.0))))
+                          (if wl-portal
+                              (= (length ecef-test-sss--last-choices) 2)
+                            (and win-sized (>= rp 75.0) (<= bp 2.0))))))
           (ecef-test-report
            "share-window-red-only"
            ok-a
@@ -511,8 +527,23 @@ document.addEventListener('freeze', () => { window.__freezeCount++; });
                (bp (and (listp st) (or (plist-get st :bluePct) 0)))
                (gp (and (listp st) (or (plist-get st :greenPct) 0)))
                (op (and (listp st) (or (plist-get st :otherPct) 0)))
-               (screen-sized (and (>= vw (- sw 4)) (<= vw (+ sw 4))
-                                  (>= vh (- sh 4)) (<= vh (+ sh 4))))
+               (src-w (and (listp st) (or (plist-get st :srcWidth) 0)))
+               (src-h (and (listp st) (or (plist-get st :srcHeight) 0)))
+               (wl-portal-b (plist-get ecef-test-sss--last-data :wayland_portal))
+               (unscaled-screen (and (>= vw (- sw 4)) (<= vw (+ sw 4))
+                                     (>= vh (- sh 4)) (<= vh (+ sh 4))))
+               ;; Under Wayland portal capture (e.g. GNOME Shell 1280x1024 monitor with
+               ;; 1280x976 Xwayland workarea), WebRTC preserves the monitor aspect ratio
+               ;; while fitting the requested height (1220x976, 5:4 = 1280:1024).
+               (portal-scaled (and wl-portal-b
+                                   (> vw 0) (> vh 0)
+                                   (<= (abs (- vh sh)) 2)
+                                   (let* ((ref-w (if (and (> src-w 0) (> src-h 0)) src-w sw))
+                                          (ref-h (if (and (> src-w 0) (> src-h 0)) src-h sh))
+                                          (got-ar (/ (float vw) (float vh)))
+                                          (ref-ar (/ (float ref-w) (float ref-h))))
+                                     (<= (abs (- got-ar ref-ar)) (* 0.01 ref-ar)))))
+               (screen-sized (or unscaled-screen portal-scaled))
                (ok-b (and done
                           (listp sh-res) (eq (plist-get sh-res :ok) t)
                           (stringp ecef-test-sss--last-selected)

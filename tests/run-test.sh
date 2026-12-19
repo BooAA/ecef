@@ -89,7 +89,9 @@ export ECEF_TEST_RESULT="$RESULT"
 export ECEF_TEST_OUT="$OUT"
 export ECEF_TEST_PROJ="$PROJ"
 export ECEF_TEST_TIMEOUT="$TIMEOUT"
-unset WAYLAND_DISPLAY
+if [ -z "${ECEF_TEST_KEEP_WAYLAND:-}" ]; then
+  unset WAYLAND_DISPLAY
+fi
 unset SESSION_MANAGER
 
 # Resolve persistent private test ELPA dir before redirecting HOME/XDG_CACHE_HOME.

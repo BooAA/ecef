@@ -1159,5 +1159,189 @@ class ProfileSelectionAndDedup(unittest.TestCase):
                     self.assertEqual(rg.main(), 0, prof)
 
 
+class LoudSkipsAndWaylandTier(unittest.TestCase):
+    """Verify Loud Skips allowlist enforcement/reporting and Wayland-session functional tier."""
+
+    def _run_gate_with_fake_functional(self, root: Path, profile: str, inject_fn):
+        rel = root / "rel"
+        art = root / "art"
+        scratch = root / "scratch"
+        complete_env = {"complete": True, "require": False, "rc": 0, "variants": {}, "missing_or_stale": []}
+
+        def fake_run(cmd, lp, env=None, cwd=None, timeout=None, append=False, header=""):
+            lp.parent.mkdir(parents=True, exist_ok=True)
+            lp.write_text("ok\n")
+            inject_fn(cmd, env or {})
+            return 0, 0.1
+
+        argv = [
+            "release-gate.py", "--profile", profile, "--version", "v1.1.0-test",
+            "--releases-dir", str(rel), "--artifacts-dir", str(art),
+            "--displays", ":189", "--phases", "functional", "--emacs", sys.executable,
+        ]
+        buf = io.StringIO()
+        with mock.patch.object(sys, "argv", argv), \
+             mock.patch.dict(os.environ, {"ECEF_TEST_OUT_DIR": str(scratch)}, clear=False), \
+             mock.patch.object(rg, "check_test_environment", return_value=complete_env), \
+             mock.patch.object(rg, "run_cmd_logged", side_effect=fake_run), \
+             mock.patch.object(rg, "_run_san_build_and_test", return_value=(0, 0.1)), \
+             contextlib.redirect_stdout(buf), \
+             contextlib.redirect_stderr(io.StringIO()):
+            rc = rg.main()
+        summary = json.loads((rel / "v1.1.0-test" / "summary.json").read_text())
+        report = (rel / "v1.1.0-test" / "report.html").read_text()
+        return rc, buf.getvalue(), summary, report
+
+    def test_unallowlisted_skip_fails_gate_and_prints_summary(self):
+        with tempfile.TemporaryDirectory() as d:
+            def inject(cmd, env):
+                if any("hermetic-flake.jsonl" in a for a in cmd):
+                    out_dir = Path(env["ECEF_TEST_OUT_DIR"]) / "video"
+                    out_dir.mkdir(parents=True, exist_ok=True)
+                    (out_dir / "video.result").write_text(
+                        "PASS video-plays-frames ok\n"
+                        "SKIP video-vaapi-decode hardware VA-API unavailable\n"
+                    )
+
+            rc, stdout, summary, report = self._run_gate_with_fake_functional(Path(d), "fast", inject)
+            self.assertEqual(rc, 1)
+            self.assertEqual(summary["verdict"], "FAIL")
+            self.assertEqual(summary["phases"]["functional"]["verdict"], "FAIL")
+            sp = summary["skip_policy"]
+            self.assertFalse(sp["passed"])
+            self.assertEqual(sp["total_skips"], 1)
+            self.assertEqual(sp["unallowlisted_count"], 1)
+            self.assertEqual(sp["entries"][0]["check"], "video-vaapi-decode")
+            self.assertFalse(sp["entries"][0]["allowlisted"])
+            self.assertIn("Skips: 1 total (0 allowlisted, 1 unallowlisted)", stdout)
+            self.assertIn("[SKIP UNALLOWLISTED -> FAIL] functional/video/video-vaapi-decode", stdout)
+            self.assertIn("video-vaapi-decode", report)
+            self.assertIn("NOT IN SKIP_ALLOWLIST", report)
+
+    def test_allowlisted_skip_passes_gate_and_prints_reason(self):
+        with tempfile.TemporaryDirectory() as d:
+            def inject(cmd, env):
+                if any("extended-flake.jsonl" in a for a in cmd):
+                    fh = Path(cmd[cmd.index("--flake-history") + 1])
+                    fh.parent.mkdir(parents=True, exist_ok=True)
+                    fh.write_text(json.dumps({
+                        "suite": "drm-widevine", "status": "SKIP", "live_net": True,
+                        "skip_reason": "libwidevinecdm.so absent",
+                        "skip_lines": ["SKIP drm-widevine libwidevinecdm.so absent"],
+                    }) + "\n")
+                    out_dir = Path(env["ECEF_TEST_OUT_DIR"]) / "office-server"
+                    out_dir.mkdir(parents=True, exist_ok=True)
+                    (out_dir / "office-server.result").write_text(
+                        "PASS etherpad ok\n"
+                        "SKIP cryptpad-rootless-config needs custom config.js\n"
+                    )
+
+            rc, stdout, summary, report = self._run_gate_with_fake_functional(Path(d), "fast", inject)
+            self.assertEqual(rc, 0)
+            self.assertEqual(summary["verdict"], "PASS")
+            sp = summary["skip_policy"]
+            self.assertTrue(sp["passed"])
+            self.assertEqual(sp["total_skips"], 2)
+            self.assertEqual(sp["allowlisted_count"], 2)
+            self.assertEqual(sp["unallowlisted_count"], 0)
+            self.assertIn("Skips: 2 total (2 allowlisted, 0 unallowlisted)", stdout)
+            self.assertIn("[SKIP ALLOWLISTED] functional/drm-widevine/drm-widevine", stdout)
+            self.assertIn(rg.SKIP_ALLOWLIST["drm-widevine"], stdout)
+            self.assertIn("[SKIP ALLOWLISTED] functional/office-server/cryptpad-rootless-config", stdout)
+            self.assertIn(rg.SKIP_ALLOWLIST["cryptpad-rootless-config"], stdout)
+            self.assertIn("Skips &amp; Allowlist Audit", report)
+            self.assertIn("cryptpad-rootless-config", report)
+            self.assertIn("drm-widevine", report)
+
+    def test_unallowlisted_skip_in_soak_fails(self):
+        class DM:
+            def start_x(self, disp, geom):
+                pass
+
+            def stop_x(self, disp):
+                pass
+
+            def pick_display(self):
+                return ":189"
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+
+            def fake_run(cmd, lp, env=None, cwd=None, timeout=None, append=False, header=""):
+                lp.parent.mkdir(parents=True, exist_ok=True)
+                lp.write_text("ok\n")
+                out_dir = Path(env["ECEF_TEST_OUT_DIR"])
+                out_dir.mkdir(parents=True, exist_ok=True)
+                if env.get("ECEF_TEST_WM") == "exwm":
+                    (out_dir / "soak.result").write_text("SKIP exwm-wm EXWM not installed\n")
+                else:
+                    for name in ("soak", "focus-fuzz", "ewm-real", "ewm-focus-fuzz"):
+                        (out_dir / f"{name}.result").write_text("PASS ok\n")
+                return 0, 0.1
+
+            with mock.patch.object(rg, "run_cmd_logged", side_effect=fake_run), \
+                 mock.patch.object(rg, "display_active", return_value=True), \
+                 mock.patch.dict(os.environ, {
+                     "ECEF_TEST_EMACS_PGTK": sys.executable,
+                     "ECEF_TEST_EMACS_PWAYL": sys.executable,
+                 }, clear=False), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                args = argparse.Namespace(profile="fast", emacs="emacs")
+                res = rg.run_soak(args, root / "rel", root / "scratch", DM(), art_dir=root / "art")
+            self.assertEqual(res["verdict"], "FAIL")
+            self.assertEqual(res["soak_exwm"]["status"], "FAIL")
+            self.assertTrue(any(s["check"] == "exwm-wm" and not s["allowlisted"] for s in res["skips"]))
+
+    def test_wayland_session_tier_wired_for_release_and_full_only(self):
+        for prof, want_wl in (("smoke", False), ("fast", False), ("release", True), ("full", True)):
+            with self.subTest(prof=prof), tempfile.TemporaryDirectory() as d:
+                seen = []
+
+                def fake_run(cmd, lp, env=None, cwd=None, timeout=None, append=False, header=""):
+                    lp.parent.mkdir(parents=True, exist_ok=True)
+                    lp.write_text("ok\n")
+                    seen.append(list(cmd))
+                    return 0, 0.1
+
+                root = Path(d)
+                args = argparse.Namespace(profile=prof, emacs="emacs", displays=":189", phases="functional")
+                with mock.patch.object(rg, "run_cmd_logged", side_effect=fake_run), \
+                     mock.patch.object(rg, "_run_san_build_and_test", return_value=(0, 0.1)), \
+                     contextlib.redirect_stdout(io.StringIO()):
+                    res = rg.run_functional_safety(
+                        args, root / "rel", root / "scratch", [":189"], rg.FlakeTracker(),
+                        art_dir=root / "art",
+                    )
+                self.assertEqual(res["verdict"], "PASS")
+                wl_cmds = [c for c in seen if any("wayland-xwayland-session.sh" in a for a in c)]
+                item_names = [it["name"] for it in res["items"]]
+                if want_wl:
+                    self.assertIn("wayland-session", item_names)
+                    self.assertEqual(len(wl_cmds), 1)
+                    for suite in rg.WAYLAND_SESSION_SUITES:
+                        self.assertIn(suite, wl_cmds[0])
+                else:
+                    self.assertNotIn("wayland-session", item_names)
+                    self.assertEqual(wl_cmds, [])
+
+    def test_wayland_xwayland_session_dry_run_and_display_guard(self):
+        script = HERE / "wayland-xwayland-session.sh"
+        self.assertTrue(script.is_file())
+        self.assertTrue(os.access(script, os.X_OK))
+        r = subprocess.run(
+            ["bash", str(script), "--dry-run", "--display", ":197"],
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("DISPLAY=:197", r.stdout)
+        self.assertIn("SUITES=video-pixels hwdec-mse screen-share-source cuj5 ime", r.stdout)
+        for bad_disp in (":0", ":20"):
+            bad = subprocess.run(
+                ["bash", str(script), "--dry-run", "--display", bad_disp],
+                capture_output=True, text=True, timeout=10,
+            )
+            self.assertNotEqual(bad.returncode, 0)
+
+
 if __name__ == "__main__":
     sys.exit(unittest.main())

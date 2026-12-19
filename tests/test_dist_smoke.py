@@ -75,7 +75,7 @@ def extract_tarball(tarball_path: str, dest_dir: str) -> str:
 
 
 def verify_manifest_and_sums(bundle_dir: str) -> None:
-    for req in ("BUILD-MANIFEST", "SHA256SUMS"):
+    for req in ("BUILD-MANIFEST", "SHA256SUMS", "doc/ecef.info", "doc/ecef-dev.info"):
         p = os.path.join(bundle_dir, req)
         if not os.path.isfile(p):
             raise RuntimeError(f"missing required bundle file: {p}")
@@ -629,10 +629,14 @@ def run_self_test() -> int:
     with tempfile.TemporaryDirectory(prefix="ecef-dist-selftest-") as tmp:
         mock_src = os.path.join(tmp, "src", "ecef-mock")
         os.makedirs(os.path.join(mock_src, "build", "host"), exist_ok=True)
+        os.makedirs(os.path.join(mock_src, "doc"), exist_ok=True)
         with open(os.path.join(mock_src, "BUILD-MANIFEST"), "w", encoding="utf-8") as f:
             f.write("bundle_name: ecef\n")
         with open(os.path.join(mock_src, "SHA256SUMS"), "w", encoding="utf-8") as f:
             f.write("")
+        for info_name in ("ecef.info", "ecef-dev.info"):
+            with open(os.path.join(mock_src, "doc", info_name), "w", encoding="utf-8") as f:
+                f.write("mock info\n")
         host_src = os.path.join(mock_src, "build", "host", "ecef-host")
         with open(host_src, "w", encoding="utf-8") as f:
             f.write("#!/bin/sh\necho ecef-host mock\n")
