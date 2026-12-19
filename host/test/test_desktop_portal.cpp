@@ -58,6 +58,7 @@ struct MockNodeInfo {
 };
 
 int gMockVersion = -1; // -1 = no ScreenCast interface, >=0 = uint32 version
+int gMockDelayMs = 0;
 
 void *mockGetProperty(void * /*conn*/,
                       const char * /*sender*/,
@@ -67,6 +68,9 @@ void *mockGetProperty(void * /*conn*/,
                       void ** /*err*/,
                       void * /*userData*/)
 {
+    if (gMockDelayMs > 0) {
+        usleep(static_cast<useconds_t>(gMockDelayMs) * 1000u);
+    }
     void *gio = dlopen("libgio-2.0.so.0", RTLD_LAZY | RTLD_NOLOAD);
     if (!gio) return nullptr;
     using VariantNewFn = void *(*)(const char *, ...);
@@ -77,9 +81,10 @@ void *mockGetProperty(void * /*conn*/,
     return variantNew("u", static_cast<uint32_t>(gMockVersion));
 }
 
-int runMockPortal(int version, int readyFd)
+int runMockPortal(int version, int readyFd, int delayMs = 0)
 {
     gMockVersion = version;
+    gMockDelayMs = delayMs;
 
     ecef::detail::GioDbusApi api;
     if (!api.load()) return 2;
@@ -138,7 +143,7 @@ int runMockPortal(int version, int readyFd)
     return 0;
 }
 
-ChildGuard spawnMockPortal(const char *busAddr, int version)
+ChildGuard spawnMockPortal(const char *busAddr, int version, int delayMs = 0)
 {
     int readyPipe[2];
     CHECK(pipe(readyPipe) == 0);
@@ -149,10 +154,12 @@ ChildGuard spawnMockPortal(const char *busAddr, int version)
         setenv("DBUS_SESSION_BUS_ADDRESS", busAddr, 1);
         char verBuf[32];
         char fdBuf[32];
+        char delayBuf[32];
         std::snprintf(verBuf, sizeof(verBuf), "%d", version);
         std::snprintf(fdBuf, sizeof(fdBuf), "%d", readyPipe[1]);
+        std::snprintf(delayBuf, sizeof(delayBuf), "%d", delayMs);
         execl("/proc/self/exe", "ecef-desktop-portal-test",
-              "--mock-portal", verBuf, fdBuf, nullptr);
+              "--mock-portal", verBuf, fdBuf, delayBuf, nullptr);
         _exit(127);
     }
     close(readyPipe[1]);
@@ -168,7 +175,8 @@ ChildGuard spawnMockPortal(const char *busAddr, int version)
 int main(int argc, char **argv)
 {
     if (argc >= 4 && std::strcmp(argv[1], "--mock-portal") == 0) {
-        return runMockPortal(std::atoi(argv[2]), std::atoi(argv[3]));
+        int delayMs = (argc >= 5) ? std::atoi(argv[4]) : 0;
+        return runMockPortal(std::atoi(argv[2]), std::atoi(argv[3]), delayMs);
     }
     // 1. Wayland capture session detection (X11 must never require portal).
     CHECK(ecef::waylandCaptureSession(true, nullptr, nullptr));
@@ -181,9 +189,6 @@ int main(int argc, char **argv)
     CHECK(ecef::waylandCaptureSession(false, "wayland-0", "wayland"));
 
     // 2. Missing / unreachable session D-Bus reports portal unavailable.
-    CHECK(!ecef::isDbusServiceAvailable(nullptr));
-    CHECK(!ecef::isDbusServiceAvailable(""));
-
     char tmpl[] = "/tmp/ecef-portal-test-XXXXXX";
     char *tmp = mkdtemp(tmpl);
     CHECK(tmp != nullptr);
@@ -194,10 +199,10 @@ int main(int argc, char **argv)
     // Prevent GLib from falling back to X11 D-Bus autolaunch when DISPLAY is
     // inherited from the test runner environment.
     unsetenv("DISPLAY");
-    CHECK(!ecef::isDbusServiceAvailable("org.freedesktop.portal.Desktop"));
+    CHECK(!ecef::isScreenCastPortalAvailable());
 
     setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/ecef-test-dbus-sock", 1);
-    CHECK(!ecef::isDbusServiceAvailable("org.freedesktop.portal.Desktop"));
+    CHECK(!ecef::isScreenCastPortalAvailable());
 
     // 3. Live private dbus-daemon (when installed): verify NameHasOwner +
     //    ListActivatableNames against a clean bus without portal service.
@@ -252,14 +257,11 @@ int main(int argc, char **argv)
         CHECK(!addr.empty());
 
         setenv("DBUS_SESSION_BUS_ADDRESS", addr.c_str(), 1);
-        CHECK(ecef::isDbusServiceAvailable("org.freedesktop.DBus"));
-        CHECK(!ecef::isDbusServiceAvailable("org.freedesktop.portal.Desktop"));
         CHECK(!ecef::isScreenCastPortalAvailable());
 
         // Portal bus name owned WITHOUT ScreenCast interface -> must return false.
         {
             ChildGuard noScPortal = spawnMockPortal(addr.c_str(), -1);
-            CHECK(ecef::isDbusServiceAvailable("org.freedesktop.portal.Desktop"));
             CHECK(!ecef::isScreenCastPortalAvailable());
         }
 
@@ -272,6 +274,12 @@ int main(int argc, char **argv)
         // ScreenCast interface exported with version >= 1 -> must return true.
         {
             ChildGuard validPortal = spawnMockPortal(addr.c_str(), 4);
+            CHECK(ecef::isScreenCastPortalAvailable());
+        }
+
+        // Slow portal (2000 ms delay) still resolves cleanly with default timeout.
+        {
+            ChildGuard slowPortal = spawnMockPortal(addr.c_str(), 4, 2000);
             CHECK(ecef::isScreenCastPortalAvailable());
         }
     }

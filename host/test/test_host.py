@@ -2068,7 +2068,7 @@ def run_tests(host_bin: str, display: str):
         rc = client.proc.wait(timeout=10)
         assert rc == 0, f"non-zero exit on SHUTDOWN: {rc}"
 
-        # 18. IME (fcitx5-frontend-qt6 in embedded window)
+        # 18. IME (fcitx5 / GTK IM context in embedded window)
         test_ime_fcitx5(host_bin, display, base, tmp_dir)
 
         # 19. Renderer-unresponsive detection
@@ -2137,6 +2137,9 @@ def run_tests(host_bin: str, display: str):
 
         # 36. Cross-origin iframe <select> + readOnly <textarea> focus tracker
         test_cross_origin_iframe_select_and_readonly_focus(host_bin, display, base)
+
+        # 37. Async Wayland ScreenCast portal probe must not stall TID_UI / PING
+        test_wayland_portal_probe_nonblocking(host_bin, display, tmp_dir)
 
     finally:
         if ffmpeg_proc and ffmpeg_proc.poll() is None:
@@ -2461,6 +2464,157 @@ def test_cross_origin_iframe_select_and_readonly_focus(host_bin: str, display: s
         main_srv.server_close()
         sub_srv.shutdown()
         sub_srv.server_close()
+
+
+def test_wayland_portal_probe_nonblocking(host_bin: str, display: str, tmp_dir: str):
+    """B3: A 2s slow ScreenCast D-Bus portal probe must not stall TID_UI / PING."""
+    portal_test_bin = os.path.join(os.path.dirname(host_bin), "ecef-desktop-portal-test")
+    if not (os.path.exists("/usr/bin/dbus-daemon") and os.access(portal_test_bin, os.X_OK)):
+        print("[SKIP] 37. Wayland portal async test (dbus-daemon or ecef-desktop-portal-test missing)")
+        return
+
+    bus_dir = tempfile.mkdtemp(prefix="ecef-portal-bus-", dir=tmp_dir)
+    bus_cfg = os.path.join(bus_dir, "bus.conf")
+    with open(bus_cfg, "w") as f:
+        f.write(
+            '<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN"\n'
+            ' "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">\n'
+            "<busconfig>\n"
+            "  <type>session</type>\n"
+            f"  <listen>unix:tmpdir={bus_dir}</listen>\n"
+            '  <policy context="default">\n'
+            '    <allow send_destination="*"/>\n'
+            '    <allow eavesdrop="true"/>\n'
+            '    <allow own="*"/>\n'
+            '    <allow user="*"/>\n'
+            "  </policy>\n"
+            "</busconfig>\n"
+        )
+
+    dbus_proc = subprocess.Popen(
+        [
+            "/usr/bin/dbus-daemon",
+            "--config-file", bus_cfg,
+            "--nofork", "--nopidfile", "--print-address=1",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    portal_proc = None
+    srv = None
+    c = None
+    try:
+        bus_addr = dbus_proc.stdout.readline().decode("utf-8").strip()
+        assert bus_addr, "dbus-daemon failed to print session bus address"
+
+        rfd, wfd = os.pipe()
+        portal_env = os.environ.copy()
+        portal_env["DBUS_SESSION_BUS_ADDRESS"] = bus_addr
+        portal_proc = subprocess.Popen(
+            [portal_test_bin, "--mock-portal", "4", str(wfd), "2000"],
+            env=portal_env,
+            pass_fds=(wfd,),
+        )
+        os.close(wfd)
+        ready = os.read(rfd, 1)
+        os.close(rfd)
+        assert ready == b"1", f"mock portal failed to start: ready={ready!r}"
+
+        page_html = (
+            "<!doctype html><html><body style='margin:0'>"
+            "<button id='dm' style='width:400px;height:300px'"
+            " onclick='navigator.mediaDevices.getDisplayMedia({video:true}).catch(()=>{})'>"
+            "Share</button></body></html>"
+        ).encode()
+
+        class PortalPageHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(page_html)
+
+            def log_message(self, fmt, *args):
+                pass
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), PortalPageHandler)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+        c = HostClient(
+            host_bin,
+            display,
+            extra_env={
+                "DBUS_SESSION_BUS_ADDRESS": bus_addr,
+                "XDG_SESSION_TYPE": "wayland",
+                "WAYLAND_DISPLAY": "wayland-fake-ecef-test",
+            },
+        )
+        c.send(ECEF_MSG_HELLO, 0, {"version": 1}, serial=1)
+        c.wait_event(lambda e: e[0] == ECEF_MSG_HELLO_REPLY)
+        c.send(ECEF_CMD_CREATE_VIEW, 1, {"url": f"http://127.0.0.1:{port}/", "toplevel": True},
+               flags=ECEF_FLAG_ESSENTIAL)
+        c.wait_event(lambda e: e[0] == ECEF_EVT_XWINDOW and e[2] == 1 and e[4].get("xid", 0) > 0)
+        c.send(ECEF_CMD_RESIZE, 1, {"x": 0, "y": 0, "w": 400, "h": 300})
+        c.send(ECEF_CMD_SET_VISIBLE, 1, {"visible": True})
+        c.wait_event(
+            lambda e: e[0] == ECEF_EVT_LOAD_STATE and e[2] == 1 and e[4].get("state") == "succeeded",
+            timeout=15.0,
+        )
+        c.drain(0.3)
+
+        # Trigger getDisplayMedia() with a trusted click; the mock portal delays 2000 ms.
+        ev_idx = len(c.events)
+        c.send(ECEF_CMD_CLICK, 1, {"x": 100.0, "y": 100.0, "button": 1})
+
+        # While the 2 s D-Bus probe is in flight, TID_UI PING/PONG RTT must stay < 100 ms.
+        max_rtt_ms = 0.0
+        for i in range(6):
+            time.sleep(0.15)
+            p_idx = len(c.events)
+            seq = 500 + i
+            t0 = time.monotonic()
+            c.send(ECEF_MSG_PING, 0, {"seq": seq}, serial=seq, flags=ECEF_FLAG_HIGH_PRIORITY)
+            ev_p = c.wait_event(
+                lambda e, s=seq: e[0] == ECEF_MSG_PONG and e[3] == s,
+                timeout=5.0,
+                start_idx=p_idx,
+            )
+            rtt_ms = (time.monotonic() - t0) * 1000.0
+            max_rtt_ms = max(max_rtt_ms, rtt_ms)
+            assert ev_p[4].get("seq") == seq
+            assert rtt_ms < 100.0, (
+                f"TID_UI stalled during ScreenCast portal probe: PING #{i} RTT={rtt_ms:.1f}ms >= 100ms"
+            )
+
+        # After the 2 s delay, desktop_media UI_REQUEST must still arrive cleanly.
+        ev_dm = c.wait_event(
+            lambda e: e[0] == ECEF_EVT_UI_REQUEST and e[2] == 1 and e[4].get("kind") == "desktop_media",
+            timeout=6.0,
+            start_idx=ev_idx,
+        )
+        assert ev_dm[4].get("wayland_portal") is True, f"expected wayland_portal=True: {ev_dm}"
+        c.send(ECEF_CMD_UI_REPLY, 1, {"accepted": False}, serial=ev_dm[3])
+        c.send(ECEF_MSG_SHUTDOWN, 0, {})
+        assert c.proc.wait(timeout=10) == 0
+        print(f"[PASS] 37. Async Wayland ScreenCast portal probe (2s delay, max PING RTT={max_rtt_ms:.1f}ms)")
+    finally:
+        if c is not None:
+            c.close()
+        if srv is not None:
+            srv.shutdown()
+            srv.server_close()
+        if portal_proc is not None:
+            portal_proc.terminate()
+            try:
+                portal_proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                portal_proc.kill()
+        dbus_proc.terminate()
+        try:
+            dbus_proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            dbus_proc.kill()
 
 
 def main():

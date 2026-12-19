@@ -182,6 +182,11 @@ public:
                     CefRefPtr<CefDictionaryValue> opts = nullptr);
     void onPdfPrintFinished(uint32_t serial, const std::string &path, bool ok);
     void handleUiReply(uint32_t serial, bool accepted, CefRefPtr<CefValue> value, bool reset = false);
+    void finishWaylandDesktopMediaPermission(const std::string &origin,
+                                             uint32_t requestedPermissions,
+                                             bool desktopAudio,
+                                             CefRefPtr<CefMediaAccessCallback> callback,
+                                             bool portalAvailable);
     bool handleDownloadAction(uint32_t dlId, const std::string &action, const std::string &path);
     void captureScreenshot(const std::string &path, std::function<void(bool)> done);
 

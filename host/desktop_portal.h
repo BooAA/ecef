@@ -197,31 +197,14 @@ struct GioDbusApi {
 
 } // namespace detail
 
-// Queries the active D-Bus session bus to check whether `serviceName`
-// (typically "org.freedesktop.portal.Desktop") is currently owned or
-// activatable.  Uses a fresh private GDBusConnection from the current
-// DBUS_SESSION_BUS_ADDRESS so it never shares or caches a singleton bus.
-inline bool isDbusServiceAvailable(const char *serviceName, int timeoutMs = 500)
-{
-    if (!serviceName || !*serviceName) return false;
-
-    detail::GioDbusApi api;
-    if (!api.load()) return api.gioMissing; // Fail open if GIO is unavailable.
-
-    void *conn = api.openSessionBus();
-    if (!conn) return false;
-
-    bool found = api.hasServiceOnBus(conn, serviceName, timeoutMs);
-    api.closeSessionBus(conn);
-    return found;
-}
-
 // Verifies that org.freedesktop.portal.Desktop is present AND actually exports
 // org.freedesktop.portal.ScreenCast (version >= 1) on /org/freedesktop/portal/desktop.
 // WHY: Minimal desktops can own org.freedesktop.portal.Desktop (e.g. for
 // FileChooser/Settings) without any ScreenCast backend; checking ScreenCast
 // version prevents getDisplayMedia() from resolving with a dead track.
-inline bool isScreenCastPortalAvailable(int timeoutMs = 500)
+// NOTE: Call off TID_UI (e.g., TID_FILE_USER_BLOCKING) so slow D-Bus activation
+// never stalls UI/IPC or triggers the module watchdog.
+inline bool isScreenCastPortalAvailable(int timeoutMs = 3000)
 {
     detail::GioDbusApi api;
     if (!api.load()) return api.gioMissing; // Fail open if GIO is unavailable.
