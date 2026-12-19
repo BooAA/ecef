@@ -313,7 +313,7 @@ window._ready=true;
   (ecef-test-js id "window.scrollTo(0,200); 1" 0)
   (ecef-test-sleep 0.1)
   (let ((vx (buffer-local-value 'ecef--xid buf)))
-    ;; In top-level EXWM mode, QWindow::hide() sends ICCCM Withdraw and causes
+    ;; In top-level EXWM mode, XWithdrawWindow / CEF top-level hide sends ICCCM Withdraw and causes
     ;; EXWM to unmanage and kill BUF; switch buffers via EXWM instead.
     (if (ecef--toplevel-p)
         (progn

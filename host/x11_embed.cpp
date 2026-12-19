@@ -819,24 +819,36 @@ std::vector<DesktopSource> X11Embed::desktopScreens() const
         int mheight;
         unsigned long *outputs;
     };
-    void *xrandr = dlopen("libXrandr.so.2", RTLD_LAZY | RTLD_NOLOAD);
-    if (!xrandr) xrandr = dlopen("libXrandr.so.2", RTLD_LAZY);
-    if (xrandr) {
+    struct XrandrApi {
         using QueryExtFn = Bool (*)(Display *, int *, int *);
         using QueryVerFn = Status (*)(Display *, int *, int *);
         using GetMonFn = XrrMonitorInfo *(*)(Display *, Window, Bool, int *);
         using FreeMonFn = void (*)(XrrMonitorInfo *);
-        auto queryExt = reinterpret_cast<QueryExtFn>(dlsym(xrandr, "XRRQueryExtension"));
-        auto queryVer = reinterpret_cast<QueryVerFn>(dlsym(xrandr, "XRRQueryVersion"));
-        auto getMonitors = reinterpret_cast<GetMonFn>(dlsym(xrandr, "XRRGetMonitors"));
-        auto freeMonitors = reinterpret_cast<FreeMonFn>(dlsym(xrandr, "XRRFreeMonitors"));
+        QueryExtFn queryExt = nullptr;
+        QueryVerFn queryVer = nullptr;
+        GetMonFn getMonitors = nullptr;
+        FreeMonFn freeMonitors = nullptr;
+        bool loaded = false;
+
+        XrandrApi() {
+            void *lib = dlopen("libXrandr.so.2", RTLD_LAZY | RTLD_NOLOAD);
+            if (!lib) lib = dlopen("libXrandr.so.2", RTLD_LAZY | RTLD_LOCAL);
+            if (!lib) return;
+            queryExt = reinterpret_cast<QueryExtFn>(dlsym(lib, "XRRQueryExtension"));
+            queryVer = reinterpret_cast<QueryVerFn>(dlsym(lib, "XRRQueryVersion"));
+            getMonitors = reinterpret_cast<GetMonFn>(dlsym(lib, "XRRGetMonitors"));
+            freeMonitors = reinterpret_cast<FreeMonFn>(dlsym(lib, "XRRFreeMonitors"));
+            loaded = (queryExt && queryVer && getMonitors && freeMonitors);
+        }
+    };
+    static const XrandrApi xrandr;
+    if (xrandr.loaded) {
         int evBase = 0, errBase = 0, maj = 0, min = 0;
-        if (queryExt && queryVer && getMonitors && freeMonitors &&
-            queryExt(dpy_, &evBase, &errBase) &&
-            queryVer(dpy_, &maj, &min) &&
+        if (xrandr.queryExt(dpy_, &evBase, &errBase) &&
+            xrandr.queryVer(dpy_, &maj, &min) &&
             (maj > 1 || (maj == 1 && min >= 5))) {
             int nmon = 0;
-            XrrMonitorInfo *monitors = getMonitors(dpy_, DefaultRootWindow(dpy_), True, &nmon);
+            XrrMonitorInfo *monitors = xrandr.getMonitors(dpy_, DefaultRootWindow(dpy_), True, &nmon);
             if (monitors && nmon > 0) {
                 out.push_back({"screen:-1:0",
                                "Entire desktop (" + std::to_string(fullW) + "x" +
@@ -859,10 +871,10 @@ std::vector<DesktopSource> X11Embed::desktopScreens() const
                     out.push_back({"screen:" + std::to_string(static_cast<int64_t>(monitors[i].name)) + ":0",
                                    std::move(label)});
                 }
-                freeMonitors(monitors);
+                xrandr.freeMonitors(monitors);
                 return out;
             }
-            if (monitors) freeMonitors(monitors);
+            if (monitors) xrandr.freeMonitors(monitors);
         }
     }
 
@@ -1072,6 +1084,8 @@ XSettingsScale X11Embed::probeXSettingsScale()
     XSettingsScale out{};
     Display *dpy = XOpenDisplay(nullptr);
     if (!dpy) return out;
+    auto noopHandler = +[](Display *, XErrorEvent *) -> int { return 0; };
+    XErrorHandler prevHandler = XSetErrorHandler(noopHandler);
     int screen = DefaultScreen(dpy);
     std::string selName = "_XSETTINGS_S" + std::to_string(screen);
     Atom selAtom = XInternAtom(dpy, selName.c_str(), False);
@@ -1080,6 +1094,8 @@ XSettingsScale X11Embed::probeXSettingsScale()
     if (owner != None && propAtom != None) {
         out = parseXSettingsProperty(dpy, owner, propAtom);
     }
+    XSync(dpy, False);
+    XSetErrorHandler(prevHandler);
     XCloseDisplay(dpy);
     return out;
 }

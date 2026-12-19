@@ -90,7 +90,7 @@ Message type IDs are partitioned into ranges:
 | ID | Name | Dir | Payload JSON |
 |---|---|---|---|
 | `1` | `ECEF_MSG_HELLO` | M→H | `{"version":1}` |
-| `2` | `ECEF_MSG_HELLO_REPLY` | H→M | `{"version":1,"ok":true,"backend":"cef","cef":"...","chromium":"...","cef_build_id":"...","patch_set":"...","platform":"x11","hw_accel":true,"vaapi_requested":true,"pdf_viewer":true,"pipewire":true,"widevine_enabled":false,"nofile_soft":1048576,"nofile_hard":1048576,"error":""}` |
+| `2` | `ECEF_MSG_HELLO_REPLY` | H→M | `{"version":1,"ok":true,"backend":"cef","ecef_version":"1.1.0","cef":"...","chromium":"...","cef_build_id":"...","patch_set":"...","platform":"x11","hw_accel":true,"vaapi_requested":true,"pdf_viewer":true,"geolocation_enabled":false,"pipewire":true,"widevine_enabled":false,"widevine_cdm_path":"","widevine_cdm_version":"","remote_debugging_port":0,"persist_session_cookies":false,"nofile_soft":1048576,"nofile_hard":1048576,"error":""}` |
 | `3` | `ECEF_MSG_PING` | M→H | Empty or `{"seq":N}` (sent on high-priority lane) |
 | `4` | `ECEF_MSG_PONG` | H→M | Empty or `{"seq":N}` (sent on high-priority lane) |
 | `5` | `ECEF_MSG_SHUTDOWN` | M→H | Empty (graceful shutdown request before socket close) |
@@ -121,7 +121,7 @@ Message type IDs are partitioned into ranges:
 | `137` | `ECEF_CMD_CLEAR_PERMISSIONS` | Yes | `{"origin":"https://..."}` (or `{}` for all origins) |
 | `138` | `ECEF_CMD_SET_AUDIO_MUTED` | No | `{"muted":true}` |
 | `139` | `ECEF_CMD_SET_SETTINGS` | Yes | `{"javascript":true,"playback_requires_gesture":false,"audio_muted":false,"console_log":false}` (all fields optional; omitted fields are unchanged) |
-| `140` | `ECEF_CMD_DIAG` | No | `{"request":true,"screenshot_path":"/path/to/screenshot.png"}` (`screenshot_path` optional; if set with a valid `view_id`, grabs `win_->grabWindow()` to PNG); the host answers `ECEF_EVT_DIAG` with the same `serial` |
+| `140` | `ECEF_CMD_DIAG` | No | `{"request":true,"screenshot_path":"/path/to/screenshot.png"}` (`screenshot_path` optional; if set with a valid `view_id`, captures the page via CDP `Page.captureScreenshot` to PNG); the host answers `ECEF_EVT_DIAG` with the same `serial` |
 | `141` | `ECEF_CMD_WHEEL` | No | `{"x":100.0,"y":200.0,"dx":0,"dy":-120}` (mouse wheel event in CSS viewport pixels; `dx`/`dy` optional `angleDelta` units clamped to `[-12000, 12000]`; negative `dy` scrolls down) |
 | `142` | `ECEF_CMD_PRINT_TO_PDF` | Yes | `{"path":"/path/to/out.pdf","print_background":true,"prefer_css_page_size":true}` (optional `"landscape"`, `"scale"`, `"paper_width"`, `"paper_height"`; `serial` correlates with `ECEF_EVT_PRINT_RESULT`) |
 | `143` | `ECEF_CMD_DEVTOOLS` | Yes | `{"action":"toggle"\|"open"\|"close","x":0,"y":0}` (all fields optional; defaults `"toggle"`, `0`, `0`) |
@@ -258,13 +258,13 @@ allocates `serial`) → `ECEF_EVT_JS_RESULT` (host echoes `serial`).
   `ECEF_EVT_HOST_DIED` with `"reason":"startup timeout"` (triggering restart or
   `ECEF_EVT_HOST_FAILED`).
 - **Ping watchdog:** Once `ECEF_MSG_HELLO_REPLY` is received, the `CLOCK_MONOTONIC`
-  `timerfd` switches to periodic `ping_interval_ms` ticks (default 350 ms):
+  `timerfd` switches to periodic `ping_interval_ms` ticks (default 1000 ms):
   - Checks `CLOCK_BOOTTIME - CLOCK_MONOTONIC` to skip ticks across system
     suspend/resume.
   - Checks `/proc/<pid>/stat` for `'T'`/`'t'` so `SIGSTOP` or `gdb` does not
     trigger a false kill.
   - Sends `ECEF_MSG_PING` on the high-priority lane.
-  - If `ping_miss_max` (default 6) consecutive ticks pass without `ECEF_MSG_PONG`,
+  - If `ping_miss_max` (default 2) consecutive ticks pass without `ECEF_MSG_PONG`,
     the module sends `SIGKILL` to the host, reaps it, emits `ECEF_EVT_HOST_DIED`,
     and schedules a restart.
 - Restarts are rate-limited (default: max 4 restarts within 60 seconds, with
