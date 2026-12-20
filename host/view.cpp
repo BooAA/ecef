@@ -2301,17 +2301,6 @@ bool View::OnProcessMessageReceived(CefRefPtr<CefBrowser> /*browser*/,
                 }
                 return true;
             }
-            if (toplevel_ && !editable && focused_) {
-                // WHY: Clicking non-editable content while in top-level insert
-                // mode (EXWM char-mode / EWM insert) exits insert mode without
-                // synchronously blurring Blink so the click still lands on links.
-                focused_ = false;
-                auto fd = CefDictionaryValue::Create();
-                fd->SetBool("focused", false);
-                fd->SetBool("clicked", false);
-                host_->ipc()->sendDict(ECEF_EVT_FOCUS_CHANGED, id_, focusSerial_, fd, ECEF_FLAG_ESSENTIAL);
-                return true;
-            }
             if ((!toplevel_ || editable) && !focused_) {
                 ++blurToken_;
                 pendingBlur_ = false;
