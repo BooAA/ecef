@@ -76,7 +76,7 @@ DIST_ARGS ?=
 WIDEVINE ?= 0
 WIDEVINE_ARGS ?=
 
-.PHONY: all help check version clean-prebuilt fetch-widevine deps test-emacs test-emacs-check $(addprefix test-emacs-,$(TEST_EMACS_VARIANTS)) cef cef-selfbuilt cef-args test lint info docs fuzz fuzz-replay wpt-smoke ceftests dist-smoke test-office gate release-gate bench dist va-probe clean
+.PHONY: all help check version clean-prebuilt fetch-widevine deps test-emacs test-emacs-check $(addprefix test-emacs-,$(TEST_EMACS_VARIANTS)) cef cef-selfbuilt cef-args test lint info docs fuzz fuzz-replay wpt-smoke ceftests dist-smoke test-office remote-check gate release-gate bench dist va-probe clean
 
 # Detect whether this tree is an up-to-date prebuilt bundle whose BUILD-MANIFEST
 # matches scripts/patches/*.patch and scripts/build-cef.sh's pinned CEF_COMMIT.
@@ -219,7 +219,7 @@ lint: doc/version.texi
 	$(EMACS) -Q --batch --eval '(require (quote checkdoc))' --eval '(let ((bad 0)) (dolist (f command-line-args-left) (with-current-buffer (find-file-noselect f) (let ((checkdoc-diagnostic-buffer "*Warnings*")) (checkdoc-current-buffer t) (when (get-buffer "*Warnings*") (with-current-buffer "*Warnings*" (when (string-match-p "^[^[:space:]:]+:[0-9]+:" (buffer-string)) (princ (buffer-string)) (setq bad 1)) (let ((inhibit-read-only t)) (erase-buffer))))))) (kill-emacs bad))' $(LISP)
 	$(EMACS) -Q --batch -L lisp -l tests/doc-sync-test.el -f ert-run-tests-batch-and-exit
 	python3 tests/doc-dev-test.py
-	bash scripts/check-public.sh --tree
+	bash scripts/check-public.sh $(or $(CHECK_PUBLIC_ARGS),--tree)
 
 doc/version.texi: lisp/ecef.el
 	@ver="$$(sed -n 's/^(defconst ecef-version "\([^"]*\)".*/\1/p' lisp/ecef.el | head -n 1)"; \
@@ -278,6 +278,9 @@ dist-smoke: ensure-built
 
 test-office:
 	python3 tests/office-server/run-office-server.py $(if $(ECEF_TEST_DISPLAY),--display "$(ECEF_TEST_DISPLAY)",) $(if $(OFFICE_APPS),--apps "$(OFFICE_APPS)",)
+
+remote-check:
+	python3 scripts/remote-shard.py $(if $(ECEF_REMOTE_HOSTS),--hosts "$(ECEF_REMOTE_HOSTS)",) $(REMOTE_ARGS)
 
 gate: ensure-built
 	@$(TEST_ENV_SH) check || true

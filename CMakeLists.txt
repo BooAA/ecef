@@ -236,3 +236,7 @@ add_test(
     NAME ecef-fuzz-replay-test
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz-test.py"
 )
+add_test(
+    NAME ecef-remote-shard-test
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/remote_shard_test.py"
+)
