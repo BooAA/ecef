@@ -300,6 +300,52 @@
                           (ecef-test-report "exwm-readonly-textarea-stays-line-mode"
                                            (and (not ro-ins) (eq ro-mode 'line-mode) rw-ins)
                                            (format "ro-ins=%S ro-mode=%S rw-ins=%S"
-                                                   ro-ins ro-mode rw-ins)))))))))))))))
+                                                   ro-ins ro-mode rw-ins))
+                          ;; Clicking non-editable content while in char-mode returns to line-mode.
+                          (ecef-test-xdotool "mousemove" "--sync"
+                                            (number-to-string (+ (car orig3) (round (nth 0 pt-ro))))
+                                            (number-to-string (+ (cdr orig3) (round (nth 1 pt-ro))))
+                                            "click" "1")
+                          (let ((exited-ins (ecef-test-await
+                                             (and (not (buffer-local-value 'ecef--insert buf))
+                                                  (eq (buffer-local-value 'exwm--input-mode buf) 'line-mode))
+                                             5)))
+                            (ecef-test-report "exwm-click-non-editable-exits-char-mode"
+                                             (and rw-ins exited-ins)
+                                             (format "rw-ins=%S ins=%S mode=%S"
+                                                     rw-ins
+                                                     (buffer-local-value 'ecef--insert buf)
+                                                     (buffer-local-value 'exwm--input-mode buf))))
+                          ;; Plain kill-buffer destroys the view cleanly without leaving *ecef-pending*.
+                          (let* ((views-before (hash-table-count ecef--views))
+                                 (buf2 (with-current-buffer "*scratch*" (ecef-open ro-url))))
+                            (ecef-test-await (and (buffer-live-p buf2)
+                                                  (> (hash-table-count ecef--views) views-before)
+                                                  (buffer-local-value 'ecef--id buf2))
+                                             8)
+                            (let ((paired2 (ecef-test-await
+                                            (let ((found nil))
+                                              (dolist (b (buffer-list))
+                                                (when (and (not (eq b buf))
+                                                           (buffer-local-value 'ecef--id b)
+                                                           (with-current-buffer b (derived-mode-p 'exwm-mode)))
+                                                  (setq found b)))
+                                              found)
+                                            8)))
+                              (when (buffer-live-p paired2)
+                                (kill-buffer paired2))
+                              (let* ((settled (ecef-test-await
+                                               (= (hash-table-count ecef--views) views-before)
+                                               5))
+                                     (pending-bufs (seq-filter
+                                                    (lambda (b)
+                                                      (string-prefix-p " *ecef-pending*" (buffer-name b)))
+                                                    (buffer-list))))
+                                (ecef-test-report "exwm-kill-buffer-no-pending-staging"
+                                                 (and paired2 settled (null pending-bufs))
+                                                 (format "paired2=%S views=%d->%d pending=%S"
+                                                         (and paired2 t) views-before
+                                                         (hash-table-count ecef--views)
+                                                         (mapcar #'buffer-name pending-bufs)))))))))))))))))))
 
 ;;; exwm-full.el ends here

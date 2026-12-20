@@ -2275,12 +2275,33 @@ See docs/DECISIONS.md; can be dropped if Emacs fixes the XIM `XDestroyIC' /
     (when (and key (eq (gethash key ecef--pending-views) old))
       (puthash key staging ecef--pending-views))))
 
+(defun ecef--host-process-alive-p ()
+  "Return non-nil when the host process is alive (not dead or zombie).
+Used by `ecef--kill-buffer' to distinguish a user `kill-buffer' from an
+EXWM/EWM `DestroyNotify' buffer kill racing ahead of the IPC pipe EOF
+when `ecef-host' crashes."
+  (when (and ecef--host-ready (not ecef--recovering) (fboundp 'ecef-module-stats))
+    (let* ((stats (ignore-errors (ecef-module-stats)))
+           (pid (plist-get stats :host-pid)))
+      (and (integerp pid) (> pid 0)
+           (let ((stat (ignore-errors
+                         (with-temp-buffer
+                           (insert-file-contents (format "/proc/%d/stat" pid))
+                           (buffer-string)))))
+             (and stat
+                  (string-match ") \\([^ ]\\)" stat)
+                  (not (member (match-string 1 stat) '("Z" "X" "x")))))))))
+
 (defun ecef--kill-buffer ()
   "Destroy the current buffer's view when killed, or detach on host crash."
   (ecef--cancel-modal-for-buffer (current-buffer))
   (ecef--restore-fullscreen t)
   (ecef--pair-drop ecef--pending-wm-buffers ecef--pair-key (current-buffer))
   (if (and ecef--toplevel ecef--id (not ecef--closing)
+           (or (not (ecef--host-process-alive-p))
+               (and ecef--pair-key
+                    (eq (gethash ecef--pair-key ecef--pending-views)
+                        (current-buffer))))
            (not (string-prefix-p " *ecef-pending*" (buffer-name))))
       (ecef--detach-to-staging)
     (ecef--pair-drop ecef--pending-views ecef--pair-key (current-buffer))
@@ -4106,6 +4127,9 @@ Strips HTML tags and uninterpolated `$1'-style placeholders."
                            (eq (bound-and-true-p exwm--input-mode) 'char-mode)
                            (fboundp 'exwm-input-grab-keyboard))
                   (exwm-input-grab-keyboard exwm--id))
+                (when (and ecef--toplevel (derived-mode-p 'ewm-surface-mode))
+                  (setq ecef--ewm-insert nil)
+                  (ecef--ewm-sync-intercept-keys))
                 (ecef--set-insert nil)))))
            ((= type ecef--evt-key)
             (ecef--set-buffer-focus buf nil)
