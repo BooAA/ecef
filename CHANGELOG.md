@@ -9,6 +9,7 @@ All notable changes to `ecef` are documented in this file.
 ## [Unreleased]
 
 ### Maintenance & Workflow
+- Evicted `cachedDescendants_` entries alongside `hiddenStateCache_` in `X11Embed::clearWindowHiddenStateCache` so torn-down browser XIDs do not linger in the descendant cache.
 - Replaced ordinary least squares with a robust Theil-Sen median-slope tail estimator in `tests/release-gate.py` (`plateau_growth`) and `tests/soak.el` (`ecef-soak--plateau-growth`), preventing transient final-sample V8/GC spikes from causing false soak failures without loosening the 5% growth limit.
 - Allocated an exclusive private X display for `ceftests` and other focus-sensitive single-display suites in `tests/release-gate.py` (clearing inherited `ECEF_TEST_DISPLAY` so `scripts/run-ceftests.sh` never reuses a shared display).
 - Standardized the quiet-measurement lock path on `${ECEF_PERF_LOCK:-/tmp/ecef-perf.lock}` across `scripts/perf-run.sh`, documentation, and regression checks.

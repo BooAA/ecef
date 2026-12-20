@@ -339,6 +339,11 @@ void X11Embed::clearWindowHiddenStateCache(Window win)
         for (Window desc : it->second) {
             hiddenStateCache_.erase(desc);
         }
+        // WHY: Drop the cached descendant list along with its hidden-state
+        // entries so destroyed or torn-down browser XIDs never linger in
+        // cachedDescendants_ when clearWindowHiddenStateCache is called
+        // directly from View teardown.
+        cachedDescendants_.erase(it);
     }
 }
 
@@ -660,7 +665,6 @@ void X11Embed::onWindowDestroyed(Window win)
     if (xsettingsOwner_ == win) {
         xsettingsOwner_ = None;
     }
-    cachedDescendants_.erase(win);
     for (auto it = cachedDescendants_.begin(); it != cachedDescendants_.end(); ) {
         const auto &vec = it->second;
         if (std::find(vec.begin(), vec.end(), win) != vec.end()) {
