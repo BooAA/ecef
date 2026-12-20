@@ -6,6 +6,13 @@ All notable changes to `ecef` are documented in this file.
 
 ---
 
+## [Unreleased]
+
+### Maintenance & Workflow
+- Documented infrequent, user-initiated CEF update cadence (with the security trade-off of skipping intermediate point releases stated plainly), symmetric A/B filesystem/path parity, reviews-first flow, post-gate change classification, and fast/nightly gate targets in `docs/agents/maintenance.md` and `docs/agents/release-process.md`.
+
+---
+
 ## [1.1.0] - 2026-12-19
 
 ### Engine

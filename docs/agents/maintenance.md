@@ -18,7 +18,7 @@ Every change merged into `main` or shipped in a release must satisfy all five re
 
 ## 2. Two Independent Reviews Before Any Release
 
-No change lands on a release until two independent reviews both report **GO**:
+No change lands on a release until two independent reviews both report **GO**. Reviews run **before** any long release gate (in small per-change batches during normal development, or on the candidate `HEAD` before an on-demand full gate) so design and documentation findings are fixed before spending hours on full qualification. See [docs/agents/release-process.md](release-process.md#5-dual-independent-reviews--rc-flow) for the fast/nightly gate cadence and post-gate change classification.
 
 1. **Code-quality and design review:**
    - Architecture and layering integrity, patch minimality, and absence of dead code or ad-hoc workarounds.
@@ -46,7 +46,7 @@ Every release candidate is compared against the previous tagged release across a
 
 - **Functional:** Full core and extended suites, WM matrix, EWM (`pwayl` and PGTK), EXWM, Wayland+Xwayland session, sanitizers (`ASan+UBSan`, `TSan`), `ceftests`, fuzzing, and `dist-smoke`.
 - **User journeys:** All 17 recorded 30 fps visual journeys.
-- **Quiet performance A/B:** Interleaved runs (`bench/bench.py`, `bench/bench-chrome.py`, `bench/bench-std.py`, `bench/bench-power.py`) under `${ECEF_PERF_LOCK:-/tmp/ecef-perf.lock}` with `cpu_busy < 15%`.
+- **Quiet performance A/B:** Interleaved runs (`bench/bench.py`, `bench/bench-chrome.py`, `bench/bench-std.py`, `bench/bench-power.py`) under `${ECEF_PERF_LOCK:-/tmp/ecef-perf.lock}` with `cpu_busy < 15%`. Both builds under comparison must run from the same filesystem type and extraction path layout (for example, both extracted into `/tmp` or both on local disk) and record both exact paths in the A/B report.
 - **Memory & soak:** Total PSS, per-view renderer PSS, and 60-minute / EWM soak growth (`<= 5%` RSS/PSS/FD/memfd/X-resource growth).
 
 No unexplained regression ships.
@@ -77,10 +77,12 @@ No unexplained regression ships.
 
 ---
 
-## 8. CEF Security-Update Cadence
+## 8. CEF Update Cadence
 
-- Track upstream Chromium stable security releases and corresponding CEF branch updates.
-- Follow the full rebase, 6-point patch evidence standard, and mandatory pre-RC verification checklist in [docs/agents/cef-upgrade.md](cef-upgrade.md) for every engine update.
+- **Infrequent, user-initiated upgrades:** Because each CEF/Chromium upgrade requires rebasing engine patches, a full from-source rebuild, full four-phase qualification, and real-hardware Intel verification, engine upgrades are infrequent and user-initiated.
+- **Point and security releases skipped for now:** Intermediate Chromium point and security releases within a branch are skipped unless explicitly requested by the user.
+- **Security trade-off:** Skipping intermediate point releases means upstream Chromium CVEs fixed after the pinned revision remain unpatched until the next deliberate upgrade. Users browsing untrusted sites should weigh this trade-off and inspect `M-x ecef-version` or `BUILD-MANIFEST` for the active Chromium version.
+- When an upgrade is initiated, follow the full rebase, 6-point patch evidence standard, and mandatory pre-RC verification checklist in [docs/agents/cef-upgrade.md](cef-upgrade.md).
 
 ---
 
