@@ -1,0 +1,556 @@
+# ecef Chromium X11 DRI3 1.2 explicit-modifier patch: chromium-x11-dri3-modifiers.patch
+#
+# Problem:
+#   Under X11/Xwayland with ANGLE GLX, Chromium 160 imports VA-API VPP DMA-BUF
+#   surfaces via DRI3 1.0 PixmapFromBuffer without DRM format modifiers.
+#   Patch #9 (chromium-vaapi-linear-x11-import.patch) restores clean Intel
+#   playback by forcing LINEAR VPP output surfaces, which forfeits GPU tiling
+#   bandwidth savings on Intel iHD (Tile4 / Y-tiled) and relies on the iHD
+#   {kGeneric} usage-hint heuristic.
+#
+# Upstream code & Chrome comparison:
+#   1. ui/ozone/platform/x11/native_pixmap_egl_x11_binding.cc calls DRI3 1.0
+#      PixmapFromBuffer (1 plane, offset 0, no modifier), even though
+#      ui/gfx/x/generated_protos/dri3.{h,cc} already generates DRI3 1.2
+#      Dri3::PixmapFromBuffers and Dri3::GetSupportedModifiers.
+#   2. Xorg (>= 1.20) and Xwayland (>= 21.1) import explicit modifiers via
+#      Glamor/GBM in proc_dri3_pixmap_from_buffers, and Mesa GLX DRI3
+#      (xcb_dri3_buffers_from_pixmap) preserves modifier/strides/offsets when
+#      binding to GLX textures (iris/radeonsi).
+#   3. Chrome on X11 ANGLE/GLX still hits the same DRI3 1.0 path in M160.
+#
+# Fix & scope (layered cleanly on top of chromium-vaapi-linear-x11-import.patch):
+#   1. ui/ozone/public/ozone_platform.h + ui/ozone/platform/x11/ozone_platform_x11.cc:
+#      Query DRI3 QueryVersion(1, 2) and GetSupportedModifiers(24/32, 32) once
+#      during InitializeGPU() on the GPU main thread and expose
+#      supports_x11_dri3_modifiers + IsX11Dri3ModifierSupported(modifier)
+#      (overridable via ECEF_VAAPI_TEST_FORCE_DRI3_10=1).
+#   2. ui/ozone/platform/x11/native_pixmap_egl_x11_binding.cc:
+#      Import explicit-modifier (or multi-plane / non-zero offset) NativePixmaps
+#      via DRI3 1.2 PixmapFromBuffers, keeping DRM_FORMAT_MOD_INVALID + 1 plane
+#      + offset 0 on existing DRI3 1.0 PixmapFromBuffer. On PixmapFromBuffers
+#      failure, log unconditionally, latch ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY=1,
+#      and never silently downgrade a non-linear modifier to PixmapFromBuffer.
+#   3. media/gpu/vaapi/vaapi_video_decoder.cc:
+#      When ECEF_VAAPI_X11_SESSION=1 and supports_x11_dri3_modifiers is true
+#      (and ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY is not forced), keep native tiled
+#      {kGeneric, kVideoProcessWrite}. Proactively check modifier against
+#      IsX11Dri3ModifierSupported() (and ECEF_VAAPI_TEST_FAIL_DRI3_MODIFIER=1)
+#      before emitting frame 1; on rejection, latch LINEAR fallback and
+#      immediately re-allocate the frame on Patch #9's LINEAR path (with
+#      Patch #9's pre-frame-1 sw-fallback safety net still intact) so the user
+#      never sees black frames or stripes.
+#
+# Verification:
+#   - tests/vaapi/ihd_contract_test.py (both {GENERIC} LINEAR and
+#     {GENERIC|VPP_WRITE} Tile4/Y-tiled across MTL/ARL/ADL PCI IDs).
+#   - tests/vaapi/dri3_pixmap_test.cpp (real GBM BO with explicit modifier ->
+#     xcb_dri3_pixmap_from_buffers -> X11/GLX pixel readback on AMD).
+#   - tests/vaapi/vaapi_modifier_test.py (DRI3 1.2 default, forced DRI3 1.0
+#     LINEAR fallback, forced PixmapFromBuffers failure -> valid LINEAR pixels,
+#     and forced Tile4 sw-fallback).
+#   - tests/wayland-xwayland-session.sh (GNOME Shell + Xwayland).
+#   - Real-hardware Intel laptop field verification.
+#
+# Realistic user impact:
+#   Restores native tiled zero-copy VA-API video playback on X11/Xwayland on
+#   DRI3 >= 1.2 servers while preserving Patch #9's LINEAR + SW-fallback safety
+#   ladder on older servers or rejecting compositors.
+#
+# Upstream status:
+#   Unfixed in Chromium 160.0.8195.19.
+#
+# Drop condition:
+#   Drop once upstream Chromium Ozone/X11 imports explicit DRM format modifiers
+#   by default (via DRI3 1.2 PixmapFromBuffers or EGL DMA-BUF import).
+#
+# Target repository: chromium/src
+diff --git a/ui/ozone/platform/x11/native_pixmap_egl_x11_binding.cc b/ui/ozone/platform/x11/native_pixmap_egl_x11_binding.cc
+index f09ebb71be..84d3b9a4ce 100644
+--- a/ui/ozone/platform/x11/native_pixmap_egl_x11_binding.cc
++++ b/ui/ozone/platform/x11/native_pixmap_egl_x11_binding.cc
+@@ -7,6 +7,14 @@
+ #include <GL/gl.h>
+ #include <unistd.h>
+ 
++#include <array>
++#include <atomic>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <optional>
++#include <vector>
++
+ #include "base/logging.h"
+ #include "base/memory/scoped_refptr.h"
+ #include "base/posix/eintr_wrapper.h"
+@@ -18,6 +26,7 @@
+ #include "ui/gl/gl_display.h"
+ #include "ui/gl/gl_surface_egl.h"
+ #include "ui/gl/scoped_binders.h"
++#include "ui/ozone/public/ozone_platform.h"
+ 
+ namespace gl {
+ 
+@@ -28,27 +37,27 @@ bool IsFormatSupported(viz::SharedImageFormat format) {
+          format == viz::SinglePlaneFormat::kBGRX_8888;
+ }
+ 
++bool SupportsDri3Modifiers(x11::Connection* connection) {
++  if (ui::OzonePlatform::GetInstance()->IsX11Dri3LinearFallbackLatched()) {
++    return false;
++  }
++  if (const char* v = std::getenv("ECEF_VAAPI_TEST_FORCE_DRI3_10");
++      v && std::strcmp(v, "1") == 0) {
++    return false;
++  }
++  static std::optional<bool> cached;
++  if (!cached.has_value()) {
++    auto reply = connection->dri3().QueryVersion(1, 2).Sync();
++    cached = reply && (reply->major_version > 1 ||
++                       (reply->major_version == 1 && reply->minor_version >= 2));
++  }
++  return *cached;
++}
++
+ x11::Pixmap XPixmapFromNativePixmap(const gfx::NativePixmap& native_pixmap) {
+   const auto format = native_pixmap.GetSharedImageFormat();
+   const uint8_t depth = format.HasAlpha() ? 32 : 24;
+   const uint8_t bpp = 32;
+-  const auto fd = HANDLE_EINTR(dup(native_pixmap.GetDmaBufFd(0)));
+-  if (fd < 0) {
+-    VPLOG(1) << "Could not import the dma-buf as an XPixmap because the FD "
+-                "couldn't be dup()ed";
+-    return x11::Pixmap::None;
+-  }
+-  x11::RefCountedFD ref_counted_fd(fd);
+-
+-  uint32_t buffer_byte_size;
+-  if (!base::IsValueInRangeForNumericType<uint32_t>(
+-          native_pixmap.GetDmaBufPlaneSize(0))) {
+-    VLOG(1) << "Could not import the dma-buf as an XPixmap because the "
+-               "dma-buf's byte size is out-of-range";
+-    return x11::Pixmap::None;
+-  }
+-  buffer_byte_size =
+-      base::checked_cast<uint32_t>(native_pixmap.GetDmaBufPlaneSize(0));
+ 
+   uint16_t width;
+   if (!base::IsValueInRangeForNumericType<uint16_t>(
+@@ -63,34 +72,138 @@ x11::Pixmap XPixmapFromNativePixmap(const gfx::NativePixmap& native_pixmap) {
+   if (!base::IsValueInRangeForNumericType<uint16_t>(
+           native_pixmap.GetBufferSize().height())) {
+     VLOG(1) << "Could not import the dma-buf as an XPixmap because the "
+-               "dma-buf's width is out-of-range";
++               "dma-buf's height is out-of-range";
+     return x11::Pixmap::None;
+   }
+   height = base::checked_cast<uint16_t>(native_pixmap.GetBufferSize().height());
+ 
++  auto* connection = x11::Connection::Get();
++  const uint64_t modifier = native_pixmap.GetFormatModifier();
++  const size_t num_planes = native_pixmap.GetNumberOfPlanes();
++  const bool explicit_modifier = (modifier != gfx::NativePixmapHandle::kNoModifier);
++  const bool non_linear_modifier =
++      explicit_modifier && (modifier != uint64_t{0});
++
++  // ecef: Use DRI3 >= 1.2 PixmapFromBuffers whenever an explicit DRM format
++  // modifier (or multi-plane / non-zero offset) is present. Keep
++  // gfx::NativePixmapHandle::kNoModifier + 1 plane + offset 0 on DRI3 1.0 PixmapFromBuffer
++  // so AMD/implicit-tiling drivers remain unchanged.
++  if (SupportsDri3Modifiers(connection) &&
++      (explicit_modifier || num_planes > 1 ||
++       (num_planes == 1 && native_pixmap.GetDmaBufOffset(0) != 0))) {
++    if (num_planes < 1 || num_planes > 4) {
++      std::fprintf(stderr,
++                   "ecef-vaapi: DRI3 1.2 PixmapFromBuffers unsupported planes=%zu\n",
++                   num_planes);
++      std::fflush(stderr);
++      return x11::Pixmap::None;
++    }
++    std::array<uint32_t, 4> strides = {0, 0, 0, 0};
++    std::array<uint32_t, 4> offsets = {0, 0, 0, 0};
++    std::vector<x11::RefCountedFD> buffers;
++    buffers.reserve(num_planes);
++    for (size_t i = 0; i < num_planes; ++i) {
++      if (!base::IsValueInRangeForNumericType<uint32_t>(
++              native_pixmap.GetDmaBufPitch(i)) ||
++          !base::IsValueInRangeForNumericType<uint32_t>(
++              native_pixmap.GetDmaBufOffset(i))) {
++        return x11::Pixmap::None;
++      }
++      strides[i] = base::checked_cast<uint32_t>(native_pixmap.GetDmaBufPitch(i));
++      offsets[i] = base::checked_cast<uint32_t>(native_pixmap.GetDmaBufOffset(i));
++      const int dup_fd = HANDLE_EINTR(dup(native_pixmap.GetDmaBufFd(i)));
++      if (dup_fd < 0) {
++        return x11::Pixmap::None;
++      }
++      buffers.emplace_back(dup_fd);
++    }
++
++    const x11::Pixmap pixmap_id = connection->GenerateId<x11::Pixmap>();
++    if (pixmap_id == x11::Pixmap::None) {
++      return x11::Pixmap::None;
++    }
++
++    const char* fail_hook = std::getenv("ECEF_VAAPI_TEST_FAIL_DRI3_MODIFIER");
++    const bool force_fail = (fail_hook && std::strcmp(fail_hook, "1") == 0);
++    std::string err_str;
++    bool ok = false;
++    if (force_fail) {
++      err_str = "forced test failure";
++    } else {
++      auto response = connection->dri3()
++                          .PixmapFromBuffers(pixmap_id, connection->default_root(),
++                                             width, height,
++                                             strides[0], offsets[0],
++                                             strides[1], offsets[1],
++                                             strides[2], offsets[2],
++                                             strides[3], offsets[3],
++                                             depth, bpp, modifier, buffers)
++                          .Sync();
++      if (!response.error) {
++        ok = true;
++      } else {
++        err_str = response.error->ToString();
++      }
++    }
++    if (ok) {
++      static std::atomic<bool> logged_dri3{false};
++      if (!logged_dri3.exchange(true, std::memory_order_relaxed)) {
++        std::fprintf(stderr,
++                     "ecef-vaapi: DRI3 1.2 PixmapFromBuffers import active "
++                     "(modifier 0x%llx, planes=%zu)\n",
++                     static_cast<unsigned long long>(modifier), num_planes);
++        std::fflush(stderr);
++      }
++      return pixmap_id;
++    }
++
++    std::fprintf(stderr,
++                 "ecef-vaapi: DRI3 1.2 PixmapFromBuffers failed "
++                 "(modifier 0x%llx: %s); latching LINEAR fallback\n",
++                 static_cast<unsigned long long>(modifier), err_str.c_str());
++    std::fflush(stderr);
++    // Latch implicit-layout-only atomically for subsequent allocations in this GPU process.
++    ui::OzonePlatform::GetInstance()->LatchX11Dri3LinearFallback();
++    // Never silently strip a non-linear modifier onto DRI3 1.0 PixmapFromBuffer.
++    if (non_linear_modifier || num_planes != 1 || offsets[0] != 0) {
++      return x11::Pixmap::None;
++    }
++  } else if (non_linear_modifier) {
++    std::fprintf(stderr,
++                 "ecef-vaapi: rejecting non-linear modifier 0x%llx on DRI3 < 1.2\n",
++                 static_cast<unsigned long long>(modifier));
++    std::fflush(stderr);
++    return x11::Pixmap::None;
++  }
++
++  const auto fd = HANDLE_EINTR(dup(native_pixmap.GetDmaBufFd(0)));
++  if (fd < 0) {
++    VPLOG(1) << "Could not import the dma-buf as an XPixmap because the FD "
++                "couldn't be dup()ed";
++    return x11::Pixmap::None;
++  }
++  x11::RefCountedFD ref_counted_fd(fd);
++
++  uint32_t buffer_byte_size;
++  if (!base::IsValueInRangeForNumericType<uint32_t>(
++          native_pixmap.GetDmaBufPlaneSize(0))) {
++    return x11::Pixmap::None;
++  }
++  buffer_byte_size =
++      base::checked_cast<uint32_t>(native_pixmap.GetDmaBufPlaneSize(0));
++
+   uint16_t stride;
+   if (!base::IsValueInRangeForNumericType<uint16_t>(
+           native_pixmap.GetDmaBufPitch(0))) {
+-    VLOG(1) << "Could not import the dma-buf as an XPixmap because the "
+-               "dma-buf's width is out-of-range";
+     return x11::Pixmap::None;
+   }
+   stride = base::checked_cast<uint16_t>(native_pixmap.GetDmaBufPitch(0));
+ 
+-  auto* connection = x11::Connection::Get();
+   const x11::Pixmap pixmap_id = connection->GenerateId<x11::Pixmap>();
+   if (pixmap_id == x11::Pixmap::None) {
+-    VLOG(1) << "Could not import the dma-buf as an XPixmap because an ID "
+-               "couldn't be generated";
+     return x11::Pixmap::None;
+   }
+ 
+-  // TODO(crbug.com/40254955): this was made Sync() reportedly because
+-  // glXCreatePixmap() would fail on ChromeOS with "failed to create a drawable"
+-  // otherwise. Today, ChromeOS doesn't use X11, so that reason is obsolete. I
+-  // tried removing the Sync() for Linux, tested with hardware decoding a 4k
+-  // video, and saw a ~6% improvement in total power consumption without any
+-  // visible issues. We should evaluate removing this Sync() safely.
+   auto response = connection->dri3()
+                       .PixmapFromBuffer(pixmap_id, connection->default_root(),
+                                         buffer_byte_size, width, height, stride,
+diff --git a/ui/ozone/public/ozone_platform.h b/ui/ozone/public/ozone_platform.h
+index 8f2de696a6..aa015ce01b 100644
+--- a/ui/ozone/public/ozone_platform.h
++++ b/ui/ozone/public/ozone_platform.h
+@@ -229,6 +229,7 @@ class COMPONENT_EXPORT(OZONE) OzonePlatform {
+     // Linux only, but see a TODO in BrowserDesktopWindowTreeHostLinux.
+     // Determines whether the platform supports the global application menu.
+     bool supports_global_application_menus = false;
++
+   };
+ 
+   // Corresponds to chrome_browser_main_extra_parts.h.
+@@ -359,6 +360,18 @@ class COMPONENT_EXPORT(OZONE) OzonePlatform {
+   // UI and GPU may be different depending on availability of platform objects.
+   virtual const PlatformRuntimeProperties& GetPlatformRuntimeProperties();
+ 
++  // ecef: X11 only (thread-safe read-only after InitializeGPU): returns
++  // whether DRI3 >= 1.2 PixmapFromBuffers with explicit modifiers is
++  // supported by the X server.
++  virtual bool SupportsX11Dri3Modifiers() const { return false; }
++  virtual bool IsX11Dri3ModifierSupported(uint64_t modifier) const {
++    return false;
++  }
++  // ecef: Process-wide atomic fallback latch to Patch #9 LINEAR path
++  // (replaces MT-unsafe runtime setenv in multi-threaded GPU process).
++  virtual void LatchX11Dri3LinearFallback() {}
++  virtual bool IsX11Dri3LinearFallbackLatched() const { return false; }
++
+   // Ozone platform implementations may also choose to expose mojo interfaces to
+   // internal functionality. Embedders wishing to take advantage of ozone mojo
+   // implementations must invoke AddInterfaces with a valid mojo::BinderMap
+diff --git a/ui/ozone/platform/x11/ozone_platform_x11.cc b/ui/ozone/platform/x11/ozone_platform_x11.cc
+--- a/ui/ozone/platform/x11/ozone_platform_x11.cc
++++ b/ui/ozone/platform/x11/ozone_platform_x11.cc
+@@ -32,7 +32,15 @@
+ #include "ui/gfx/linux/gbm_support_x11.h"
+ #include "ui/gfx/native_ui_types.h"
+ #include "ui/gfx/switches.h"
++#include <algorithm>
++#include <atomic>
++#include <cstdlib>
++#include <cstring>
++#include <vector>
++
+ #include "ui/gfx/x/connection.h"
++#include "ui/gfx/x/dri3.h"
++#include "ui/gfx/x/future.h"
+ #include "ui/gfx/x/visual_manager.h"
+ #include "ui/linux/linux_ui_delegate.h"
+ #include "ui/ozone/common/stub_overlay_manager.h"
+@@ -231,6 +239,30 @@
+     return properties;
+   }
+ 
++  bool SupportsX11Dri3Modifiers() const override {
++    return dri3_modifiers_supported_;
++  }
++
++  void LatchX11Dri3LinearFallback() override {
++    dri3_linear_fallback_latched_.store(true, std::memory_order_release);
++  }
++
++  bool IsX11Dri3LinearFallbackLatched() const override {
++    return dri3_linear_fallback_latched_.load(std::memory_order_acquire);
++  }
++
++  bool IsX11Dri3ModifierSupported(uint64_t modifier) const override {
++    if (!dri3_modifiers_supported_) {
++      return false;
++    }
++    if (dri3_supported_modifiers_.empty()) {
++      return true;
++    }
++    return std::find(dri3_supported_modifiers_.begin(),
++                     dri3_supported_modifiers_.end(),
++                     modifier) != dri3_supported_modifiers_.end();
++  }
++
+   bool IsNativePixmapConfigSupported(viz::SharedImageFormat format,
+                                      gfx::BufferUsage usage) const override {
+     return false;
+@@ -314,6 +346,36 @@
+ 
+     // Set up the X11 connection before the sandbox gets set up.  This cannot be
+     // done later since opening the connection requires socket() and connect().
++    // ecef: Probe DRI3 >= 1.2 + GetSupportedModifiers once on the GPU main
++    // thread before any decoder thread starts.
++    {
++      const char* force10 = std::getenv("ECEF_VAAPI_TEST_FORCE_DRI3_10");
++      auto* main_conn = x11::Connection::Get();
++      if (!(force10 && std::strcmp(force10, "1") == 0) && main_conn && main_conn->Ready()) {
++        auto ver = main_conn->dri3().QueryVersion(1, 2).Sync();
++        if (ver && (ver->major_version > 1 ||
++                    (ver->major_version == 1 && ver->minor_version >= 2))) {
++          dri3_modifiers_supported_ = true;
++          for (uint8_t depth : {uint8_t{24}, uint8_t{32}}) {
++            auto mods = main_conn->dri3()
++                            .GetSupportedModifiers(static_cast<uint32_t>(main_conn->default_root()), depth, 32)
++                            .Sync();
++            if (mods) {
++              auto add_mod = [&](uint64_t m) {
++                if (std::find(dri3_supported_modifiers_.begin(),
++                              dri3_supported_modifiers_.end(),
++                              m) == dri3_supported_modifiers_.end()) {
++                  dri3_supported_modifiers_.push_back(m);
++                }
++              };
++              for (uint64_t m : mods->window_modifiers) add_mod(m);
++              for (uint64_t m : mods->screen_modifiers) add_mod(m);
++            }
++          }
++        }
++      }
++    }
++
+     auto connection = x11::Connection::Get()->Clone();
+     connection->DetachFromSequence();
+     surface_factory_ozone_ =
+@@ -374,6 +436,9 @@
+ #endif
+ 
+   // Objects in the GPU process.
++  bool dri3_modifiers_supported_ = false;
++  std::vector<uint64_t> dri3_supported_modifiers_;
++  std::atomic<bool> dri3_linear_fallback_latched_{false};
+   std::unique_ptr<X11SurfaceFactory> surface_factory_ozone_;
+   std::unique_ptr<GLEGLUtilityX11> gl_egl_utility_;
+ 
+diff --git a/media/gpu/vaapi/vaapi_video_decoder.cc b/media/gpu/vaapi/vaapi_video_decoder.cc
+--- a/media/gpu/vaapi/vaapi_video_decoder.cc
++++ b/media/gpu/vaapi/vaapi_video_decoder.cc
+@@ -48,6 +48,7 @@
+ #include "media/gpu/vaapi/h264_vaapi_video_decoder_delegate.h"
+ #include "media/gpu/vaapi/vaapi_utils.h"
+ #include "media/gpu/vaapi/vaapi_wrapper.h"
++#include "ui/ozone/public/ozone_platform.h"
+ #include "media/gpu/vaapi/vp8_vaapi_video_decoder_delegate.h"
+ #include "media/gpu/vaapi/vp9_vaapi_video_decoder_delegate.h"
+ #include "media/media_buildflags.h"
+@@ -76,10 +77,32 @@
+ // for this GPU process and fail allocation before frame 1 so Chromium falls back
+ // to software decode.
+ std::atomic<bool> g_ecef_hw_decode_unsafe{false};
++bool EcefIsX11Session() {
++  const char* v = std::getenv("ECEF_VAAPI_X11_SESSION");
++  return v && std::strcmp(v, "1") == 0;
++}
++
++bool EcefSupportsDri3Modifiers() {
++  auto* ozone = ui::OzonePlatform::GetInstance();
++  if (ozone->IsX11Dri3LinearFallbackLatched()) {
++    return false;
++  }
++  if (const char* f10 = std::getenv("ECEF_VAAPI_TEST_FORCE_DRI3_10");
++      f10 && std::strcmp(f10, "1") == 0) {
++    return false;
++  }
++  return ozone->SupportsX11Dri3Modifiers();
++}
+ 
+ bool EcefRequiresImplicitLayout() {
++  if (ui::OzonePlatform::GetInstance()->IsX11Dri3LinearFallbackLatched()) {
++    return true;
++  }
+   const char* v = std::getenv("ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY");
+-  return v && std::strcmp(v, "1") == 0;
++  if (v && std::strcmp(v, "1") == 0) {
++    return true;
++  }
++  return EcefIsX11Session() && !EcefSupportsDri3Modifiers();
+ }
+ 
+ // Size of the timestamp cache, needs to be large enough for frame-reordering.
+@@ -927,7 +950,7 @@
+                                        const gfx::Size& coded_size,
+                                        const gfx::Rect& visible_rect,
+                                        const gfx::Size& natural_size,
+-                                       bool /*use_protected*/,
++                                       bool use_protected,
+                                        bool use_linear_buffers,
+                                        bool needs_detiling,
+                                        base::TimeDelta timestamp) {
+@@ -1030,6 +1053,48 @@
+       }
+       VLOG(1) << "ecef-vaapi: VPP output layout safe for X11 import (modifier 0x"
+               << std::hex << modifier << std::dec << ")";
++    } else if (EcefIsX11Session()) {
++      // ecef: DRI3 >= 1.2 X11 tiled zero-copy path. Proactively verify the
++      // modifier before emitting frame 1 so a compositor/Xwayland rejection
++      // (or test hook) immediately latches Patch #9 LINEAR fallback and
++      // re-allocates this frame without producing black frames or stripes.
++      uint64_t check_mod = modifier;
++      if (const char* fake = std::getenv("ECEF_VAAPI_TEST_FAKE_MODIFIER");
++          fake && fake[0] != '\0') {
++        char* end = nullptr;
++        uint64_t parsed = std::strtoull(fake, &end, 16);
++        if (end != fake) {
++          check_mod = parsed;
++        }
++      }
++      const char* fail_hook = std::getenv("ECEF_VAAPI_TEST_FAIL_DRI3_MODIFIER");
++      const bool force_fail = (fail_hook && std::strcmp(fail_hook, "1") == 0);
++      const bool non_linear = (check_mod != DRM_FORMAT_MOD_LINEAR &&
++                               check_mod != DRM_FORMAT_MOD_INVALID);
++      const bool unsupported =
++          non_linear &&
++          !ui::OzonePlatform::GetInstance()->IsX11Dri3ModifierSupported(check_mod);
++      if (force_fail || unsupported) {
++        const char* reason = force_fail
++            ? "forced test failure"
++            : "modifier not advertised by DRI3 GetSupportedModifiers";
++        std::fprintf(stderr,
++                     "ecef-vaapi: DRI3 1.2 modifier 0x%llx rejected (%s); "
++                     "latching LINEAR fallback\n",
++                     static_cast<unsigned long long>(check_mod), reason);
++        std::fflush(stderr);
++        ui::OzonePlatform::GetInstance()->LatchX11Dri3LinearFallback();
++        return AllocateCustomFrame(format, coded_size, visible_rect,
++                                   natural_size, use_protected,
++                                   use_linear_buffers, needs_detiling, timestamp);
++      }
++      static std::atomic<bool> logged_dri3{false};
++      if (!logged_dri3.exchange(true, std::memory_order_relaxed)) {
++        std::fprintf(stderr,
++                     "ecef-vaapi: VPP output layout DRI3 1.2 (modifier 0x%llx)\n",
++                     static_cast<unsigned long long>(modifier));
++        std::fflush(stderr);
++      }
+     } else {
+       static std::atomic<bool> logged_native{false};
+       if (!logged_native.exchange(true, std::memory_order_relaxed)) {
+diff --git a/media/gpu/vaapi/vaapi_wrapper.cc b/media/gpu/vaapi/vaapi_wrapper.cc
+--- a/media/gpu/vaapi/vaapi_wrapper.cc
++++ b/media/gpu/vaapi/vaapi_wrapper.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "media/gpu/vaapi/vaapi_wrapper.h"
++#include "ui/ozone/public/ozone_platform.h"
+ 
+ #include <dlfcn.h>
+ #include <drm_fourcc.h>
+@@ -3581,8 +3582,22 @@
+   // decode surfaces in the driver's native tiled layout. Fall back cleanly to
+   // driver defaults if VASurfaceAttribDRMFormatModifiers is rejected.
+   const bool implicit_layout_only = [] {
++    auto* ozone = ui::OzonePlatform::GetInstance();
++    if (ozone->IsX11Dri3LinearFallbackLatched()) {
++      return true;
++    }
+     const char* v = std::getenv("ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY");
+-    return v && std::strcmp(v, "1") == 0;
++    if (v && std::strcmp(v, "1") == 0) {
++      return true;
++    }
++    const char* x11 = std::getenv("ECEF_VAAPI_X11_SESSION");
++    if (x11 && std::strcmp(x11, "1") == 0) {
++      const char* f10 = std::getenv("ECEF_VAAPI_TEST_FORCE_DRI3_10");
++      if ((f10 && std::strcmp(f10, "1") == 0) || !ozone->SupportsX11Dri3Modifiers()) {
++        return true;
++      }
++    }
++    return false;
+   }();
+   const bool want_linear =
+       implicit_layout_only && va_format == VA_RT_FORMAT_RGB32;

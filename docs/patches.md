@@ -1,6 +1,6 @@
 # Engine Patches
 
-`ecef` carries nine narrowly scoped patches against CEF and Chromium, each added only when no command-line flag, CEF setting, or host-side fix exists. Every patch is hashed into `BUILD-MANIFEST` and carries an explicit upstream drop condition.
+`ecef` carries ten narrowly scoped patches against CEF and Chromium, each added only when no command-line flag, CEF setting, or host-side fix exists. Every patch is hashed into `BUILD-MANIFEST` and carries an explicit upstream drop condition.
 
 ---
 
@@ -130,3 +130,20 @@
 **Chrome comparison and verification:** Chrome on Linux X11 with default ANGLE/GLX hits the same `kX11Pixmap` + `VaapiImageProcessor` + DRI3 1.0 `PixmapFromBuffer()` path on Chromium 160. This patch (1) restores Chromium 158's `{SurfaceUsageHint::kGeneric}` (omitting `kVideoProcessWrite`) for `PIXEL_FORMAT_ARGB` strictly when `ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY=1` (X11 mode) while keeping `ClearVASurfaceWithVpp` intact, (2) requests `DRM_FORMAT_MOD_LINEAR` via `VASurfaceAttribDRMFormatModifiers` for `VA_RT_FORMAT_RGB32` strictly when `ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY=1` as defense in depth (zero LINEAR forcing on native Wayland or NV12/P010 decoder reference surfaces), and (3) logs the actual post-export `GetFormatModifier()` factually on both X11 and native Wayland, with an X11 runtime safety net (`ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY=1`) that falls back cleanly to software decode if a driver ever exports a non-linear explicit modifier. Verified by `tests/vaapi/vaapi_modifier_test.py` (both live exported `LINEAR`/implicit modifier and forced `ECEF_VAAPI_TEST_FAKE_MODIFIER=0x0100000000000009` software fallback).
 
 **Drop condition:** Upstream Chromium's X11 Ozone/ANGLE path imports DMA-bufs with explicit DRM format modifiers (`EGL_EXT_image_dma_buf_import_modifiers` or DRI3 1.2 `PixmapFromBuffers`).
+
+---
+
+## 10. `chromium-x11-dri3-modifiers.patch` — DRI3 >= 1.2 `PixmapFromBuffers` with explicit DRM format modifiers on X11/Xwayland
+
+**What it fixes:** Restores native tiled zero-copy VA-API video decode on X11/Xwayland servers supporting DRI3 >= 1.2 instead of forcing `LINEAR` VPP RGB32 output surfaces, while retaining Patch #9's `LINEAR` path and pre-frame-1 software-decode safety net as automatic fallbacks.
+
+**Root cause:** `ui/ozone/platform/x11/native_pixmap_egl_x11_binding.cc` (`gl::XPixmapFromNativePixmap`) calls DRI3 1.0 `PixmapFromBuffer` (1 plane, offset 0, no modifier), even though `ui/gfx/x/generated_protos/dri3.{h,cc}` already generates DRI3 1.2 `Dri3::PixmapFromBuffers` and `Dri3::GetSupportedModifiers`, and Xorg (>= 1.20) / Xwayland (>= 21.1) + Mesa GLX DRI3 (`xcb_dri3_buffers_from_pixmap`) natively import explicit modifiers.
+
+**Fix and fallback ladder:**
+1. `OzonePlatformX11::InitializeGPU()` probes `Dri3::QueryVersion(1, 2)` and `Dri3::GetSupportedModifiers(24/32, 32)` once on the GPU main thread and exposes thread-safe read-only `SupportsX11Dri3Modifiers()`, `IsX11Dri3ModifierSupported()`, and the atomic `LatchX11Dri3LinearFallback()` / `IsX11Dri3LinearFallbackLatched()` virtuals on `OzonePlatform`.
+2. When DRI3 >= 1.2 is available (and `ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY=1` / `ECEF_VAAPI_TEST_FORCE_DRI3_10=1` are not set), `VaapiVideoDecoder::AllocateCustomFrame()` keeps upstream `{kGeneric, kVideoProcessWrite}` (native tiled) and `XPixmapFromNativePixmap()` imports explicit modifiers via `Dri3::PixmapFromBuffers` (leaving `DRM_FORMAT_MOD_INVALID` + 1 plane + offset 0 on existing DRI3 1.0 `PixmapFromBuffer`).
+3. If a modifier is not advertised by `GetSupportedModifiers` (or `PixmapFromBuffers` fails, or `ECEF_VAAPI_TEST_FAIL_DRI3_MODIFIER=1` is set), the decoder calls `LatchX11Dri3LinearFallback()` and immediately re-allocates the frame via Patch #9's `LINEAR` path (with Patch #9's pre-frame-1 `sw-fallback` safety net still active), surfacing the fallback reason in `ECEF_EVT_DIAG` and `M-x ecef-info` without displaying black frames or stripes.
+
+**Verification:** `tests/vaapi/ihd_contract_test.py`, `tests/vaapi/dri3_pixmap_test.cpp` (real GBM BO with explicit `DRM_FORMAT_MOD_LINEAR` -> `xcb_dri3_pixmap_from_buffers` -> 4-quadrant RGB pixel readback), `tests/vaapi/vaapi_modifier_test.py` (DRI3 1.2 default, forced DRI3 1.0 fallback, forced `PixmapFromBuffers` failure fallback, and forced Tile4 software fallback), `tests/wayland-xwayland-session.sh`, and real-hardware Intel verification.
+
+**Drop condition:** Upstream Chromium Ozone/X11 imports explicit DRM format modifiers by default (via DRI3 1.2 `PixmapFromBuffers` or EGL DMA-BUF import).

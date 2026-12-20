@@ -106,6 +106,51 @@ int main()
         assert(st.disabledReason.empty());
     }
 
+    // 7. DRI3 1.2 tiled zero-copy import on X11.
+    {
+        TempLog log(
+            "==== ecef-host 2026-12-20 01:00:00 pid=108 ====\n"
+            "ecef-vaapi: VPP output layout DRI3 1.2 (modifier 0x100000000000009)\n"
+            "ecef-vaapi: DRI3 1.2 PixmapFromBuffers import active (modifier 0x100000000000009, planes=1)\n");
+        const auto st = ecef::probeVaapiRuntimeState(log.path, 108);
+        assert(st.decodePath == "hw + 0x100000000000009 (DRI3 1.2)");
+        assert(st.vppModifier == "0x100000000000009");
+        assert(st.disabledReason.empty());
+    }
+
+    // 8. DRI3 1.2 modifier rejected -> latched LINEAR fallback with reason surfaced.
+    {
+        TempLog log(
+            "==== ecef-host 2026-12-20 01:01:00 pid=109 ====\n"
+            "ecef-vaapi: DRI3 1.2 modifier 0x100000000000009 rejected (forced test failure); latching LINEAR fallback\n"
+            "ecef-vaapi: VPP output layout safe for X11 import (modifier 0x0)\n");
+        const auto st = ecef::probeVaapiRuntimeState(log.path, 109);
+        assert(st.decodePath == "hw + LINEAR (dri3-modifier-import failed: forced test failure)");
+        assert(st.vppModifier == "0x0");
+        assert(st.disabledReason.empty());
+    }
+
+    // 9. DRI3 1.2 PixmapFromBuffers runtime failure -> latched LINEAR fallback reason.
+    {
+        TempLog log(
+            "==== ecef-host 2026-12-20 01:02:00 pid=110 ====\n"
+            "ecef-vaapi: DRI3 1.2 PixmapFromBuffers failed (modifier 0x100000000000009: BadMatch); latching LINEAR fallback\n"
+            "ecef-vaapi: VPP output layout safe for X11 import (modifier 0x0)\n");
+        const auto st = ecef::probeVaapiRuntimeState(log.path, 110);
+        assert(st.decodePath == "hw + LINEAR (dri3-modifier-import failed: modifier 0x100000000000009: BadMatch)");
+        assert(st.vppModifier == "0x0");
+    }
+
+    // 10. AMD implicit modifier under DRI3 1.2 -> hw + implicit.
+    {
+        TempLog log(
+            "==== ecef-host 2026-12-20 01:03:00 pid=111 ====\n"
+            "ecef-vaapi: VPP output layout DRI3 1.2 (modifier 0xffffffffffffff)\n");
+        const auto st = ecef::probeVaapiRuntimeState(log.path, 111);
+        assert(st.decodePath == "hw + implicit");
+        assert(st.vppModifier == "0xffffffffffffff");
+    }
+
     std::printf("test_diag: all assertions passed\n");
     return 0;
 }

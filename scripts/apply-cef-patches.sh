@@ -51,6 +51,37 @@ if [ -d "$CEF_SRC/.git" ]; then
     git -C "$CEF_SRC" checkout -- .
 fi
 
+if [ -n "$CHROMIUM_SRC" ] && [ -d "$CHROMIUM_SRC/.git" ]; then
+    # First cleanly reverse-unapply any already-applied chromium-* patches (in
+    # reverse order) so even files shared with CEF's own patches (such as
+    # ozone_platform_x11.cc) return to their clean CEF-patched state.
+    for ((i=${#PATCHES[@]}-1; i>=0; i--)); do
+        p="${PATCHES[$i]}"
+        bn="$(basename "$p")"
+        [[ "$bn" == chromium-* ]] || continue
+        if patch -d "$CHROMIUM_SRC" -p1 --reverse --no-backup-if-mismatch --dry-run < "$p" >/dev/null 2>&1; then
+            patch -d "$CHROMIUM_SRC" -p1 --reverse --no-backup-if-mismatch < "$p" >/dev/null
+        fi
+    done
+    # Pre-pass: reset every non-CEF-patched Chromium file touched by our
+    # patches ONCE before applying, so multiple chromium-* patches touching the
+    # same file (e.g. Patch #9 + Patch #10 on vaapi_video_decoder.cc) layer
+    # cleanly instead of wiping earlier patches.
+    declare -A RESET_SEEN=()
+    for p in "${PATCHES[@]}"; do
+        bn="$(basename "$p")"
+        [[ "$bn" == chromium-* ]] || continue
+        while IFS= read -r target_rel; do
+            [ -n "$target_rel" ] || continue
+            [ -n "${RESET_SEEN[$target_rel]+x}" ] && continue
+            RESET_SEEN["$target_rel"]=1
+            if ! grep -rqF "$target_rel" "$CEF_SRC/patch/patches/" 2>/dev/null; then
+                git -C "$CHROMIUM_SRC" checkout -- "$target_rel" 2>/dev/null || true
+            fi
+        done < <(awk '/^\+\+\+ b\// { sub(/^b\//, "", $2); print $2 }' "$p")
+    done
+fi
+
 NEED_TRANSLATOR=0
 for p in "${PATCHES[@]}"; do
     bn="$(basename "$p")"
@@ -58,16 +89,6 @@ for p in "${PATCHES[@]}"; do
     if [[ "$bn" == chromium-* ]]; then
         [ -n "$CHROMIUM_SRC" ] || die "--chromium-src is required to apply $bn"
         TARGET_DIR="$CHROMIUM_SRC"
-        if [ -d "$CHROMIUM_SRC/.git" ]; then
-            # Reset only files touched by this patch that CEF's own patch set does not touch;
-            # never `git checkout -- ui/`, which would wipe CEF's upstream Chromium patches.
-            while IFS= read -r target_rel; do
-                [ -n "$target_rel" ] || continue
-                if ! grep -rqF "$target_rel" "$CEF_SRC/patch/patches/" 2>/dev/null; then
-                    git -C "$CHROMIUM_SRC" checkout -- "$target_rel" 2>/dev/null || true
-                fi
-            done < <(awk '/^\+\+\+ b\// { sub(/^\+\+\+ b\//, "", $2); print $2 }' "$p")
-        fi
     fi
     say "applying $bn -> $TARGET_DIR"
     if [[ "$bn" == chromium-* ]] && ! patch -d "$TARGET_DIR" -p1 --forward --no-backup-if-mismatch --dry-run < "$p" >/dev/null 2>&1; then

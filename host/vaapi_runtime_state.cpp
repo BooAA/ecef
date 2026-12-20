@@ -79,6 +79,7 @@ VaapiRuntimeState probeVaapiRuntimeState(const std::string &logFile, pid_t hostP
 
     const std::string pidTag = hostPid > 0 ? ("pid=" + std::to_string(static_cast<long>(hostPid))) : "";
     bool sawOwnSession = false;
+    std::string dri3FallbackReason;
 
     std::string line;
     while (std::getline(f, line)) {
@@ -86,6 +87,7 @@ VaapiRuntimeState probeVaapiRuntimeState(const std::string &logFile, pid_t hostP
             // Reset at every session boundary so stale warnings from an older
             // host run in an appended host.log never leak into this session.
             st = VaapiRuntimeState{};
+            dri3FallbackReason.clear();
             if (!pidTag.empty() && line.find(pidTag) != std::string::npos) {
                 sawOwnSession = true;
             } else if (sawOwnSession) {
@@ -106,10 +108,25 @@ VaapiRuntimeState probeVaapiRuntimeState(const std::string &logFile, pid_t hostP
             continue;
         }
 
+        if (line.find("latching LINEAR fallback") != std::string::npos &&
+            (line.find("DRI3 1.2 modifier") != std::string::npos ||
+             line.find("DRI3 1.2 PixmapFromBuffers failed") != std::string::npos)) {
+            const size_t lp = line.find('(');
+            const size_t rp = (lp != std::string::npos) ? line.find(')', lp + 1) : std::string::npos;
+            if (lp != std::string::npos && rp != std::string::npos && rp > lp + 1) {
+                dri3FallbackReason = line.substr(lp + 1, rp - lp - 1);
+            } else {
+                dri3FallbackReason = "modifier rejected";
+            }
+            continue;
+        }
+
         // Only post-export modifier lines prove the actual VPP output layout;
         // CreateSurfaces success alone never proves LINEAR (e.g. Intel iHD
         // ignores VASurfaceAttribDRMFormatModifiers).
         if (line.find("VPP output layout safe for X11 import") != std::string::npos ||
+            line.find("VPP output layout DRI3 1.2") != std::string::npos ||
+            line.find("DRI3 1.2 PixmapFromBuffers import active") != std::string::npos ||
             line.find("VPP output layout native") != std::string::npos ||
             (line.find("ecef-vaapi:") != std::string::npos &&
              line.find("modifier 0x") != std::string::npos)) {
@@ -117,7 +134,15 @@ VaapiRuntimeState probeVaapiRuntimeState(const std::string &logFile, pid_t hostP
             if (!mod.empty()) {
                 st.vppModifier = mod;
                 if (st.disabledReason.empty()) {
-                    st.decodePath = classifyExportedModifier(mod);
+                    std::string base = classifyExportedModifier(mod);
+                    if (!dri3FallbackReason.empty()) {
+                        st.decodePath = base + " (dri3-modifier-import failed: " + dri3FallbackReason + ")";
+                    } else if (line.find("DRI3 1.2") != std::string::npos &&
+                               base != "hw + implicit") {
+                        st.decodePath = base + " (DRI3 1.2)";
+                    } else {
+                        st.decodePath = base;
+                    }
                 }
             }
         }

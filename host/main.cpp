@@ -450,14 +450,15 @@ int main(int argc, char **argv)
     flagOpts.wayland = wayland;
     flagOpts.hwVideoDecode = hwVideoDecode;
     if (ecef::shouldUseImplicitVaapiLayout(flagOpts)) {
-        // WHY: On X11/Xwayland, ANGLE/GLX imports VA-API VPP ARGB surfaces via
-        // modifier-less DRI3 1.0 PixmapFromBuffer.  Tell Chromium's VA-API
-        // safety net that only LINEAR or implicit layouts are safe to display
-        // (overwrite=0 allows explicit env override to "0" if needed).
-        setenv("ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY", "1", 0);
+        // WHY: Signal X11/Xwayland mode to Chromium's VA-API DRI3 1.2 modifier
+        // ladder (ADR-020). On DRI3 >= 1.2 servers Chromium uses native tiled
+        // VPP surfaces + PixmapFromBuffers; on DRI3 < 1.2 or explicit
+        // ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY=1 it falls back to ADR-019 LINEAR.
+        setenv("ECEF_VAAPI_X11_SESSION", "1", 0);
     } else {
         // WHY: On native Wayland (--wayland, pwayl/pgtk + EWM), DMA-BUFs carry
         // explicit DRM format modifiers end-to-end; never inherit an X11 override.
+        unsetenv("ECEF_VAAPI_X11_SESSION");
         unsetenv("ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY");
     }
     const char *extraFlags = std::getenv("ECEF_CHROMIUM_FLAGS");

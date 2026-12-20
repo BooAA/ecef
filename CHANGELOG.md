@@ -8,6 +8,9 @@ All notable changes to `ecef` are documented in this file.
 
 ## [Unreleased]
 
+### Engine
+- Added `scripts/patches/chromium-x11-dri3-modifiers.patch` (Patch #10, `patch_set 5c2fc8f0921381e8`, same pinned CEF `160.1.0+g2ac1e63+chromium-160.0.8195.19`) implementing DRI3 >= 1.2 `PixmapFromBuffers` with explicit DRM format modifiers in `NativePixmapEGLX11Binding` and `GetSupportedModifiers` probing in `OzonePlatformX11`, keeping Patch #9's `LINEAR` path and pre-frame-1 software-decode safety net as automatic fallbacks (ADR-020).
+
 ### Bug Fixes
 - Added a mid-preedit `C-x b` regression test under `fcitx5-chewing` in `tests/ewm-ime.el` (gated on `pwayl`; allowlisted upstream-EWM skip on PGTK where upstream EWM's `update_text_input_focus` activates `GtkIMContextWayland` during keyboard capture).
 - Integrated Wayland/EWM DevTools (`M-x ecef-devtools`) as a managed `*ecef-devtools*` Emacs buffer via `createPopupView` and a Chrome-style `WaylandWindowDelegate` while preserving `CEF_RUNTIME_STYLE_CHROME`.

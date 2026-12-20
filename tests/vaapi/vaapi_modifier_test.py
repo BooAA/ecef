@@ -109,15 +109,18 @@ def make_clip(path):
     return r.returncode == 0
 
 
-def play_once(args, tmp, url, fake_modifier):
+def play_once(args, tmp, url, fake_modifier, tag=None, extra_env=None):
     """Play the clip once in ecef-host with hardware decode on; return facts."""
-    hostlog = os.path.join(tmp, f"host-{fake_modifier or 'real'}.log")
+    log_tag = tag or fake_modifier or "real"
+    hostlog = os.path.join(tmp, f"host-{log_tag}.log")
     flags = ("--disable-software-rasterizer --enable-features=AcceleratedVideoDecodeLinuxGL "
              "--enable-logging=stderr "
              "--vmodule=vaapi_video_decoder=2,video_decoder_pipeline=2,vaapi_wrapper=1")
     extra_args = ["--hw-video-decode", "--log-file=" + hostlog]
     env = {"ECEF_CHROMIUM_FLAGS": flags,
            "ECEF_VAAPI_TEST_FAKE_MODIFIER": fake_modifier or ""}
+    if extra_env:
+        env.update(extra_env)
     cl = th.HostClient(args.host, args.display, extra_args=extra_args, extra_env=env)
     res = {}
     try:
@@ -161,12 +164,32 @@ def play_once(args, tmp, url, fake_modifier):
     res["argb_create"] = re.findall(r"ARGB CreateSurfaces ([^\n]*)", log_text)
     res["rejected"] = re.findall(r"VPP output: LINEAR surfaces rejected \(([^)]*)\)", log_text)
     res["safe"] = re.findall(r"VPP output layout safe for X11 import \(modifier (0x[0-9a-f]+)\)", log_text)
+    res["dri3_12"] = re.findall(r"VPP output layout DRI3 1\.2 \(modifier (0x[0-9a-f]+)\)", log_text)
+    res["dri3_fallback"] = re.findall(r"DRI3 1\.2 [^\n]*latching LINEAR fallback", log_text)
     res["native"] = re.findall(r"VPP output layout native \(modifier (0x[0-9a-f]+)\)", log_text)
     res["disabled"] = re.findall(r"(?:ecef-vaapi|ecef): hw decode disabled: ([^\n]*)", log_text)
     p = res.get("play", {})
     res["played"] = p.get("t", 0) > 1 and p.get("frames", 0) > 0
     res["pixels_ok"] = bool((p.get("pixels") or {}).get("ok"))
     return res
+
+
+def run_dri3_pixmap_test(display, tmp):
+    """Compile and run tests/vaapi/dri3_pixmap_test.cpp on DISPLAY."""
+    src = os.path.join(HERE, "dri3_pixmap_test.cpp")
+    if not os.path.isfile(src) or not shutil.which("g++"):
+        return False, "missing dri3_pixmap_test.cpp or g++ (no silent skip allowed)"
+    bin_path = os.path.join(tmp, "dri3_pixmap_test")
+    bld = subprocess.run(
+        ["g++", "-O2", "-std=c++20", src, "-o", bin_path, "-lxcb", "-lxcb-dri3", "-lgbm"],
+        capture_output=True, text=True,
+    )
+    if bld.returncode != 0:
+        return False, f"compile failed: {bld.stderr.strip()}"
+    env = dict(os.environ, DISPLAY=display)
+    r = subprocess.run([bin_path], env=env, capture_output=True, text=True, timeout=30)
+    out = (r.stdout + "\n" + r.stderr).strip()
+    return r.returncode == 0, out
 
 
 def main():
@@ -191,16 +214,33 @@ def main():
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         url = f"http://127.0.0.1:{srv.server_address[1]}/v.html"
         with gpu_x.GpuX(args.display, "1280x900"):
-            real = play_once(args, tmp, url, None)
+            dri3_ok, dri3_out = run_dri3_pixmap_test(args.display, tmp)
+            # 1. Default DRI3 >= 1.2 path
+            real = play_once(args, tmp, url, None, tag="dri3-12")
             if real.get("skip"):
                 print("SKIP: " + real["skip"])
                 return 77
-            # Safety net: a driver that rejects LINEAR and exports an explicit
-            # tiled layout must make the host fall back to software decoding.
-            fake = play_once(args, tmp, url, "0x0100000000000009")  # I915_FORMAT_MOD_4_TILED
+            # 2. Forced DRI3 1.0 path (proves ADR-019 LINEAR/implicit fallback unchanged)
+            dri3_10 = play_once(args, tmp, url, None, tag="dri3-10",
+                                extra_env={"ECEF_VAAPI_TEST_FORCE_DRI3_10": "1"})
+            # 3. Forced PixmapFromBuffers failure -> latches LINEAR/implicit fallback
+            #    before frame 1; playback must continue with valid pixels (never black).
+            fail_fb = play_once(args, tmp, url, None, tag="dri3-fail-fb",
+                                extra_env={"ECEF_VAAPI_TEST_FAIL_DRI3_MODIFIER": "1"})
+            # 4. Safety net: a driver that rejects LINEAR and exports an explicit
+            #    tiled layout under implicit-layout-only must fall back to SW decode.
+            fake = play_once(args, tmp, url, "0x0100000000000009", tag="fake-tile4",
+                             extra_env={"ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY": "1"})
         srv.shutdown()
-        # Real run: require exported LINEAR or implicit-safe VPP modifier and clean decoded pixels.
-        if any(re.fullmatch(r"0x0+", m) for m in real["safe"]):
+
+        print(("[PASS] " if dri3_ok else "[FAIL] ") +
+              f"dri3-pixmap-from-buffers: {dri3_out.splitlines()[-1] if dri3_out else ''}")
+
+        # 1. Default DRI3 1.2 run
+        mods_seen = real["dri3_12"] + real["safe"]
+        if real["dri3_12"]:
+            verdict = f"DRI3-1.2({real['dri3_12'][0]})"
+        elif any(re.fullmatch(r"0x0+", m) for m in real["safe"]):
             verdict = "LINEAR"
         elif real["disabled"]:
             verdict = "FALLBACK-SAFE(software)"
@@ -209,13 +249,32 @@ def main():
         else:
             verdict = "GARBAGE"
         ok_real = (real["played"] and real["pixels_ok"]
-                   and verdict in ("LINEAR", "FALLBACK-SAFE(implicit)")
-                   and real["diag_path"] in ("hw + LINEAR", "hw + implicit"))
+                   and bool(mods_seen) and bool(real["diag_path"])
+                   and not real["disabled"])
         print(("[PASS] " if ok_real else "[FAIL] ") +
               f"vaapi-vpp-output: {verdict} decoder=VaapiVideoDecoder processor={real['processor']} "
               f"import={real['import']} diag_path={real['diag_path']!r} diag_mod={real['diag_modifier']!r} "
               f"va_libs={real['va_libs']} pixels_ok={real['pixels_ok']} play={real['play']} "
-              f"argb_create={real['argb_create'][:1]} rejected={real['rejected'][:1]} safe={real['safe'][:1]}")
+              f"argb_create={real['argb_create'][:1]} rejected={real['rejected'][:1]} safe={mods_seen[:1]}")
+
+        # 2. Forced DRI3 1.0 run
+        ok_10 = (dri3_10["played"] and dri3_10["pixels_ok"]
+                 and bool(dri3_10["safe"])
+                 and dri3_10["diag_path"] in ("hw + LINEAR", "hw + implicit"))
+        print(("[PASS] " if ok_10 else "[FAIL] ") +
+              f"vaapi-forced-dri3-10: diag_path={dri3_10['diag_path']!r} "
+              f"diag_mod={dri3_10['diag_modifier']!r} safe={dri3_10['safe'][:1]} "
+              f"pixels_ok={dri3_10['pixels_ok']}")
+
+        # 3. Forced PixmapFromBuffers failure -> latches LINEAR/implicit fallback with valid pixels
+        ok_fb = (fail_fb["played"] and fail_fb["pixels_ok"]
+                 and bool(fail_fb["dri3_fallback"])
+                 and "dri3-modifier-import failed" in fail_fb["diag_path"])
+        print(("[PASS] " if ok_fb else "[FAIL] ") +
+              f"vaapi-dri3-modifier-failure-fallback: diag_path={fail_fb['diag_path']!r} "
+              f"fallback={fail_fb['dri3_fallback'][:1]} pixels_ok={fail_fb['pixels_ok']}")
+
+        # 4. Forced Tile4 SW fallback safety net
         diag_dis_ok = bool(re.search(
             r"hw decode disabled: non-linear modifier 0x0*100000000000009",
             fake["diag_disabled"], re.IGNORECASE))
@@ -225,7 +284,7 @@ def main():
               f"vaapi-unsafe-layout-falls-back: disabled={fake['disabled'][:1]} "
               f"diag={fake['diag_disabled']!r} diag_path={fake['diag_path']!r} "
               f"pixels_ok={fake['pixels_ok']} play={fake['play']}")
-        return 0 if ok_real and ok_fake else 1
+        return 0 if (dri3_ok and ok_real and ok_10 and ok_fb and ok_fake) else 1
     finally:
         if not args.keep:
             shutil.rmtree(tmp, ignore_errors=True)
