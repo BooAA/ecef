@@ -8,6 +8,9 @@ All notable changes to `ecef` are documented in this file.
 
 ## [Unreleased]
 
+### Bug Fixes
+- Saved and zeroed `tab-bar-lines` in `ecef--handle-fullscreen` (restoring it on exit) and added a 5-second idle fullscreen hold regression test.
+
 ### Maintenance & Workflow
 - Added test-impact selection (`tests/test_impact.py`, `--changed-base`), parallel phase execution (`--parallel-phases`, running quiet `performance` exclusively first and then `soak` in parallel with `functional`/`journeys`), remote-sharded fuzzing (`--remote-hosts`), per-phase wall-time budget tracking (`fast <= 45 min`, `nightly/release <= 2 h`), and the one-command `make rc` (`scripts/rc.sh`) RC pipeline.
 - Added `scripts/remote-shard.py` (`make remote-check`) to automatically shard CPU-only tasks (`lint`, `ctest`, sanitizer builds, per-target fuzzers, `ihd-contract`, `ceftests-build`, `dist`) across configured remote build hosts (`ECEF_REMOTE_HOSTS`) with persistent cached incremental build directories and graceful local fallback.

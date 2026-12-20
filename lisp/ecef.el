@@ -1929,7 +1929,7 @@ KEEP-WINDOWS is passed to `ecef--restore-fullscreen'."
                                       (frame-text-height frame)))))
                    (params (mapcar (lambda (k) (cons k (frame-parameter frame k)))
                                    '(fullscreen width height left top
-                                     menu-bar-lines tool-bar-lines
+                                     menu-bar-lines tool-bar-lines tab-bar-lines
                                      left-fringe right-fringe
                                      internal-border-width
                                      vertical-scroll-bars horizontal-scroll-bars))))
@@ -1946,7 +1946,8 @@ KEEP-WINDOWS is passed to `ecef--restore-fullscreen'."
               (ignore-errors
                 (modify-frame-parameters
                  frame '((fullscreen . fullboth) (menu-bar-lines . 0)
-                         (tool-bar-lines . 0) (left-fringe . 0) (right-fringe . 0)
+                         (tool-bar-lines . 0) (tab-bar-lines . 0)
+                         (left-fringe . 0) (right-fringe . 0)
                          (internal-border-width . 0)
                          (vertical-scroll-bars . nil) (horizontal-scroll-bars . nil))))
               (force-mode-line-update)

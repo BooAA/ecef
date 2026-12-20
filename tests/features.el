@@ -747,46 +747,67 @@ p { margin: 8px 0; }
         (with-current-buffer buf (ecef-caret-exit))
         (ecef-test-await (null ecef-caret--state) 4)))
 
-    ;;;; 5b. HTML5 Fullscreen: Escape exits fullscreen and restores frame dimensions
+    ;;;; 5b. HTML5 Fullscreen: zero tab-bar-lines, hold 5s idle, Escape exits & restores
     (let* ((frame (selected-frame))
-           (pre-w (frame-parameter frame 'width))
-           (pre-h (frame-parameter frame 'height))
-           (t14 (float-time)))
-      (with-current-buffer buf
-        (ecef--set-buffer-focus buf t))
-      (ecef-test-await (eql (ecef-test-x-focus) xid) 5)
-      (ecef-test-js vid "document.getElementById('fs-btn').focus(); 1" 0)
-      (ecef-test-xdotool "key" "space")
-      (let ((ev-enter (ecef-test-await
-                       (and (ecef-test-find-event ecef--evt-fullscreen t14 vid
-                                                 (lambda (d) (eq (plist-get d :enter) t)))
-                            (buffer-local-value 'ecef--fullscreen-state buf)
-                            (eq (ecef-test-js vid "Boolean(document.fullscreenElement)" 0) t))
-                       8)))
-        (ecef-test-report "fullscreen-enter" (not (null ev-enter))
-                         (format "state=%S fsEl=%S"
-                                 (not (null (buffer-local-value 'ecef--fullscreen-state buf)))
-                                 (ecef-test-js vid "Boolean(document.fullscreenElement)" 0)))
-        (when ev-enter
-          (ecef-test-sleep 0.25)
-          (let ((t15 (float-time)))
-            (ecef-test-xdotool "key" "Escape")
-            (let* ((ev-exit (ecef-test-await
-                             (and (ecef-test-find-event ecef--evt-fullscreen t15 vid
-                                                       (lambda (d) (null (plist-get d :enter))))
-                                  (null (buffer-local-value 'ecef--fullscreen-state buf))
-                                  (null (ecef-test-js vid "Boolean(document.fullscreenElement)" 0)))
-                             8))
-                   (dims-ok (ecef-test-await
-                             (and (eql (frame-parameter frame 'width) pre-w)
-                                  (eql (frame-parameter frame 'height) pre-h))
-                             5)))
-              (ecef-test-report "fullscreen-escape-exits-and-restores"
-                               (and (not (null ev-exit)) (not (null dims-ok)))
-                               (format "exit=%S pre=(%sx%s) post=(%sx%s)"
-                                       (not (null ev-exit)) pre-w pre-h
-                                       (frame-parameter frame 'width)
-                                       (frame-parameter frame 'height))))))))
+           (orig-tb (frame-parameter frame 'tab-bar-lines)))
+      (set-frame-parameter frame 'tab-bar-lines 1)
+      (redisplay t)
+      (ecef-test-sleep 0.15)
+      (unwind-protect
+          (let* ((pre-w (frame-parameter frame 'width))
+                 (pre-h (frame-parameter frame 'height))
+                 (t14 (float-time)))
+            (with-current-buffer buf
+              (ecef--set-buffer-focus buf t))
+            (ecef-test-await (eql (ecef-test-x-focus) xid) 5)
+            (ecef-test-js vid "document.getElementById('fs-btn').focus(); 1" 0)
+            (ecef-test-xdotool "key" "space")
+            (let ((ev-enter (ecef-test-await
+                             (and (ecef-test-find-event ecef--evt-fullscreen t14 vid
+                                                       (lambda (d) (eq (plist-get d :enter) t)))
+                                  (buffer-local-value 'ecef--fullscreen-state buf)
+                                  (eq (ecef-test-js vid "Boolean(document.fullscreenElement)" 0) t))
+                             8)))
+              (ecef-test-report "fullscreen-enter" (not (null ev-enter))
+                               (format "state=%S fsEl=%S tb=%S"
+                                       (not (null (buffer-local-value 'ecef--fullscreen-state buf)))
+                                       (ecef-test-js vid "Boolean(document.fullscreenElement)" 0)
+                                       (frame-parameter frame 'tab-bar-lines)))
+              (when ev-enter
+                (let ((tb-zero (eql (frame-parameter frame 'tab-bar-lines) 0)))
+                  ;; Hold idle for 5.0 s with zero synthetic input to verify
+                  ;; fullscreen stays stable and tab-bar-lines stays zeroed.
+                  (ecef-test-sleep 5.0)
+                  (let ((still-fs (and (buffer-local-value 'ecef--fullscreen-state buf)
+                                       (eq (ecef-test-js vid "Boolean(document.fullscreenElement)" 0) t)
+                                       (eql (frame-parameter frame 'tab-bar-lines) 0))))
+                    (ecef-test-report "fullscreen-idle-5s-and-tab-bar-hidden"
+                                     (and tb-zero still-fs)
+                                     (format "tb-enter=%S tb-5s=%S fsEl=%S"
+                                             tb-zero (frame-parameter frame 'tab-bar-lines)
+                                             (ecef-test-js vid "Boolean(document.fullscreenElement)" 0)))))
+                (let ((t15 (float-time)))
+                  (ecef-test-xdotool "key" "Escape")
+                  (let* ((ev-exit (ecef-test-await
+                                   (and (ecef-test-find-event ecef--evt-fullscreen t15 vid
+                                                             (lambda (d) (null (plist-get d :enter))))
+                                        (null (buffer-local-value 'ecef--fullscreen-state buf))
+                                        (null (ecef-test-js vid "Boolean(document.fullscreenElement)" 0)))
+                                   8))
+                         (dims-ok (ecef-test-await
+                                   (and (eql (frame-parameter frame 'width) pre-w)
+                                        (eql (frame-parameter frame 'height) pre-h)
+                                        (eql (frame-parameter frame 'tab-bar-lines) 1))
+                                   5)))
+                    (ecef-test-report "fullscreen-escape-exits-and-restores"
+                                     (and (not (null ev-exit)) (not (null dims-ok)))
+                                     (format "exit=%S pre=(%sx%s) post=(%sx%s) tb=%S"
+                                             (not (null ev-exit)) pre-w pre-h
+                                             (frame-parameter frame 'width)
+                                             (frame-parameter frame 'height)
+                                             (frame-parameter frame 'tab-bar-lines))))))))
+        (when (frame-live-p frame)
+          (set-frame-parameter frame 'tab-bar-lines orig-tb))))
 
     ;;;; 6. Killing a focused reparented view cleanly returns X11 focus to Emacs
     (let ((outer-xid (ecef-test-frame-outer-xid))
