@@ -4089,7 +4089,9 @@ void View::finishWaylandDesktopMediaPermission(const std::string &origin,
         return;
     }
     if (!probe.available) {
-        const std::string hint = ecef::buildScreenCastMissingHint(probe.detail);
+        const std::string hint = ecef::buildScreenCastMissingHint(
+            probe.detail, nullptr, "/usr/share/xdg-desktop-portal/portals",
+            host_->isWayland());
         std::fprintf(stderr,
                      "ecef-host: rejecting desktop capture on Wayland: "
                      "org.freedesktop.portal.ScreenCast unavailable (%s) -- %s\n",

@@ -315,16 +315,34 @@ inline bool isScreenCastPortalAvailable(int timeoutMs = 3000)
 inline std::string buildScreenCastMissingHint(
     const std::string & /*detail*/,
     const char *xdgCurrentDesktop = nullptr,
-    const char *portalDir = "/usr/share/xdg-desktop-portal/portals")
+    const char *portalDir = "/usr/share/xdg-desktop-portal/portals",
+    bool isWaylandHost = false)
 {
     const char *desk = xdgCurrentDesktop ? xdgCurrentDesktop : std::getenv("XDG_CURRENT_DESKTOP");
     bool isGnome = false;
+    bool isEwm = false;
     if (desk && *desk) {
         std::string upper(desk);
         for (char &ch : upper) {
             if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - 'a' + 'A');
         }
-        isGnome = upper.find("GNOME") != std::string::npos;
+        size_t pos = 0;
+        while (pos <= upper.size()) {
+            size_t sep = upper.find(':', pos);
+            std::string tok = (sep == std::string::npos)
+                ? upper.substr(pos)
+                : upper.substr(pos, sep - pos);
+            if (tok == "EWM") isEwm = true;
+            if (tok.find("GNOME") != std::string::npos) isGnome = true;
+            if (sep == std::string::npos) break;
+            pos = sep + 1;
+        }
+    }
+    if (isEwm || (isWaylandHost && !isGnome)) {
+        return "Screen sharing unavailable: xdg-desktop-portal has no ScreenCast backend. "
+               "Start EWM through its session launcher (ewm-session / ewm.service) or "
+               "contrib/ewm-ecef-session so xdg-desktop-portal-gnome can run, and install "
+               "EWM's ewm-portals.conf.";
     }
     bool gnomePortalPresent = false;
     if (portalDir && *portalDir) {

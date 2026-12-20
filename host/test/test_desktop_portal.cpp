@@ -298,10 +298,20 @@ int main(int argc, char **argv)
             std::fputs("[portal]\n", gpf);
             std::fclose(gpf);
             const std::string gnomeHint =
-                ecef::buildScreenCastMissingHint(res.detail, "GNOME", fakePortalDir.c_str());
+                ecef::buildScreenCastMissingHint(res.detail, "GNOME", fakePortalDir.c_str(), false);
             CHECK(gnomeHint.find("systemctl --user restart xdg-desktop-portal-gnome xdg-desktop-portal") != std::string::npos);
+            const std::string ewmHint =
+                ecef::buildScreenCastMissingHint(res.detail, "ewm", fakePortalDir.c_str(), true);
+            CHECK(ewmHint.find("ewm-session") != std::string::npos);
+            CHECK(ewmHint.find("ewm-portals.conf") != std::string::npos);
+            const std::string ewmGnomeHint =
+                ecef::buildScreenCastMissingHint(res.detail, "ewm:GNOME", fakePortalDir.c_str(), true);
+            CHECK(ewmGnomeHint.find("ewm-session") != std::string::npos);
+            const std::string waylandFallbackHint =
+                ecef::buildScreenCastMissingHint(res.detail, "", fakePortalDir.c_str(), true);
+            CHECK(waylandFallbackHint.find("ewm-session") != std::string::npos);
             const std::string genericHint =
-                ecef::buildScreenCastMissingHint(res.detail, "sway", fakePortalDir.c_str());
+                ecef::buildScreenCastMissingHint(res.detail, "sway", fakePortalDir.c_str(), false);
             CHECK(genericHint.find("Install or enable a portal backend with ScreenCast") != std::string::npos);
         }
 
