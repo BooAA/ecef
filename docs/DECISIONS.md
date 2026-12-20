@@ -270,4 +270,27 @@ Upgrading from Chromium 158 to Chromium 160 introduced full-frame video stripes 
 **Alternatives rejected:**
 - *Zero-patch Chromium flags:* `--use-angle=gl-egl` fails EGL config selection on X11; `--use-angle=vulkan` fails `OzoneImageBacking::ProduceSkiaGanesh` on every video frame; `--enable-features=Vulkan,DefaultANGLEVulkan,VulkanFromANGLE` silently disables VA-API; `--disable-accelerated-video-decode` violates default-on hardware video decode.
 - *`VASurfaceAttribDRMFormatModifiers` alone without omitting `kVideoProcessWrite`:* Tested on Intel Meteor Lake (`iHD`); `iHD` ignores `VASurfaceAttribDRMFormatModifiers` (`intel/media-driver#1993`) and still allocated Tile4 (`0x0100000000000009`), causing the safety net to fall back to software decode instead of hardware decode.
-- *Upgrade `NativePixmapEGLX11Binding` to DRI3 1.2 `PixmapFromBuffers`:* Higher risk across Xorg/Xwayland/GLX driver combinations and lacks a software-fallback safety net; better pursued upstream.
+- *Upgrade `NativePixmapEGLX11Binding` to DRI3 1.2 `PixmapFromBuffers` (deferred in v1.1, adopted in ADR-020 below):* Deferred for v1.1 stabilization; implemented in v1.2 with ADR-019's `LINEAR` path + safety net retained as the automatic fallback.
+
+---
+
+## ADR-020: DRI3 >= 1.2 `PixmapFromBuffers` with explicit DRM modifiers for tiled zero-copy VA-API on X11/Xwayland
+
+ADR-019 restored clean Intel VA-API video on X11/Xwayland by forcing `LINEAR` VPP `RGB32` surfaces so DRI3 1.0 `PixmapFromBuffer` could import them without a format modifier. While correct, linear VPP surfaces forfeit GPU tiling bandwidth savings on Intel `iHD` (`I915_FORMAT_MOD_4_TILED` on Meteor Lake/Arrow Lake, `I915_FORMAT_MOD_Y_TILED` on Alder Lake) and depend on `iHD` honoring the `{kGeneric}` usage-hint heuristic.
+
+**Upstream mechanism verified in Chromium 160 (`160.0.8195.19`):**
+- `ui/ozone/platform/x11/native_pixmap_egl_x11_binding.cc` (`gl::XPixmapFromNativePixmap`) currently calls DRI3 1.0 `PixmapFromBuffer` (1 plane, 16-bit stride, offset 0, no modifier), even though `ui/gfx/x/generated_protos/dri3.{h,cc}` already generates DRI3 1.2 `Dri3::PixmapFromBuffers` (`stride0..3`, `offset0..3`, `depth`, `bpp`, `modifier`, `std::vector<RefCountedFD>`).
+- On Xorg (>= 1.20) and Xwayland (>= 21.1), `proc_dri3_pixmap_from_buffers` imports the DMA-BUF with the explicit modifier via Glamor/GBM, and Mesa GLX DRI3 (`dri3_get_pixmap_buffer` -> `xcb_dri3_buffers_from_pixmap`) preserves the modifier, strides, offsets, and plane FDs when creating the `__DRIimage` for `glXBindTexImageEXT` (`iris` / `radeonsi`).
+
+**Decision:** Extend `scripts/patches/chromium-vaapi-linear-x11-import.patch` (or add a companion patch in `scripts/patches/`) to implement a 3-level X11 VA-API import ladder while keeping ADR-019's `LINEAR` path and pre-first-frame safety net intact as fallback:
+1. **DRI3 >= 1.2 capability probe (GPU main thread):** Query `connection->dri3().QueryVersion(1, 2).Sync()` once in `OzonePlatformX11` and expose `bool supports_x11_dri3_modifiers` on `ui::OzonePlatform::PlatformRuntimeProperties` (with `ECEF_VAAPI_TEST_FORCE_DRI3_10=1` test override).
+2. **Primary path (DRI3 >= 1.2, default on modern Xorg/Xwayland):** When `supports_x11_dri3_modifiers` is true and `ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY=1` is not explicitly forced, `VaapiVideoDecoder::AllocateCustomFrame()` keeps upstream `{kGeneric, kVideoProcessWrite}` (native tiled zero-copy, e.g. Intel Tile4/Y-tiled). `gl::XPixmapFromNativePixmap` calls `Dri3::PixmapFromBuffers` with explicit `modifier`, `strides[0..3]`, `offsets[0..3]`, and plane FDs when `modifier != DRM_FORMAT_MOD_INVALID` (keeping `DRM_FORMAT_MOD_INVALID` + 1 plane + offset 0 on existing DRI3 1.0 `PixmapFromBuffer` so AMD/implicit-tiling drivers are unchanged).
+3. **Never silently strip a non-linear modifier:** If `PixmapFromBuffers(...).Sync()` fails for an explicit non-linear modifier, return `x11::Pixmap::None` and log unconditionally to stderr — never downgrade to modifier-less `PixmapFromBuffer` (which would display stripes).
+4. **Linear fallback (DRI3 < 1.2 or explicit `ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY=1` / `ECEF_VAAPI_TEST_FORCE_DRI3_10=1`):** Fall back to ADR-019's `{kGeneric}` + `DRM_FORMAT_MOD_LINEAR` + DRI3 1.0 `PixmapFromBuffer`.
+5. **Software safety net:** ADR-019's pre-frame-1 `sw-fallback` safety net remains active under implicit-layout-only mode and whenever a non-linear modifier cannot be imported safely.
+6. **Observability & gating:** `host/vaapi_runtime_state.cpp` parses `DRI3 1.2 PixmapFromBuffers import active (modifier 0x...)` into `ECEF_EVT_DIAG` and `M-x ecef-info`. Gated by `tests/vaapi/ihd_contract_test.py` (covering both `{GENERIC}` LINEAR and `{GENERIC|VPP_WRITE}` Tile4/Y-tiled), `tests/vaapi/vaapi_modifier_test.py` (default DRI3 1.2, forced DRI3 1.0 LINEAR fallback, and forced Tile4 SW fallback), and real-hardware Intel laptop verification.
+
+**Alternatives rejected:**
+- *Removing ADR-019's LINEAR fallback:* Breaks older X servers (DRI3 < 1.2) and removes the `ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY=1` user escape hatch.
+- *Silent downgrade from failed `PixmapFromBuffers` to `PixmapFromBuffer`:* Strips the tiling modifier and reproduces the v1.1 striped-video regression.
+- *Querying `x11::Connection` from `VaapiVideoDecoder`'s decoder thread:* Thread-unsafe; publishing the cached boolean via `OzonePlatform::PlatformRuntimeProperties` avoids cross-thread X11 access.
