@@ -471,6 +471,30 @@ def probe_free_displays(count: int) -> list[str]:
     return found
 
 
+def _pick_exclusive_display(displays: list[str], reserved: set[str] | None = None) -> str:
+    """Pick an exclusive X display for focus-sensitive single-display suites.
+
+    WHY: ceftests and other focus-sensitive single-display suites fail when
+    sharing an X server with concurrent windows. Prefer an unused display from
+    the tail of `displays` (separate from primary worker displays), then probe
+    for another free allowed display before falling back to `displays[-1]`.
+    """
+    skip = set(reserved or ())
+    for d in reversed(displays):
+        if d in skip:
+            continue
+        n = d.lstrip(":")
+        if not (os.path.exists(f"/tmp/.X{n}-lock") or os.path.exists(f"/tmp/.X11-unix/X{n}")):
+            return d
+    for d in probe_free_displays(ALLOWED_DISPLAY_MAX - ALLOWED_DISPLAY_MIN + 1):
+        if d not in skip:
+            return d
+    for d in reversed(displays):
+        if d not in skip:
+            return d
+    return displays[-1] if displays else ":190"
+
+
 class DisplayManager:
     """Tracks only the GPU X servers spawned by this script and cleans them up safely."""
 
@@ -1133,23 +1157,26 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
             "log": str(log_freplay.relative_to(art_dir)),
         })
 
-    # 5b. Selected ceftests (mapped to our 6 patches & windowed non-OSR Alloy paths)
+    # 5b. Selected ceftests (mapped to our patches & windowed non-OSR Alloy paths)
     ceftests_sh = PROJ_DIR / "scripts" / "run-ceftests.sh"
     if ceftests_sh.is_file():
         log_cef = logs_dir / "ceftests.log"
         cef_out = scratch_dir / "functional-ceftests"
-        cef_disp = args.displays.split()[0] if args.displays and args.displays.split() else ":190"
+        cef_disp = _pick_exclusive_display(displays)
+        cef_env = base_env.copy()
+        cef_env.pop("ECEF_TEST_DISPLAY", None)
         if cfg["full_suites"]:
             cef_cmd = ["bash", str(ceftests_sh), "--display", cef_disp, "--out", str(cef_out)]
-            print(f"  [functional] ceftests (Alloy non-OSR on {cef_disp})...", flush=True)
+            print(f"  [functional] ceftests (Alloy non-OSR on exclusive {cef_disp})...", flush=True)
         else:
             cef_cmd = ["bash", str(ceftests_sh), "--dry-run", "--display", cef_disp, "--out", str(cef_out)]
             print("  [functional] ceftests (smoke --dry-run)...", flush=True)
-        rc_cef, dur_cef = run_cmd_logged(cef_cmd, log_cef, env=base_env)
+        rc_cef, dur_cef = run_cmd_logged(cef_cmd, log_cef, env=cef_env)
         cef_skips = _collect_skips_from_dir(cef_out, "functional", default_suite="ceftests")
         items.append(_finalize_item_skips({
             "name": "ceftests", "status": "PASS" if rc_cef == 0 else "FAIL",
             "rc": rc_cef, "attempts": 1, "live_net": False, "duration_s": dur_cef,
+            "display": cef_disp,
             "log": str(log_cef.relative_to(art_dir)),
         }, cef_skips))
 
@@ -1157,7 +1184,7 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
     dist_smoke_py = SCRIPT_DIR / "test_dist_smoke.py"
     if dist_smoke_py.is_file():
         log_ds = logs_dir / "dist-smoke.log"
-        ds_disp = args.displays.split()[0] if args.displays and args.displays.split() else ":190"
+        ds_disp = _pick_exclusive_display(displays)
         if getattr(args, "dist_tarball", ""):
             ds_cmd = [
                 "python3", str(dist_smoke_py),
@@ -1181,6 +1208,7 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
         items.append({
             "name": "dist-smoke", "status": "PASS" if rc_ds == 0 else "FAIL",
             "rc": rc_ds, "attempts": 1, "live_net": False, "duration_s": dur_ds,
+            "display": ds_disp,
             "log": str(log_ds.relative_to(art_dir)),
         })
 
@@ -1211,7 +1239,7 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
     vaapi_mod_py = SCRIPT_DIR / "vaapi" / "vaapi_modifier_test.py"
     if vaapi_mod_py.is_file():
         log_vm = logs_dir / "vaapi-modifier.log"
-        vm_disp = args.displays.split()[0] if args.displays and args.displays.split() else ":190"
+        vm_disp = _pick_exclusive_display(displays)
         print(f"  [functional] vaapi-modifier (LINEAR/implicit + forced Tile4 fallback on {vm_disp})...", flush=True)
         rc_vm, dur_vm = run_cmd_logged(
             ["python3", str(vaapi_mod_py), "--display", vm_disp], log_vm, env=base_env
@@ -1220,6 +1248,7 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
             "name": "vaapi-modifier",
             "status": "PASS" if rc_vm == 0 else "FAIL",
             "rc": rc_vm, "attempts": 1, "live_net": False, "duration_s": dur_vm,
+            "display": vm_disp,
             "log": str(log_vm.relative_to(art_dir)),
         })
 
@@ -1342,7 +1371,7 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
             log_wl = logs_dir / "wayland-session.log"
             wl_out = scratch_dir / "functional-wayland-session"
             wl_fh = logs_dir / "wayland-session-flake.jsonl"
-            wl_disp = displays[0] if displays else ":190"
+            wl_disp = _pick_exclusive_display(displays)
             print(f"  [functional] wayland-session (WAYLAND_DISPLAY + Xwayland {wl_disp}: {', '.join(WAYLAND_SESSION_SUITES)})...", flush=True)
             wl_cmd = [
                 "bash", str(wl_sh),

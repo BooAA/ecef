@@ -9,6 +9,7 @@ All notable changes to `ecef` are documented in this file.
 ## [Unreleased]
 
 ### Maintenance & Workflow
+- Allocated an exclusive private X display for `ceftests` and other focus-sensitive single-display suites in `tests/release-gate.py` (clearing inherited `ECEF_TEST_DISPLAY` so `scripts/run-ceftests.sh` never reuses a shared display).
 - Standardized the quiet-measurement lock path on `${ECEF_PERF_LOCK:-/tmp/ecef-perf.lock}` across `scripts/perf-run.sh`, documentation, and regression checks.
 - Documented infrequent, user-initiated CEF updates (stating the security trade-off of skipping intermediate point releases plainly), symmetric A/B filesystem/path parity, reviews-first flow, post-gate change classification, and fast/nightly gate targets in `docs/agents/maintenance.md` and `docs/agents/release-process.md`.
 

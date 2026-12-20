@@ -1390,5 +1390,57 @@ class PerfLockUnificationTests(unittest.TestCase):
         self.assertEqual(mismatches, [], f"Non-canonical perf-lock names found: {mismatches}")
 
 
+class ExclusiveDisplayAllocationTests(unittest.TestCase):
+    """Verify ceftests and focus-sensitive suites receive an exclusive display."""
+
+    def test_pick_exclusive_display_avoids_reserved_and_prefers_tail(self):
+        with mock.patch("os.path.exists", return_value=False):
+            d = rg._pick_exclusive_display([":190", ":191", ":192"])
+            self.assertEqual(d, ":192")
+            d2 = rg._pick_exclusive_display([":190", ":191", ":192"], reserved={":192"})
+            self.assertEqual(d2, ":191")
+
+    def test_pick_exclusive_display_probes_when_pool_busy(self):
+        def fake_exists(p):
+            return any(tag in p for tag in ("X190", "X191"))
+        with mock.patch("os.path.exists", side_effect=fake_exists), \
+             mock.patch.object(rg, "probe_free_displays", return_value=[":195", ":196"]):
+            d = rg._pick_exclusive_display([":190", ":191"], reserved={":195"})
+            self.assertEqual(d, ":196")
+
+    def test_ceftests_uses_exclusive_display_and_clears_inherited_env(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            seen = []
+
+            def fake_run(cmd, log_path, env=None, **_kw):
+                seen.append((list(cmd), dict(env or {})))
+                Path(log_path).parent.mkdir(parents=True, exist_ok=True)
+                Path(log_path).write_text("ok\n", encoding="utf-8")
+                return 0, 0.1
+
+            args = argparse.Namespace(
+                profile="release", phases="functional", emacs="emacs", displays="",
+            )
+            with mock.patch.dict(os.environ, {"ECEF_TEST_DISPLAY": ":196"}), \
+                 mock.patch.object(rg, "run_cmd_logged", side_effect=fake_run), \
+                 mock.patch.object(rg, "_run_san_build_and_test", return_value=(0, 0.1)), \
+                 mock.patch.object(rg, "_pick_exclusive_display", return_value=":194"), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                res = rg.run_functional_safety(
+                    args, root / "rel", root / "scratch", [":190", ":191", ":194"],
+                    rg.FlakeTracker(), art_dir=root / "art",
+                )
+            self.assertEqual(res["verdict"], "PASS")
+            cef_calls = [(c, e) for c, e in seen if any("run-ceftests.sh" in a for a in c)]
+            self.assertEqual(len(cef_calls), 1)
+            cmd, env = cef_calls[0]
+            self.assertIn("--display", cmd)
+            self.assertEqual(cmd[cmd.index("--display") + 1], ":194")
+            self.assertNotIn("ECEF_TEST_DISPLAY", env)
+            cef_item = next(it for it in res["items"] if it["name"] == "ceftests")
+            self.assertEqual(cef_item.get("display"), ":194")
+
+
 if __name__ == "__main__":
     sys.exit(unittest.main())
