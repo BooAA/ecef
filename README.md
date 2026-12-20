@@ -19,7 +19,7 @@ Because Emacs evaluates Lisp on a single thread, `ecef` runs Chromium in a separ
    - **X11 Emacs (`window-system` is `x`)** — works with no-toolkit, Lucid, and GTK X11 builds on native X11 window managers and on Wayland desktops via Xwayland.
    - **EXWM** — works. `ecef` creates standard top-level X11 windows that EXWM manages as buffers.
    - **Native Wayland Emacs (`pwayl` or PGTK, `window-system` is `pgtk` or `pwayl`)** — works when running inside [EWM](docs/glossary.md#emacs-terms) (Emacs Wayland Manager). Standalone PGTK Emacs outside EWM is not supported because Wayland forbids one client from reparenting another client's window; on GNOME, KDE, or Sway Wayland without EWM, use an X11 Emacs build over Xwayland instead.
-3. **Wayland screen sharing:** Screen sharing in Wayland sessions needs `xdg-desktop-portal` with a ScreenCast backend (e.g. `xdg-desktop-portal-gnome`); if sharing is refused, run `systemctl --user restart xdg-desktop-portal-gnome xdg-desktop-portal`.
+3. **Wayland screen sharing:** Screen sharing in Wayland sessions needs `xdg-desktop-portal` with a ScreenCast backend (e.g. `xdg-desktop-portal-gnome`); if sharing is refused on GNOME, run `systemctl --user restart xdg-desktop-portal-gnome xdg-desktop-portal`. Under EWM, `xdg-desktop-portal-gnome` is required alongside either EWM's session launcher (`ewm-session` + `ewm-portals.conf`) or `contrib/ewm-ecef-session` (with no concurrent GNOME login for the same user); see [docs/compatibility.md](docs/compatibility.md).
 
 See [docs/compatibility.md](docs/compatibility.md) for the full platform and Web API table, and [docs/glossary.md](docs/glossary.md) for any unfamiliar terms.
 
@@ -32,8 +32,8 @@ See [docs/compatibility.md](docs/compatibility.md) for the full platform and Web
 Download the Linux `x86_64` release archive from the project's Releases page. The prebuilt tarball is built against Debian 13 (`glibc` 2.38), which runs on Debian 13+, Ubuntu 24.04+, and current Fedora/Arch releases; older distributions such as Debian 12 or Ubuntu 22.04 have an older `glibc` and must build from source.
 
 ```sh
-tar -xf ecef-v1.1.0-linux-x86_64.tar.gz
-cd ecef-v1.1.0-linux-x86_64
+tar -xf ecef-v1.2.0-linux-x86_64.tar.gz
+cd ecef-v1.2.0-linux-x86_64
 make check
 ```
 
@@ -42,7 +42,7 @@ make check
 Add `lisp/` to your Emacs init file:
 
 ```elisp
-(add-to-list 'load-path "/path/to/ecef-v1.1.0-linux-x86_64/lisp")
+(add-to-list 'load-path "/path/to/ecef-v1.2.0-linux-x86_64/lisp")
 (require 'ecef)
 (setq browse-url-browser-function #'ecef-browse-url)
 ```
@@ -51,7 +51,7 @@ Or with `use-package`:
 
 ```elisp
 (use-package ecef
-  :load-path "/path/to/ecef-v1.1.0-linux-x86_64/lisp"
+  :load-path "/path/to/ecef-v1.2.0-linux-x86_64/lisp"
   :commands (ecef ecef-browse-url)
   :custom
   (browse-url-browser-function #'ecef-browse-url))
