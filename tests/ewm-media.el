@@ -118,6 +118,29 @@ print(json.dumps({'ok': not fails, 'barX': int(round(wx / wsum)) if wsum > 0 els
   (when (executable-find "fuser")
     (eql (call-process "fuser" nil nil nil "/dev/video10") 0)))
 
+(defun ecef-ewm-media--video10-holders ()
+  "Return diagnostic string of PIDs and cmdlines holding `/dev/video10'."
+  (if (not (executable-find "fuser"))
+      "fuser unavailable"
+    (let* ((raw (with-temp-buffer
+                  (call-process "fuser" nil t nil "/dev/video10")
+                  (string-trim (buffer-string))))
+           (pids (seq-filter (lambda (s) (string-match-p "\\`[0-9]+\\'" s))
+                             (split-string raw nil t)))
+           (desc (mapcar (lambda (pid)
+                           (let ((cmd (ignore-errors
+                                        (with-temp-buffer
+                                          (insert-file-contents (format "/proc/%s/cmdline" pid))
+                                          (replace-regexp-in-string "\0" " " (string-trim (buffer-string))))))
+                                 (ppid (ignore-errors
+                                         (with-temp-buffer
+                                           (insert-file-contents (format "/proc/%s/status" pid))
+                                           (when (re-search-forward "^PPid:[ \t]+\\([0-9]+\\)" nil t)
+                                             (match-string 1))))))
+                             (format "pid=%s(ppid=%s):%s" pid (or ppid "?") (or cmd "?"))))
+                         pids)))
+      (if desc (string-join desc "; ") (format "raw=%S" raw)))))
+
 (defun ecef-ewm-media--stop-proc (proc)
   "Stop subprocess PROC cleanly with SIGTERM then delete."
   (when (and proc (process-live-p proc))
@@ -630,7 +653,9 @@ print(json.dumps(res))
                         (executable-find "ffmpeg")))
               (ecef-ewm-media--skip "ewm-media-cam-v4l2" "/dev/video10 or ffmpeg unavailable"))
              ((ecef-ewm-media--video10-busy-p)
-              (ecef-ewm-media--skip "ewm-media-cam-v4l2" "/dev/video10 busy (held by another process)"))
+              (ecef-ewm-media--skip
+               "ewm-media-cam-v4l2"
+               (format "/dev/video10 busy (%s)" (ecef-ewm-media--video10-holders))))
              (t
               (setq ecef-permission-memory nil)
               (advice-add 'y-or-n-p :override cam-perm-fn)

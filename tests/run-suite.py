@@ -353,13 +353,14 @@ PERF_EXCLUSIVE_SUITES: set[str] = {
 }
 
 # Suites that capture from or probe the shared /dev/video10 loopback device
-# (screencast starts wireplumber whose v4l2 monitor opens /dev/video10;
-# permissions invokes getUserMedia).
+# (host-tests test #14 feeds /dev/video10; screencast starts wireplumber whose
+# v4l2 monitor opens /dev/video10; permissions invokes getUserMedia).
 VIDEO10_SUITES: set[str] = {
     "camera",
     "ewm-media",
     "ewm-media-pwayl",
     "cuj",
+    "host-tests",
     "screencast",
     "permissions",
 }

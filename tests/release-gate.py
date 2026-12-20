@@ -4011,6 +4011,42 @@ def check_test_environment(require: bool = False) -> dict:
     }
 
 
+def format_failure_summary_lines(phases_out: dict) -> list[str]:
+    """Return concise footer lines listing every failed item/suite across phases."""
+    lines: list[str] = []
+    for pname, pdata in phases_out.items():
+        if not isinstance(pdata, dict):
+            continue
+        for it in pdata.get("items") or []:
+            if it.get("status") not in ("PASS", "FLAKY", "QUAR", "SKIP"):
+                lines.append(f"[FAIL] {pname}/{it.get('name', '?')} (status={it.get('status')} rc={it.get('rc')})")
+                for s in it.get("suites") or []:
+                    if s.get("status") not in ("PASS", "FLAKY", "QUAR", "SKIP"):
+                        lines.append(f"  [FAIL] {pname}/{it.get('name', '?')}/{s.get('suite', '?')}: fails={s.get('fails', '?')}")
+        for j in pdata.get("journeys") or []:
+            if j.get("status") not in ("PASS", "FLAKY", "QUAR", "SKIP"):
+                lines.append(f"[FAIL] {pname}/{j.get('id', j.get('name', '?'))} (status={j.get('status')})")
+        if pname == "soak":
+            for skey in ("soak", "soak_exwm"):
+                sv = pdata.get(skey)
+                if isinstance(sv, dict) and sv.get("status") not in ("PASS", "SKIP", None):
+                    detail = "; ".join((sv.get("fail_lines") or [])[:3]) or f"rc={sv.get('rc')}"
+                    lines.append(f"[FAIL] soak/{skey}: {detail}")
+            for ff in pdata.get("focus_fuzz") or []:
+                if ff.get("status") not in ("PASS", "SKIP", None):
+                    lines.append(f"[FAIL] soak/focus-fuzz-{ff.get('mode', '?')} (rc={ff.get('rc')})")
+            for es in pdata.get("ewm_soak") or []:
+                if es.get("status") not in ("PASS", "SKIP", None):
+                    lines.append(f"[FAIL] soak/ewm-soak-{es.get('ws', '?')} (rc={es.get('rc')})")
+        if pname == "performance":
+            for row in pdata.get("comparisons") or []:
+                if row.get("verdict") == "REGRESSION":
+                    lines.append(f"[FAIL] performance/{row.get('metric', '?')}: {row.get('prev_median')} -> {row.get('cur_median')}")
+    if not lines:
+        return []
+    return [f"Failures ({len(lines)}):"] + [f"  {l}" for l in lines]
+
+
 def main() -> int:
     emacs_dir = os.environ.get("ECEF_EWM_EMACS_DIR") or str(Path.home() / ".cache" / "ecef-test-emacs")
     default_emacs = ""
@@ -4248,6 +4284,8 @@ def main() -> int:
     print(f"\n==== RELEASE GATE {overall} ({summary['duration_s']:.1f}s / budget {wall_times['budget_s']}s, within_budget={wall_times['within_budget']}) ====", flush=True)
     for pname, pdur in wall_times["phases"].items():
         print(f"  phase {pname:<12} {pdur:7.1f}s", flush=True)
+    for fail_line in format_failure_summary_lines(phases_out):
+        print(f"  {fail_line}", flush=True)
     for skip_line in format_skip_summary_lines(skip_policy):
         print(f"  {skip_line}", flush=True)
     print(f"  summary:   {summary_path}", flush=True)

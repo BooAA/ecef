@@ -1605,10 +1605,12 @@ class ContribScripts(unittest.TestCase):
         script = rg.PROJ_DIR / "contrib" / "ewm-ecef-session"
         self.assertTrue(script.is_file(), f"missing {script}")
         self.assertTrue(os.access(script, os.X_OK), f"{script} must be executable")
-        syn = subprocess.run(["sh", "-n", str(script)], capture_output=True, text=True)
+        # Strip LD_PRELOAD so sanitizer preloads (e.g. libtsan.so) do not crash /bin/sh.
+        clean_env = {k: v for k, v in os.environ.items() if k != "LD_PRELOAD"}
+        syn = subprocess.run(["sh", "-n", str(script)], env=clean_env, capture_output=True, text=True)
         self.assertEqual(syn.returncode, 0, syn.stderr)
         if shutil.which("shellcheck"):
-            sc = subprocess.run(["shellcheck", str(script)], capture_output=True, text=True)
+            sc = subprocess.run(["shellcheck", str(script)], env=clean_env, capture_output=True, text=True)
             self.assertEqual(sc.returncode, 0, sc.stdout + sc.stderr)
 
     def test_ewm_ecef_desktop_entry(self):
@@ -1617,6 +1619,29 @@ class ContribScripts(unittest.TestCase):
         txt = desktop.read_text(encoding="utf-8")
         for key in ("[Desktop Entry]", "Name=", "Exec=", "Type=Application"):
             self.assertIn(key, txt)
+
+    def test_format_failure_summary_lines(self):
+        phases = {
+            "functional": {
+                "items": [
+                    {"name": "lint", "status": "PASS", "rc": 0},
+                    {
+                        "name": "extended-suites", "status": "FAIL", "rc": 1,
+                        "suites": [{"suite": "foo@exwm", "status": "FAIL", "fails": 2}],
+                    },
+                ],
+            },
+            "soak": {
+                "soak": {"status": "PASS", "rc": 0},
+                "soak_exwm": {"status": "FAIL", "rc": 1, "fail_lines": ["FAIL soak-total-pss"]},
+            },
+        }
+        lines = rg.format_failure_summary_lines(phases)
+        joined = "\n".join(lines)
+        self.assertIn("functional/extended-suites", joined)
+        self.assertIn("foo@exwm", joined)
+        self.assertIn("soak/soak_exwm", joined)
+        self.assertEqual(rg.format_failure_summary_lines({"functional": {"items": [{"name": "lint", "status": "PASS"}]}}), [])
 
 
 if __name__ == "__main__":
