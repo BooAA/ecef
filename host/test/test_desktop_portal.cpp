@@ -257,9 +257,16 @@ int main(int argc, char **argv)
         pid_t pid = fork();
         CHECK(pid >= 0);
         if (pid == 0) {
+            prctl(PR_SET_PDEATHSIG, SIGTERM);
+            unsetenv("LD_PRELOAD");
             close(pipefd[0]);
             dup2(pipefd[1], STDOUT_FILENO);
             close(pipefd[1]);
+            int devNull = open("/dev/null", O_WRONLY);
+            if (devNull >= 0) {
+                dup2(devNull, STDERR_FILENO);
+                if (devNull > 2) close(devNull);
+            }
             execl("/usr/bin/dbus-daemon", "dbus-daemon",
                   "--config-file", cfgPath.c_str(),
                   "--nofork", "--nopidfile", "--print-address=1",
@@ -374,7 +381,7 @@ int main(int argc, char **argv)
             std::fprintf(sf,
                          "[D-BUS Service]\n"
                          "Name=org.freedesktop.portal.Desktop\n"
-                         "Exec=%s --activatable-portal 400\n",
+                         "Exec=%s --activatable-portal 200\n",
                          selfExe);
             std::fclose(sf);
 
@@ -383,10 +390,17 @@ int main(int argc, char **argv)
             pid_t apid = fork();
             CHECK(apid >= 0);
             if (apid == 0) {
+                prctl(PR_SET_PDEATHSIG, SIGTERM);
+                unsetenv("LD_PRELOAD");
                 unsetenv("DBUS_SESSION_BUS_ADDRESS");
                 close(apipe[0]);
                 dup2(apipe[1], STDOUT_FILENO);
                 close(apipe[1]);
+                int devNull = open("/dev/null", O_WRONLY);
+                if (devNull >= 0) {
+                    dup2(devNull, STDERR_FILENO);
+                    if (devNull > 2) close(devNull);
+                }
                 execl("/usr/bin/dbus-daemon", "dbus-daemon",
                       "--config-file", actCfg.c_str(),
                       "--nofork", "--nopidfile", "--print-address=1",
