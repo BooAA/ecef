@@ -24,6 +24,7 @@ Environment:
 import argparse
 import concurrent.futures
 import datetime
+import fcntl
 import fnmatch
 import json
 import os
@@ -351,12 +352,16 @@ PERF_EXCLUSIVE_SUITES: set[str] = {
     "perf@exwm",
 }
 
-# Suites that capture from the shared /dev/video10 loopback device.
+# Suites that capture from or probe the shared /dev/video10 loopback device
+# (screencast starts wireplumber whose v4l2 monitor opens /dev/video10;
+# permissions invokes getUserMedia).
 VIDEO10_SUITES: set[str] = {
     "camera",
     "ewm-media",
     "ewm-media-pwayl",
     "cuj",
+    "screencast",
+    "permissions",
 }
 
 # Kept as an alias for callers/tests inspecting SERIAL_SUITES: only quiet perf is exclusive;
@@ -1028,8 +1033,20 @@ def main() -> int:
             base_s, _ = split_suite_wm(s)
             need_v10 = uses_video10(s)
             need_net = base_s in LIVE_NET_SUITES
+            v10_fd = None
             if need_v10:
                 video10_lock.acquire()
+                try:
+                    v10_fd = open(
+                        os.environ.get("ECEF_VIDEO10_LOCK", "/tmp/ecef-video10.lock"),
+                        "a+",
+                        encoding="utf-8",
+                    )
+                    fcntl.flock(v10_fd.fileno(), fcntl.LOCK_EX)
+                except OSError:
+                    if v10_fd is not None:
+                        v10_fd.close()
+                        v10_fd = None
             try:
                 if need_net:
                     live_net_sem.acquire()
@@ -1039,6 +1056,12 @@ def main() -> int:
                     if need_net:
                         live_net_sem.release()
             finally:
+                if v10_fd is not None:
+                    try:
+                        fcntl.flock(v10_fd.fileno(), fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+                    v10_fd.close()
                 if need_v10:
                     video10_lock.release()
 

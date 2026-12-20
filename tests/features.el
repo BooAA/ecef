@@ -774,17 +774,50 @@ p { margin: 8px 0; }
                                        (ecef-test-js vid "Boolean(document.fullscreenElement)" 0)
                                        (frame-parameter frame 'tab-bar-lines)))
               (when ev-enter
-                (let ((tb-zero (eql (frame-parameter frame 'tab-bar-lines) 0)))
+                (let* ((toplevel (buffer-local-value 'ecef--toplevel buf))
+                       (outer-xid (let ((s (frame-parameter frame 'outer-window-id)))
+                                    (and (stringp s) (string-to-number s))))
+                       (scr-w (display-pixel-width frame))
+                       (scr-h (display-pixel-height frame))
+                       (toplevel-covers-p
+                        (lambda ()
+                          (let* ((xi (ecef-test-x-info xid))
+                                 (tree (ecef-test-call "xwininfo" "-root" "-tree"))
+                                 (xid-hex (format "0x%x" xid))
+                                 (outer-hex (and outer-xid (format "0x%x" outer-xid)))
+                                 (pos-xid (and tree (string-match-p (regexp-quote xid-hex) tree)))
+                                 (pos-outer (and tree outer-hex
+                                                 (string-match-p (regexp-quote outer-hex) tree)))
+                                 ;; `xwininfo -root -tree' lists children top-to-bottom,
+                                 ;; so a window stacked above the Emacs frame appears first.
+                                 (above (and pos-xid pos-outer (< pos-xid pos-outer))))
+                            (list :ok (and (equal (plist-get xi :map-state) "IsViewable")
+                                           (eql (plist-get xi :abs-x) 0)
+                                           (eql (plist-get xi :abs-y) 0)
+                                           (eql (plist-get xi :w) scr-w)
+                                           (eql (plist-get xi :h) scr-h)
+                                           above)
+                                  :xi xi :scr (cons scr-w scr-h) :above above))))
+                       (enter-check (if toplevel
+                                        (funcall toplevel-covers-p)
+                                      (list :ok (eql (frame-parameter frame 'tab-bar-lines) 0)
+                                            :tb (frame-parameter frame 'tab-bar-lines)))))
                   ;; Hold idle for 5.0 s with zero synthetic input to verify
-                  ;; fullscreen stays stable and tab-bar-lines stays zeroed.
+                  ;; fullscreen stays stable and the tab bar remains hidden
+                  ;; (tab-bar-lines=0 in reparent mode; full-screen X11 client
+                  ;; stacked above Emacs frame in EXWM toplevel mode).
                   (ecef-test-sleep 5.0)
-                  (let ((still-fs (and (buffer-local-value 'ecef--fullscreen-state buf)
-                                       (eq (ecef-test-js vid "Boolean(document.fullscreenElement)" 0) t)
-                                       (eql (frame-parameter frame 'tab-bar-lines) 0))))
+                  (let* ((hold-check (if toplevel
+                                         (funcall toplevel-covers-p)
+                                       (list :ok (eql (frame-parameter frame 'tab-bar-lines) 0)
+                                             :tb (frame-parameter frame 'tab-bar-lines))))
+                         (still-fs (and (buffer-local-value 'ecef--fullscreen-state buf)
+                                        (eq (ecef-test-js vid "Boolean(document.fullscreenElement)" 0) t)
+                                        (plist-get hold-check :ok))))
                     (ecef-test-report "fullscreen-idle-5s-and-tab-bar-hidden"
-                                     (and tb-zero still-fs)
-                                     (format "tb-enter=%S tb-5s=%S fsEl=%S"
-                                             tb-zero (frame-parameter frame 'tab-bar-lines)
+                                     (and (plist-get enter-check :ok) still-fs)
+                                     (format "toplevel=%S enter=%S hold=%S fsEl=%S"
+                                             toplevel enter-check hold-check
                                              (ecef-test-js vid "Boolean(document.fullscreenElement)" 0)))))
                 (let ((t15 (float-time)))
                   (ecef-test-xdotool "key" "Escape")
