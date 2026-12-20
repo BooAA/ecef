@@ -49,7 +49,7 @@ target_include_directories(ecef-host SYSTEM PRIVATE
     "${CEF_INCLUDE_PATH}"
 )
 if(NOT DEFINED ECEF_VERSION OR "${ECEF_VERSION}" STREQUAL "")
-    set(ECEF_VERSION "1.1.0")
+    set(ECEF_VERSION "1.2.0")
 endif()
 if(NOT DEFINED ECEF_CEF_BUILD_ID OR "${ECEF_CEF_BUILD_ID}" STREQUAL "")
     set(ECEF_CEF_BUILD_ID "unknown")

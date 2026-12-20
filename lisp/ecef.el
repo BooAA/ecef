@@ -4,7 +4,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;; Author: ecef contributors
-;; Version: 1.1.0
+;; Version: 1.2.0
 ;; Package-Requires: ((emacs "32.0.50"))
 ;; Keywords: hypermedia, web
 
@@ -126,7 +126,7 @@
 
 ;;;; Constants (matching protocol/ecef_proto.h)
 
-(defconst ecef-version "1.1.0"
+(defconst ecef-version "1.2.0"
   "Version string of `ecef'.")
 
 (when (< emacs-major-version 32)
