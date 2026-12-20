@@ -76,7 +76,7 @@ DIST_ARGS ?=
 WIDEVINE ?= 0
 WIDEVINE_ARGS ?=
 
-.PHONY: all help check version clean-prebuilt fetch-widevine deps test-emacs test-emacs-check $(addprefix test-emacs-,$(TEST_EMACS_VARIANTS)) cef cef-selfbuilt cef-args test lint info docs fuzz fuzz-replay wpt-smoke ceftests dist-smoke test-office remote-check gate release-gate bench dist va-probe clean
+.PHONY: all help check version clean-prebuilt fetch-widevine deps test-emacs test-emacs-check $(addprefix test-emacs-,$(TEST_EMACS_VARIANTS)) cef cef-selfbuilt cef-args test lint info docs fuzz fuzz-replay wpt-smoke ceftests dist-smoke test-office remote-check rc gate release-gate bench dist va-probe clean
 
 # Detect whether this tree is an up-to-date prebuilt bundle whose BUILD-MANIFEST
 # matches scripts/patches/*.patch and scripts/build-cef.sh's pinned CEF_COMMIT.
@@ -281,6 +281,9 @@ test-office:
 
 remote-check:
 	python3 scripts/remote-shard.py $(if $(ECEF_REMOTE_HOSTS),--hosts "$(ECEF_REMOTE_HOSTS)",) $(REMOTE_ARGS)
+
+rc:
+	bash scripts/rc.sh $(RC_ARGS)
 
 gate: ensure-built
 	@$(TEST_ENV_SH) check || true

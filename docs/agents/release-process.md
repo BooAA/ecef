@@ -99,7 +99,7 @@ Follow this release flow before pushing or tagging:
 2. **Reviews first (before any on-demand full gate):** When an explicit pre-release full gate is needed, run both independent reviews on that `HEAD` first so design and doc findings are fixed before the multi-hour gate run:
    - **Code-quality and design review:** design integrity, layering, dead code, concurrency/locking, error handling, `WHY` clarity, and patch minimality.
    - **Release review:** `scripts/check-public.sh` confidentiality audit, scope compliance, test honesty (no unallowlisted skips), docs/`CHANGELOG.md` sync, and artifact checks.
-3. **Freeze & full qualification:** Freeze `main`, build the final tarball (`make dist` + `make dist-smoke`), run ONE full four-phase `make gate` (`--retries 0`, zero unallowlisted skips) plus `make test-office` and real-hardware Intel field tests (`X11` and `pwayl`+EWM).
+3. **Freeze & full qualification:** Freeze `main` and run `make rc` (`scripts/rc.sh`, which checks a clean working tree, builds and checksums the tarball via `make dist`, runs ONE full four-phase `release-gate.py --parallel-phases --dist-tarball ...` with `--retries 0` and zero unallowlisted skips, and writes `RC-EVIDENCE.md`), plus `make test-office` and real-hardware Intel field tests (`X11` and `pwayl`+EWM).
 4. **Post-gate change classification (only real blockers reopen code):**
    - **Docs / wording / release-notes only:** `make lint` + doc tests; no re-gate.
    - **Test-only change:** re-run the affected suite(s).

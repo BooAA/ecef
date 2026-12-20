@@ -98,8 +98,11 @@ Configurable env vars: `CEF_ROOT`, `CEF_WORK` (`~/cef-build`), `BUILD_DIR` (`bui
 | `python3 tests/run-suite.py --tier 1` | Hermetic GPU E2E suites incl. `wpt-smoke` (4 parallel displays, 0 retries) | ~4–6 min |
 | `./tests/ewm-real.sh` | EWM Wayland E2E (`pwayl` or PGTK) | ~1–2 min |
 | `make gate GATE_ARGS="--profile smoke"` | Smoke release gate (`functional`, `journeys`, `performance`, `soak`) | ~5–8 min |
-| `make gate` | Full release gate (skips missing Emacs/WM variants with banner) | ~2–3 h |
-| `make release-gate` | Full release gate (requires all `make test-emacs` variants) | ~2–3 h |
+| `make gate GATE_ARGS="--profile fast --changed-base main"` | Impact-selected fast gate (`<= 45 min` target) | ~5–30 min |
+| `make remote-check` | Shard CPU tasks across `ECEF_REMOTE_HOSTS` with cached builds | ~1–3 min |
+| `make gate` | Full release gate (skips missing Emacs/WM variants with banner) | <= 2 h (parallel) |
+| `make release-gate` | Full release gate (requires all `make test-emacs` variants) | <= 2 h (parallel) |
+| `make rc` | One-command RC pipeline (freeze -> tarball -> gate -> evidence report) | <= 2 h |
 | `make bench BENCH_ARGS="--engines ecef --check"` | Quiet-locked `bench.py` | ~3–5 min |
 | `make dist` | Relocatable prebuilt bundle + `.tar.gz` + `.sha256` + portability audit | ~1–2 min |
 

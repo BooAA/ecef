@@ -9,6 +9,7 @@ All notable changes to `ecef` are documented in this file.
 ## [Unreleased]
 
 ### Maintenance & Workflow
+- Added test-impact selection (`tests/test_impact.py`, `--changed-base`), parallel phase execution (`--parallel-phases`, running quiet `performance` exclusively first and then `soak` in parallel with `functional`/`journeys`), remote-sharded fuzzing (`--remote-hosts`), per-phase wall-time budget tracking (`fast <= 45 min`, `nightly/release <= 2 h`), and the one-command `make rc` (`scripts/rc.sh`) RC pipeline.
 - Added `scripts/remote-shard.py` (`make remote-check`) to automatically shard CPU-only tasks (`lint`, `ctest`, sanitizer builds, per-target fuzzers, `ihd-contract`, `ceftests-build`, `dist`) across configured remote build hosts (`ECEF_REMOTE_HOSTS`) with persistent cached incremental build directories and graceful local fallback.
 - Deduplicated overlapping test suites (removed `gpu-x-test`, `release-gate-test`, `vaapi-modifier` from Tier 1 and `goldens@xfwm4`, `hwdec-mse@xfwm4` from Tier 2 without coverage loss; added `ime` to `JOURNEYS_COVERED_SUITES` and `--skip-covered-by` to `tests/release-gate.py`; wired `lisp/test/test-ecef-polish.el` into CTest) and replaced blanket `SERIAL_SUITES` serialization in `tests/run-suite.py` with resource-specific locks (`/dev/video10`, live-network cap, headless EWM concurrency, and quiet-perf exclusivity only).
 - Evicted `cachedDescendants_` entries alongside `hiddenStateCache_` in `X11Embed::clearWindowHiddenStateCache` so torn-down browser XIDs do not linger in the descendant cache.

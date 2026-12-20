@@ -33,6 +33,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import csv
 import datetime
 import html
@@ -167,6 +168,44 @@ PROFILE_CONFIGS: dict[str, dict] = {
     },
 }
 PROFILE_CONFIGS["full"] = PROFILE_CONFIGS["release"]
+
+# Wall-time targets (seconds) per gate profile (tracked in summary.json wall_times).
+PROFILE_WALL_BUDGET_S: dict[str, int] = {
+    "smoke": 600,
+    "fast": 2700,     # <= 45 min
+    "nightly": 7200,  # <= 2 h
+    "release": 7200,  # <= 2 h
+    "full": 7200,     # <= 2 h
+}
+
+
+def summarize_wall_times(phases_out: dict[str, dict], total_s: float, profile: str) -> dict:
+    """Return per-phase wall-time breakdown and budget status."""
+    budget_s = PROFILE_WALL_BUDGET_S.get(profile, 7200)
+    per_phase = {
+        name: round(float(pdata.get("duration_s", 0.0)), 2)
+        for name, pdata in phases_out.items()
+    }
+    return {
+        "total_s": round(float(total_s), 2),
+        "budget_s": budget_s,
+        "within_budget": float(total_s) <= float(budget_s),
+        "phases": per_phase,
+    }
+
+
+def _load_impact_plan(base_ref: str) -> dict | None:
+    """Compute test-impact plan via tests/test_impact.py for --changed-base."""
+    ti_py = SCRIPT_DIR / "test_impact.py"
+    if not base_ref or not ti_py.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("ecef_test_impact_mod", str(ti_py))
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    files = mod.changed_files_since(base_ref, PROJ_DIR)
+    return mod.compute_impact_plan(files)
 
 WAYLAND_SESSION_SUITES: tuple[str, ...] = (
     "video-pixels",
@@ -888,7 +927,8 @@ def _run_san_build_and_test(san: str, tag: str, emacs: str, scratch_dir: Path,
                             log_path: Path, base_env: dict[str, str],
                             profile: str = "full",
                             san_out: Path | None = None,
-                            flake_history: Path | None = None) -> tuple[int, float]:
+                            flake_history: Path | None = None,
+                            san_suites: list[str] | None = None) -> tuple[int, float]:
     """Build split-sanitized module (SAN) + host (UBSan-only) and run CTest + E2E."""
     t0 = time.monotonic()
     bdir = scratch_dir / f"build-{tag}"
@@ -985,6 +1025,11 @@ def _run_san_build_and_test(san: str, tag: str, emacs: str, scratch_dir: Path,
                 "python3", str(run_suite_py), "--retries", "0",
                 "--emacs", emacs, *fh_args, "lifecycle", "embed", "keys",
             ]
+        elif san_suites:
+            e2e_cmd = [
+                "python3", str(run_suite_py), "--retries", "0",
+                "--emacs", emacs, *fh_args, *san_suites,
+            ]
         else:
             e2e_cmd = [
                 "python3", str(run_suite_py), "--tier", "1",
@@ -1001,7 +1046,8 @@ def _run_san_build_and_test(san: str, tag: str, emacs: str, scratch_dir: Path,
 
 def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
                           displays: list[str], flakes: FlakeTracker,
-                          art_dir: Path | None = None) -> dict:
+                          art_dir: Path | None = None,
+                          reserved_displays: set[str] | None = None) -> dict:
     print("\n=== Phase: Functional & safety ===", flush=True)
     t0 = time.monotonic()
     art_dir = art_dir or rel_dir
@@ -1036,6 +1082,24 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
         "rc": rc, "attempts": 1, "live_net": False, "duration_s": dur,
         "log": str(log_lint.relative_to(art_dir)),
     })
+
+    impact_plan: dict | None = None
+    changed_base = (getattr(args, "changed_base", "") or "").strip()
+    if changed_base and args.profile == "fast":
+        impact_plan = _load_impact_plan(changed_base)
+        if impact_plan and impact_plan.get("docs_only"):
+            print(f"  [functional] impact-select ({changed_base}..HEAD): docs-only change; skipping runtime suites",
+                  flush=True)
+            phase_skips = classify_skips(phase_raw_skips)
+            verdict = "PASS" if all(it["status"] == "PASS" for it in items) else "FAIL"
+            return {
+                "verdict": verdict,
+                "duration_s": round(time.monotonic() - t0, 2),
+                "items": items,
+                "impact_plan": impact_plan,
+                "skips": phase_skips,
+                "backtraces": all_backtraces,
+            }
 
     # 2. CTest unit tests (module + dummy-host)
     log_ctest = logs_dir / "ctest.log"
@@ -1077,6 +1141,13 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
                             *smoke_suites]
                 print(f"  [functional] hermetic-suites ({args.profile}: {', '.join(smoke_suites)})...", flush=True)
                 rc, dur = run_cmd_logged(herm_cmd, log_hermetic, env=herm_env)
+        elif impact_plan and impact_plan.get("hermetic_suites"):
+            imp_herm = impact_plan["hermetic_suites"]
+            herm_cmd = ["python3", str(run_suite_py), "--retries", "0",
+                        "--emacs", args.emacs, "--flake-history", str(herm_fh),
+                        *imp_herm]
+            print(f"  [functional] hermetic-suites (fast impact: {len(imp_herm)} suites)...", flush=True)
+            rc, dur = run_cmd_logged(herm_cmd, log_hermetic, env=herm_env)
         else:
             herm_cmd = ["python3", str(run_suite_py), "--tier", "1",
                         "--retries", "0", "--emacs", args.emacs,
@@ -1096,8 +1167,15 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
         }, herm_skips))
 
     # 4. Sanitizers (0 retries): ASan+UBSan, then TSan on module + host (CTest + hermetic E2E)
+    run_san = True
+    san_suite_override: list[str] | None = None
+    if impact_plan is not None and not impact_plan.get("full_fallback"):
+        san_suite_override = list(impact_plan.get("san_suites") or [])
+        run_san = bool(san_suite_override)
     for san, item_name, log_name in (("address,undefined", "san-address-undefined", "san-asan-ubsan.log"),
                                      ("thread", "san-thread", "san-tsan.log")):
+        if not run_san:
+            continue
         tag = "tsan" if san == "thread" else "asan"
         log_san = logs_dir / log_name
         san_out = scratch_dir / f"functional-{tag}"
@@ -1106,6 +1184,7 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
         rc, dur = _run_san_build_and_test(
             san, tag, args.emacs, scratch_dir, log_san, base_env,
             profile=args.profile, san_out=san_out, flake_history=san_fh,
+            san_suites=san_suite_override,
         )
         art_san = harvest_artifacts(san_out, art_dir / "artifacts" / f"functional-{tag}", art_dir)
         all_backtraces.extend(art_san["backtraces"])
@@ -1125,27 +1204,44 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
     skip_covered_raw = getattr(args, "skip_covered_by", "") or ""
     phases_dedup = phases_req | {p.strip().lower() for p in skip_covered_raw.split(",") if p.strip()}
 
+    impact_active = bool(impact_plan is not None and not impact_plan.get("full_fallback"))
+    impact_steps = (impact_plan.get("steps") or {}) if impact_active else {}
+    res_disps = set(reserved_displays or ())
+
     # 5. Fuzzing (0 retries) + corpus replay & short fuzz across proto/wayland-wire/ipc
     fuzz_mode = cfg["fuzz_mode"]
     fuzz_secs = int(cfg["fuzz_secs"])
     run_fuzz_sh = SCRIPT_DIR / "run-fuzz.sh"
+    remote_shard_py = PROJ_DIR / "scripts" / "remote-shard.py"
+    remote_hosts = (getattr(args, "remote_hosts", "") or "").strip()
     log_fuzz = logs_dir / "fuzz.log"
-    if fuzz_mode == "all" and run_fuzz_sh.is_file():
-        fuzz_item_name = f"fuzz-all-{fuzz_secs}s"
-        fuzz_cmd = ["bash", str(run_fuzz_sh), "--time", str(fuzz_secs)]
-        print(f"  [functional] fuzz (proto/wayland-wire/ipc, time={fuzz_secs}s each)...", flush=True)
-    else:
-        fuzz_item_name = f"fuzz-{fuzz_secs}s"
-        fuzz_cmd = ["make", f"FUZZ_TIME={fuzz_secs}", "fuzz"]
-        print(f"  [functional] fuzz (FUZZ_TIME={fuzz_secs}s)...", flush=True)
-    rc, dur = run_cmd_logged(fuzz_cmd, log_fuzz, env=base_env)
-    items.append({
-        "name": fuzz_item_name, "status": "PASS" if rc == 0 else "FAIL",
-        "rc": rc, "attempts": 1, "live_net": False, "duration_s": dur,
-        "log": str(log_fuzz.relative_to(art_dir)),
-    })
+    if not impact_active or impact_steps.get("fuzz", False):
+        if fuzz_mode == "all" and remote_hosts and remote_shard_py.is_file():
+            fuzz_item_name = f"fuzz-all-{fuzz_secs}s"
+            fuzz_cmd = [
+                "python3", str(remote_shard_py),
+                "--hosts", remote_hosts,
+                "--tasks", "fuzz-proto,fuzz-wayland,fuzz-ipc",
+                "--fuzz-time", str(fuzz_secs),
+                "--out-dir", str(scratch_dir / "remote-fuzz"),
+            ]
+            print(f"  [functional] fuzz (remote-sharded proto/wayland-wire/ipc, time={fuzz_secs}s each)...", flush=True)
+        elif fuzz_mode == "all" and run_fuzz_sh.is_file():
+            fuzz_item_name = f"fuzz-all-{fuzz_secs}s"
+            fuzz_cmd = ["bash", str(run_fuzz_sh), "--time", str(fuzz_secs)]
+            print(f"  [functional] fuzz (proto/wayland-wire/ipc, time={fuzz_secs}s each)...", flush=True)
+        else:
+            fuzz_item_name = f"fuzz-{fuzz_secs}s"
+            fuzz_cmd = ["make", f"FUZZ_TIME={fuzz_secs}", "fuzz"]
+            print(f"  [functional] fuzz (FUZZ_TIME={fuzz_secs}s)...", flush=True)
+        rc, dur = run_cmd_logged(fuzz_cmd, log_fuzz, env=base_env)
+        items.append({
+            "name": fuzz_item_name, "status": "PASS" if rc == 0 else "FAIL",
+            "rc": rc, "attempts": 1, "live_net": False, "duration_s": dur,
+            "log": str(log_fuzz.relative_to(art_dir)),
+        })
 
-    if run_fuzz_sh.is_file():
+    if run_fuzz_sh.is_file() and (not impact_active or impact_steps.get("fuzz", False)):
         short_fuzz = int(cfg["fuzz_replay_short"])
         log_freplay = logs_dir / "fuzz-replay.log"
         print(f"  [functional] fuzz-replay (proto/wayland-wire/ipc, short={short_fuzz}s)...", flush=True)
@@ -1162,10 +1258,10 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
 
     # 5b. Selected ceftests (mapped to our patches & windowed non-OSR Alloy paths)
     ceftests_sh = PROJ_DIR / "scripts" / "run-ceftests.sh"
-    if ceftests_sh.is_file():
+    if ceftests_sh.is_file() and (not impact_active or impact_steps.get("ceftests", False)):
         log_cef = logs_dir / "ceftests.log"
         cef_out = scratch_dir / "functional-ceftests"
-        cef_disp = _pick_exclusive_display(displays)
+        cef_disp = _pick_exclusive_display(displays, reserved=res_disps)
         cef_env = base_env.copy()
         cef_env.pop("ECEF_TEST_DISPLAY", None)
         if cfg["full_suites"]:
@@ -1185,9 +1281,9 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
 
     # 5c. Tarball boot smoke (relocatable extract -> no-op make -> make check -> GPU first paint)
     dist_smoke_py = SCRIPT_DIR / "test_dist_smoke.py"
-    if dist_smoke_py.is_file():
+    if dist_smoke_py.is_file() and (not impact_active or impact_steps.get("dist_smoke", False)):
         log_ds = logs_dir / "dist-smoke.log"
-        ds_disp = _pick_exclusive_display(displays)
+        ds_disp = _pick_exclusive_display(displays, reserved=res_disps)
         if getattr(args, "dist_tarball", ""):
             ds_cmd = [
                 "python3", str(dist_smoke_py),
@@ -1217,7 +1313,7 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
 
     # 5d. Pinned mock-i915 Intel iHD VA-API tiling contract test
     ihd_py = SCRIPT_DIR / "vaapi" / "ihd_contract_test.py"
-    if ihd_py.is_file():
+    if ihd_py.is_file() and (not impact_active or impact_steps.get("ihd_contract", False)):
         log_ihd = logs_dir / "ihd-contract.log"
         print("  [functional] ihd-contract (mock-i915 MTL/ARL/ADL)...", flush=True)
         rc_ihd, dur_ihd = run_cmd_logged(["python3", str(ihd_py)], log_ihd, env=base_env)
@@ -1240,9 +1336,9 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
 
     # 5e. VA-API VPP modifier & forced-Tile4 sw-fallback test
     vaapi_mod_py = SCRIPT_DIR / "vaapi" / "vaapi_modifier_test.py"
-    if vaapi_mod_py.is_file():
+    if vaapi_mod_py.is_file() and (not impact_active or impact_steps.get("vaapi_modifier", False)):
         log_vm = logs_dir / "vaapi-modifier.log"
-        vm_disp = _pick_exclusive_display(displays)
+        vm_disp = _pick_exclusive_display(displays, reserved=res_disps)
         print(f"  [functional] vaapi-modifier (LINEAR/implicit + forced Tile4 fallback on {vm_disp})...", flush=True)
         rc_vm, dur_vm = run_cmd_logged(
             ["python3", str(vaapi_mod_py), "--display", vm_disp], log_vm, env=base_env
@@ -1283,7 +1379,21 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
                     val = cand
             if val:
                 ext_env[k] = val
-        if cfg["full_suites"]:
+        run_ext = True
+        if impact_active:
+            imp_ext = list(impact_plan.get("extended_suites") or [])
+            if imp_ext:
+                print(f"  [functional] extended-suites (fast impact: {len(imp_ext)} suites)...", flush=True)
+                ext_cmd = [
+                    "python3", str(run_suite_py),
+                    "--retries", "0",
+                    "--emacs", args.emacs,
+                    "--flake-history", str(ext_fh),
+                    *imp_ext,
+                ]
+            else:
+                run_ext = False
+        elif cfg["full_suites"]:
             all_ext = _load_extended_suites()
             selected_ext, excluded_ext = select_extended_suites(all_ext, phases_dedup)
             if selected_ext and excluded_ext:
@@ -1316,30 +1426,31 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
                 "--flake-history", str(ext_fh),
                 "stress", "ewm-real", "ewm-real-pwayl",
             ]
-        rc, dur = run_cmd_logged(ext_cmd, log_ext, env=ext_env)
-        ext_recs = _read_flake_jsonl(ext_fh)
-        for rec in ext_recs:
-            if rec.get("status") == "FLAKY":
-                flakes.record("functional", rec.get("suite", "unknown"), rec.get("attempts", 2),
-                              bool(rec.get("live_net")), "; ".join(rec.get("retry_fail_lines", [])[:3]))
-        art_ext = harvest_artifacts(ext_out, art_dir / "artifacts" / "functional-extended", art_dir)
-        all_backtraces.extend(art_ext["backtraces"])
-        ext_item = {
-            "name": "extended-suites",
-            "status": "PASS" if rc == 0 else "FAIL",
-            "rc": rc, "attempts": 1, "live_net": any(r.get("live_net") for r in ext_recs),
-            "duration_s": dur, "suites": ext_recs,
-            "log": str(log_ext.relative_to(art_dir)),
-            "backtraces": art_ext["backtraces"],
-        }
-        if excluded_ext:
-            ext_item["excluded_suites"] = excluded_ext
-        ext_skips = _collect_skips_from_flake_recs(ext_recs, "functional") + _collect_skips_from_dir(ext_out, "functional")
-        items.append(_finalize_item_skips(ext_item, ext_skips))
+        if run_ext:
+            rc, dur = run_cmd_logged(ext_cmd, log_ext, env=ext_env)
+            ext_recs = _read_flake_jsonl(ext_fh)
+            for rec in ext_recs:
+                if rec.get("status") == "FLAKY":
+                    flakes.record("functional", rec.get("suite", "unknown"), rec.get("attempts", 2),
+                                  bool(rec.get("live_net")), "; ".join(rec.get("retry_fail_lines", [])[:3]))
+            art_ext = harvest_artifacts(ext_out, art_dir / "artifacts" / "functional-extended", art_dir)
+            all_backtraces.extend(art_ext["backtraces"])
+            ext_item = {
+                "name": "extended-suites",
+                "status": "PASS" if rc == 0 else "FAIL",
+                "rc": rc, "attempts": 1, "live_net": any(r.get("live_net") for r in ext_recs),
+                "duration_s": dur, "suites": ext_recs,
+                "log": str(log_ext.relative_to(art_dir)),
+                "backtraces": art_ext["backtraces"],
+            }
+            if excluded_ext:
+                ext_item["excluded_suites"] = excluded_ext
+            ext_skips = _collect_skips_from_flake_recs(ext_recs, "functional") + _collect_skips_from_dir(ext_out, "functional")
+            items.append(_finalize_item_skips(ext_item, ext_skips))
 
         # 7. Real-WM focus matrix (full suites): mutter-like on WM-sensitive suites
         #    (xfwm4 click-to-focus already ran in hermetic-suites; @exwm already ran in extended-suites).
-        if cfg["full_suites"]:
+        if (impact_steps.get("wm_matrix", False) if impact_active else cfg["full_suites"]):
             log_wm = logs_dir / "wm-matrix.log"
             wm_out = scratch_dir / "functional-wm-matrix"
             wm_fh = logs_dir / "wm-matrix-flake.jsonl"
@@ -1370,11 +1481,12 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
 
         # 8. Real Wayland-session tier (gnome-shell/mutter/weston + Xwayland with WAYLAND_DISPLAY set)
         wl_sh = SCRIPT_DIR / "wayland-xwayland-session.sh"
-        if cfg.get("wayland_session") and wl_sh.is_file():
+        run_wl = impact_steps.get("wayland_session", False) if impact_active else bool(cfg.get("wayland_session"))
+        if run_wl and wl_sh.is_file():
             log_wl = logs_dir / "wayland-session.log"
             wl_out = scratch_dir / "functional-wayland-session"
             wl_fh = logs_dir / "wayland-session-flake.jsonl"
-            wl_disp = _pick_exclusive_display(displays)
+            wl_disp = _pick_exclusive_display(displays, reserved=res_disps)
             print(f"  [functional] wayland-session (WAYLAND_DISPLAY + Xwayland {wl_disp}: {', '.join(WAYLAND_SESSION_SUITES)})...", flush=True)
             wl_cmd = [
                 "bash", str(wl_sh),
@@ -3929,6 +4041,12 @@ def main() -> int:
                     help="Run ecef vs chrome interleaved x5 in performance phase and judge against baselines.json")
     ap.add_argument("--allow-missing-test-env", action="store_true",
                     help="Allow running even when test-emacs variants are missing/stale (skips those configurations)")
+    ap.add_argument("--changed-base", default="",
+                    help="Git base ref for fast-gate test-impact selection (via tests/test_impact.py)")
+    ap.add_argument("--parallel-phases", action="store_true",
+                    help="Run quiet performance first, then run soak in parallel with functional/journeys across partitioned displays")
+    ap.add_argument("--remote-hosts", default=os.environ.get("ECEF_REMOTE_HOSTS", ""),
+                    help="Optional remote build hosts (SSH aliases) for sharded CPU fuzzing/tasks")
     ap.add_argument("--dry-run", action="store_true",
                     help="Print execution plan and exit 0")
     args = ap.parse_args()
@@ -3943,7 +4061,7 @@ def main() -> int:
     if args.displays.strip():
         displays = [validate_display(d) for d in re.split(r"[\s,]+", args.displays.strip()) if d]
     else:
-        displays = probe_free_displays(3)
+        displays = probe_free_displays(8 if args.parallel_phases else 3)
     if not displays:
         print(f"No free X displays available in :{ALLOWED_DISPLAY_MIN}-:{ALLOWED_DISPLAY_MAX}.", file=sys.stderr)
         return 2
@@ -4000,10 +4118,12 @@ def main() -> int:
     scratch_dir.mkdir(parents=True, exist_ok=True)
 
     dm = DisplayManager(displays)
+    active_dms: list[DisplayManager] = [dm]
     flakes = FlakeTracker(MAX_FLAKY_ALLOWED)
 
     def _cleanup(*_a):
-        dm.stop_all()
+        for mgr in list(active_dms):
+            mgr.stop_all()
 
     signal.signal(signal.SIGTERM, lambda s, _f: (_cleanup(), sys.exit(128 + s)))
     signal.signal(signal.SIGINT, lambda s, _f: (_cleanup(), sys.exit(128 + s)))
@@ -4011,20 +4131,64 @@ def main() -> int:
     t_start = time.monotonic()
     phases_out: dict[str, dict] = {}
     try:
-        if "functional" in phases_req:
-            phases_out["functional"] = run_functional_safety(args, rel_dir, scratch_dir, displays, flakes, art_dir=art_dir)
-        if "journeys" in phases_req:
-            phases_out["journeys"] = run_journeys(
-                args, rel_dir, scratch_dir, dm, prev_rel_dir, flakes,
-                art_dir=art_dir, prev_ver=prev_ver, artifacts_root=artifacts_root, prev_summary=prev_summary,
-            )
-        if "performance" in phases_req:
-            phases_out["performance"] = run_performance(
-                args, rel_dir, scratch_dir, displays, prev_summary,
-                art_dir=art_dir, prev_rel_dir=prev_rel_dir, dm=dm,
-            )
-        if "soak" in phases_req:
-            phases_out["soak"] = run_soak(args, rel_dir, scratch_dir, dm, art_dir=art_dir)
+        can_parallel = (
+            bool(getattr(args, "parallel_phases", False))
+            and "soak" in phases_req
+            and bool(phases_req & {"functional", "journeys"})
+            and len(displays) >= 4
+        )
+        if can_parallel:
+            # Quiet performance ALWAYS runs first and exclusively under ECEF_PERF_LOCK.
+            if "performance" in phases_req:
+                phases_out["performance"] = run_performance(
+                    args, rel_dir, scratch_dir, displays, prev_summary,
+                    art_dir=art_dir, prev_rel_dir=prev_rel_dir, dm=dm,
+                )
+                dm.stop_all()
+            soak_disps = displays[:2]
+            other_disps = displays[2:]
+            dm_soak = DisplayManager(soak_disps)
+            dm_other = DisplayManager(other_disps)
+            active_dms.extend([dm_soak, dm_other])
+
+            def _run_other() -> dict[str, dict]:
+                out_other: dict[str, dict] = {}
+                if "functional" in phases_req:
+                    out_other["functional"] = run_functional_safety(
+                        args, rel_dir, scratch_dir, other_disps, flakes,
+                        art_dir=art_dir, reserved_displays=set(soak_disps),
+                    )
+                if "journeys" in phases_req:
+                    out_other["journeys"] = run_journeys(
+                        args, rel_dir, scratch_dir, dm_other, prev_rel_dir, flakes,
+                        art_dir=art_dir, prev_ver=prev_ver, artifacts_root=artifacts_root, prev_summary=prev_summary,
+                    )
+                return out_other
+
+            try:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+                    f_soak = ex.submit(run_soak, args, rel_dir, scratch_dir, dm_soak, art_dir=art_dir)
+                    f_other = ex.submit(_run_other)
+                    phases_out["soak"] = f_soak.result()
+                    phases_out.update(f_other.result())
+            finally:
+                dm_soak.stop_all()
+                dm_other.stop_all()
+        else:
+            if "functional" in phases_req:
+                phases_out["functional"] = run_functional_safety(args, rel_dir, scratch_dir, displays, flakes, art_dir=art_dir)
+            if "journeys" in phases_req:
+                phases_out["journeys"] = run_journeys(
+                    args, rel_dir, scratch_dir, dm, prev_rel_dir, flakes,
+                    art_dir=art_dir, prev_ver=prev_ver, artifacts_root=artifacts_root, prev_summary=prev_summary,
+                )
+            if "performance" in phases_req:
+                phases_out["performance"] = run_performance(
+                    args, rel_dir, scratch_dir, displays, prev_summary,
+                    art_dir=art_dir, prev_rel_dir=prev_rel_dir, dm=dm,
+                )
+            if "soak" in phases_req:
+                phases_out["soak"] = run_soak(args, rel_dir, scratch_dir, dm, art_dir=art_dir)
     finally:
         _cleanup()
         if auto_scratch:
@@ -4033,13 +4197,16 @@ def main() -> int:
     skip_policy = summarize_skips(phases_out)
     phase_ok = all(p.get("verdict") == "PASS" for p in phases_out.values())
     overall = "PASS" if (phase_ok and flakes.passed and skip_policy["passed"]) else "FAIL"
+    total_wall_s = round(time.monotonic() - t_start, 2)
+    wall_times = summarize_wall_times(phases_out, total_wall_s, args.profile)
 
     summary = {
         "schema_version": "1.0",
         "version": version,
         "profile": args.profile,
         "timestamp": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "duration_s": round(time.monotonic() - t_start, 2),
+        "duration_s": total_wall_s,
+        "wall_times": wall_times,
         "verdict": overall,
         "prev_version": prev_ver,
         "artifacts_dir": str(art_dir),
@@ -4060,7 +4227,9 @@ def main() -> int:
     report_path = rel_dir / "report.html"
     report_path.write_text(render_html_report(summary, rel_dir, art_dir=art_dir), encoding="utf-8")
 
-    print(f"\n==== RELEASE GATE {overall} ({summary['duration_s']:.1f}s) ====", flush=True)
+    print(f"\n==== RELEASE GATE {overall} ({summary['duration_s']:.1f}s / budget {wall_times['budget_s']}s, within_budget={wall_times['within_budget']}) ====", flush=True)
+    for pname, pdur in wall_times["phases"].items():
+        print(f"  phase {pname:<12} {pdur:7.1f}s", flush=True)
     for skip_line in format_skip_summary_lines(skip_policy):
         print(f"  {skip_line}", flush=True)
     print(f"  summary:   {summary_path}", flush=True)

@@ -1500,5 +1500,103 @@ class SuiteDedupAndSchedulingTests(unittest.TestCase):
         self.assertEqual(excl_alone, [])
 
 
+class WallTimeAndImpactGateTests(unittest.TestCase):
+    """Verify per-phase wall-time budget tracking and fast-gate impact selection."""
+
+    def test_summarize_wall_times_budgets(self):
+        phases = {"functional": {"duration_s": 600.0}, "soak": {"duration_s": 900.0}}
+        wt_fast = rg.summarize_wall_times(phases, 1500.0, "fast")
+        self.assertEqual(wt_fast["budget_s"], 2700)
+        self.assertTrue(wt_fast["within_budget"])
+        self.assertEqual(wt_fast["phases"], {"functional": 600.0, "soak": 900.0})
+
+        wt_over = rg.summarize_wall_times(phases, 7500.0, "release")
+        self.assertEqual(wt_over["budget_s"], 7200)
+        self.assertFalse(wt_over["within_budget"])
+
+    def test_fast_gate_docs_only_impact_skips_runtime_suites(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            seen = []
+
+            def fake_run(cmd, log_path, env=None, **_kw):
+                seen.append(list(cmd))
+                Path(log_path).parent.mkdir(parents=True, exist_ok=True)
+                Path(log_path).write_text("ok\n", encoding="utf-8")
+                return 0, 0.1
+
+            args = argparse.Namespace(
+                profile="fast", phases="functional", emacs="emacs", displays="",
+                changed_base="HEAD~1",
+            )
+            docs_plan = {
+                "changed_files": ["docs/agents/maintenance.md"],
+                "docs_only": True,
+                "full_fallback": False,
+                "hermetic_suites": [],
+                "extended_suites": [],
+                "san_suites": [],
+                "steps": {"lint": True},
+            }
+            with mock.patch.object(rg, "run_cmd_logged", side_effect=fake_run), \
+                 mock.patch.object(rg, "_load_impact_plan", return_value=docs_plan), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                res = rg.run_functional_safety(
+                    args, root / "rel", root / "scratch", [":190"], rg.FlakeTracker(),
+                    art_dir=root / "art",
+                )
+            self.assertEqual(res["verdict"], "PASS")
+            self.assertEqual([it["name"] for it in res["items"]], ["lint"])
+            self.assertEqual(len(seen), 1)
+
+    def test_fast_gate_impact_wires_steps_and_extended_suites(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            seen = []
+
+            def fake_run(cmd, log_path, env=None, **_kw):
+                seen.append(list(cmd))
+                Path(log_path).parent.mkdir(parents=True, exist_ok=True)
+                Path(log_path).write_text("ok\n", encoding="utf-8")
+                return 0, 0.1
+
+            args = argparse.Namespace(
+                profile="fast", phases="functional", emacs="emacs", displays="",
+                changed_base="HEAD~1",
+            )
+            vaapi_plan = {
+                "changed_files": ["host/vaapi_runtime_state.cpp"],
+                "docs_only": False,
+                "full_fallback": False,
+                "hermetic_suites": ["lifecycle", "video-pixels"],
+                "extended_suites": ["video-pixels-matrix"],
+                "san_suites": [],
+                "steps": {
+                    "lint": True, "ctest": True, "fuzz": False, "ceftests": False,
+                    "dist_smoke": False, "ihd_contract": True, "vaapi_modifier": True,
+                    "wm_matrix": False, "wayland_session": True,
+                },
+            }
+            with mock.patch.object(rg, "run_cmd_logged", side_effect=fake_run), \
+                 mock.patch.object(rg, "_load_impact_plan", return_value=vaapi_plan), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                res = rg.run_functional_safety(
+                    args, root / "rel", root / "scratch", [":190"], rg.FlakeTracker(),
+                    art_dir=root / "art",
+                )
+            self.assertEqual(res["verdict"], "PASS")
+            names = [it["name"] for it in res["items"]]
+            self.assertIn("ihd-contract", names)
+            self.assertIn("vaapi-modifier", names)
+            self.assertIn("wayland-session", names)
+            self.assertNotIn("ceftests", names)
+            self.assertNotIn("dist-smoke", names)
+            self.assertNotIn("wm-matrix", names)
+            ext_cmds = [c for c in seen if any("extended-flake.jsonl" in a for a in c)]
+            self.assertEqual(len(ext_cmds), 1)
+            self.assertIn("video-pixels-matrix", ext_cmds[0])
+            self.assertNotIn("--tier", ext_cmds[0])
+
+
 if __name__ == "__main__":
     sys.exit(unittest.main())
