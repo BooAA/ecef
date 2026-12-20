@@ -51,7 +51,7 @@ public:
     bool shouldAllowImeCommit() const;
     uint32_t lastCreatedViewId() const { return lastCreatedViewId_; }
     void recordPermissionOrigin(const std::string &origin);
-    void clearPermissions(const std::string &originFilter);
+    void clearPermissions(const std::string &originFilter, const std::string &permission = "");
     void setClipboardText(const std::string &text);
 
     static Host *activeHost();

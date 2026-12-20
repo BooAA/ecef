@@ -2980,7 +2980,7 @@ Return the number of revoked entries."
       (ecef--permissions-save)
       (when (and (process-live-p ecef--pipe-process) (fboundp 'ecef-module-send))
         (ecef--send 0 ecef--cmd-clear-permissions
-                   (list :origin origin)
+                   (list :origin origin :permission perm)
                    0 ecef--flag-essential))
       (ecef-site-settings-refresh)
       (message "Revoked %s permission for %s" perm origin))))

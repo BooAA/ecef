@@ -118,7 +118,7 @@ Message type IDs are partitioned into ranges:
 | `134` | `ECEF_CMD_POINTER_MOVE` | No | `{"x":100.0,"y":200.0}` |
 | `135` | `ECEF_CMD_SET_USER_AGENT` | Yes | `{"user_agent":"...","scope":"profile"\|"view"}` (empty string restores the default) |
 | `136` | `ECEF_CMD_CLICK` | No | `{"x":100.0,"y":200.0}` (trusted left click in CSS viewport pixels) |
-| `137` | `ECEF_CMD_CLEAR_PERMISSIONS` | Yes | `{"origin":"https://..."}` (or `{}` for all origins) |
+| `137` | `ECEF_CMD_CLEAR_PERMISSIONS` | Yes | `{"origin":"https://...","permission":"notifications"}` (both fields optional; omitting `"permission"` clears all permissions for matching origins; `{}` clears all) |
 | `138` | `ECEF_CMD_SET_AUDIO_MUTED` | No | `{"muted":true}` |
 | `139` | `ECEF_CMD_SET_SETTINGS` | Yes | `{"javascript":true,"playback_requires_gesture":false,"audio_muted":false,"console_log":false}` (all fields optional; omitted fields are unchanged) |
 | `140` | `ECEF_CMD_DIAG` | No | `{"request":true,"screenshot_path":"/path/to/screenshot.png"}` (`screenshot_path` optional; if set with a valid `view_id`, captures the page via CDP `Page.captureScreenshot` to PNG); the host answers `ECEF_EVT_DIAG` with the same `serial` |

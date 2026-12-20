@@ -9,6 +9,7 @@ All notable changes to `ecef` are documented in this file.
 ## [Unreleased]
 
 ### Bug Fixes
+- Added optional `"permission"` key to `ECEF_CMD_CLEAR_PERMISSIONS` so `ecef-site-settings-revoke` revokes only the selected `(origin . permission)` in CEF without wiping other permissions granted to the same origin.
 - Saved and zeroed `tab-bar-lines` in `ecef--handle-fullscreen` (restoring it on exit) and added a 5-second idle fullscreen hold regression test.
 
 ### Maintenance & Workflow

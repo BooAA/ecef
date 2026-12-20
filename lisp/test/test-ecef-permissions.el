@@ -590,5 +590,36 @@
       (when (timerp ecef--ui-drain-timer)
         (cancel-timer ecef--ui-drain-timer)))))
 
+(ert-deftest ecef-test-site-settings-revoke-sends-permission-key ()
+  "Revoking a single row sends both :origin and :permission to the host."
+  (let ((ecef-permission-memory
+         '((("https://meet.example" . "camera") . allow)
+           (("https://meet.example" . "notifications") . allow)))
+        (ecef-permission-file nil)
+        (ecef--permissions-loaded t)
+        (ecef--pipe-process 'fake-proc)
+        (sent nil))
+    (with-temp-buffer
+      (ecef-site-settings-mode)
+      (tabulated-list-print t)
+      (goto-char (point-min))
+      (while (and (not (eobp))
+                  (not (equal (tabulated-list-get-id)
+                              '("https://meet.example" . "notifications"))))
+        (forward-line 1))
+      (should (equal (tabulated-list-get-id)
+                     '("https://meet.example" . "notifications")))
+      (cl-letf (((symbol-function 'process-live-p) (lambda (_p) t))
+                ((symbol-function 'ecef-module-send) #'ignore)
+                ((symbol-function 'ecef--send)
+                 (lambda (vid cmd payload &optional _serial _flags)
+                   (push (list vid cmd payload) sent))))
+        (ecef-site-settings-revoke)
+        (should (equal (car sent)
+                       (list 0 ecef--cmd-clear-permissions
+                             '(:origin "https://meet.example" :permission "notifications"))))
+        (should (eq (ecef--permission-lookup "https://meet.example" "camera") 'allow))
+        (should-not (ecef--permission-lookup "https://meet.example" "notifications"))))))
+
 (provide 'test-ecef-permissions)
 ;;; test-ecef-permissions.el ends here

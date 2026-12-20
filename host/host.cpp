@@ -353,7 +353,7 @@ void Host::recordPermissionOrigin(const std::string &origin)
     }
 }
 
-void Host::clearPermissions(const std::string &originFilter)
+void Host::clearPermissions(const std::string &originFilter, const std::string &permission)
 {
     const std::string filter = normalizeOriginKey(originFilter);
     bool exactOnly = !filter.empty() && permissionOrigins_.count(filter) > 0;
@@ -368,25 +368,50 @@ void Host::clearPermissions(const std::string &originFilter)
         targets.push_back(filter);
     }
 
-    if (CefRefPtr<CefRequestContext> ctx = CefRequestContext::GetGlobalContext()) {
-        static const cef_content_setting_types_t kPermTypes[] = {
+    std::vector<cef_content_setting_types_t> permTypes;
+    if (permission.empty()) {
+        permTypes = {
             CEF_CONTENT_SETTING_TYPE_NOTIFICATIONS,
             CEF_CONTENT_SETTING_TYPE_MEDIASTREAM_MIC,
             CEF_CONTENT_SETTING_TYPE_MEDIASTREAM_CAMERA,
             CEF_CONTENT_SETTING_TYPE_GEOLOCATION,
             CEF_CONTENT_SETTING_TYPE_CLIPBOARD_READ_WRITE,
         };
-        for (const std::string &orig : targets) {
-            if (orig.find("://") == std::string::npos) continue;
-            const std::string url = orig + "/";
-            for (const auto t : kPermTypes) {
-                ctx->SetContentSetting(url, url, t, CEF_CONTENT_SETTING_VALUE_DEFAULT);
+    } else if (permission == "notifications") {
+        permTypes = {CEF_CONTENT_SETTING_TYPE_NOTIFICATIONS};
+    } else if (permission == "mic") {
+        permTypes = {CEF_CONTENT_SETTING_TYPE_MEDIASTREAM_MIC};
+    } else if (permission == "camera") {
+        permTypes = {CEF_CONTENT_SETTING_TYPE_MEDIASTREAM_CAMERA};
+    } else if (permission == "camera+mic") {
+        permTypes = {
+            CEF_CONTENT_SETTING_TYPE_MEDIASTREAM_CAMERA,
+            CEF_CONTENT_SETTING_TYPE_MEDIASTREAM_MIC,
+        };
+    } else if (permission == "geolocation") {
+        permTypes = {CEF_CONTENT_SETTING_TYPE_GEOLOCATION};
+    } else if (permission == "clipboard") {
+        permTypes = {CEF_CONTENT_SETTING_TYPE_CLIPBOARD_READ_WRITE};
+    }
+
+    if (!permTypes.empty()) {
+        if (CefRefPtr<CefRequestContext> ctx = CefRequestContext::GetGlobalContext()) {
+            for (const std::string &orig : targets) {
+                if (orig.find("://") == std::string::npos) continue;
+                const std::string url = orig + "/";
+                for (const auto t : permTypes) {
+                    ctx->SetContentSetting(url, url, t, CEF_CONTENT_SETTING_VALUE_DEFAULT);
+                }
             }
         }
     }
 
-    for (const std::string &orig : targets) {
-        permissionOrigins_.erase(orig);
+    // WHY: Only drop origin tracking when clearing all permissions for the
+    // origin; single-permission revocations may leave other grants active.
+    if (permission.empty()) {
+        for (const std::string &orig : targets) {
+            permissionOrigins_.erase(orig);
+        }
     }
 }
 
@@ -762,7 +787,8 @@ void Host::handleFrame(const IpcFrame &f)
     }
     case ECEF_CMD_CLEAR_PERMISSIONS: {
         std::string origin = obj->HasKey("origin") ? obj->GetString("origin").ToString() : "";
-        clearPermissions(origin);
+        std::string permission = obj->HasKey("permission") ? obj->GetString("permission").ToString() : "";
+        clearPermissions(origin, permission);
         return;
     }
     case ECEF_CMD_CLIPBOARD: {
