@@ -9,6 +9,7 @@ All notable changes to `ecef` are documented in this file.
 ## [Unreleased]
 
 ### Bug Fixes
+- Added a mid-preedit `C-x b` regression test under `fcitx5-chewing` in `tests/ewm-ime.el` (gated on `pwayl`; allowlisted upstream-EWM skip on PGTK where upstream EWM's `update_text_input_focus` activates `GtkIMContextWayland` during keyboard capture).
 - Integrated Wayland/EWM DevTools (`M-x ecef-devtools`) as a managed `*ecef-devtools*` Emacs buffer via `createPopupView` and a Chrome-style `WaylandWindowDelegate` while preserving `CEF_RUNTIME_STYLE_CHROME`.
 - Added optional `"hold_focus"` to `ECEF_CMD_SET_FOCUS` and a hint-focus hold in `lisp/ecef-hints.el` (plus EWM layout refresh on finish and a Quail composition guard on `ewm-layout--reading-key-p`) so link hints on EWM do not fire `window.blur` and dismiss blur-sensitive dropdown menus before the hint click lands.
 - Deduplicated VA-API runtime log parsing onto `collectVaapiDiagnostics`'s worker thread (`host/diag.cpp`), removing synchronous `TID_UI` log scanning in `host/host.cpp` and the duplicate Lisp log parser in `lisp/ecef.el`.

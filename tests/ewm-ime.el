@@ -31,6 +31,12 @@
     (when ecef-ewm-ime--result
       (write-region line nil ecef-ewm-ime--result t 'silent))))
 
+(defun ecef-ewm-ime--skip (name reason)
+  "Record SKIP line for check NAME with REASON."
+  (let ((line (concat "SKIP " name " " reason "\n")))
+    (when ecef-ewm-ime--result
+      (write-region line nil ecef-ewm-ime--result t 'silent))))
+
 (defun ecef-ewm-ime--wait (pred &optional timeout)
   "Pump Emacs events until PRED returns non-nil or TIMEOUT seconds elapse."
   (let ((deadline (+ (float-time) (or timeout 20.0)))
@@ -397,6 +403,35 @@
               (ecef-ewm-ime--report "ewm-fcitx5-chewing-commit"
                                    (and (stringp v) (string-match-p "你好" v))
                                    (format "value=%S" v)))
+            ;; Mid-preedit C-x b: press C-x then b while fcitx5-chewing has active
+            ;; preedit (do NOT call fcitx5-remote -c first). Under pwayl, Emacs
+            ;; opens switch-to-buffer cleanly. Under upstream EWM + PGTK, EWM's
+            ;; update_text_input_focus() activates GtkIMContextWayland on the
+            ;; PGTK frame during keyboard capture, so fcitx5 steals `b` (allowlisted
+            ;; upstream EWM skip on pgtk; see docs/compatibility.md).
+            (if (eq (frame-live-p (selected-frame)) 'pgtk)
+                (ecef-ewm-ime--skip
+                 "ewm-fcitx5-mid-preedit-cxb"
+                 "Upstream EWM update_text_input_focus activates GtkIMContextWayland on PGTK frame during keyboard capture")
+              (ecef-ewm-ime--eval-js buf "document.getElementById('q').value=''; document.getElementById('q').focus(); 1")
+              (ecef-ewm-ime--pump 0.25)
+              (ecef-ewm-ime--type-evdev '(31 22)) ; su -> active Zhuyin preedit
+              (ecef-ewm-ime--pump 0.25)
+              (let ((mb-opened nil))
+                (run-at-time 0.05 nil (lambda () (ecef-ewm-ime--tap-chord 29 45))) ; C-x
+                (run-at-time 0.22 nil (lambda () (ecef-ewm-ime--tap-key 48)))      ; b
+                (run-at-time 0.60 nil (lambda ()
+                                        (setq mb-opened (and (active-minibuffer-window) t))
+                                        (when (active-minibuffer-window)
+                                          (ecef-ewm-ime--tap-chord 29 34))))       ; C-g
+                (run-at-time 0.90 nil #'exit-recursive-edit)
+                (recursive-edit)
+                (when (active-minibuffer-window)
+                  (ignore-errors (abort-recursive-edit)))
+                (ecef-ewm-ime--report "ewm-fcitx5-mid-preedit-cxb"
+                                     mb-opened
+                                     (format "mb-opened=%S ins=%S"
+                                             mb-opened (buffer-local-value 'ecef--insert buf)))))
             (call-process "fcitx5-remote" nil nil nil "-c")
 
             ;; Multi-frame (C-x 5 2 / C-x 5 0) with live external fcitx5

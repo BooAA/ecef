@@ -256,6 +256,9 @@ SKIP_ALLOWLIST: dict[str, str] = {
     "video-pixels-matrix:[sw]": (
         "Optional HEVC software clip skipped when libx265 or HEVC decoder is absent"
     ),
+    "ewm-fcitx5-mid-preedit-cxb": (
+        "Upstream EWM update_text_input_focus activates GtkIMContextWayland on PGTK frames during keyboard capture (pwayl gated; see docs/compatibility.md)"
+    ),
 }
 
 # Extended platform/safety suites already covered by journeys (recorded CUJs)
