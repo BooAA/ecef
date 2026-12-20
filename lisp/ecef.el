@@ -4441,63 +4441,6 @@ With prefix argument INSERT, insert the version string at point."
       (message "%s" str))
     str))
 
-(defun ecef--default-host-log-file ()
-  "Return the active host log path (`ecef-host-log-file' or default state log)."
-  (if (and (stringp ecef-host-log-file) (not (string-empty-p ecef-host-log-file)))
-      (expand-file-name ecef-host-log-file)
-    (let ((xdg (getenv "XDG_STATE_HOME")))
-      (expand-file-name
-       "ecef/host.log"
-       (if (and (stringp xdg) (not (string-empty-p xdg)))
-           xdg
-         "~/.local/state")))))
-
-(defun ecef--hw-decode-status-from-log ()
-  "Parse current-session VA-API runtime fields from the active host log.
-Returns a canonical `ECEF_EVT_DIAG'-shaped plist `(:vaapi (...))' with
-optional `:decode_path', `:vpp_modifier', and `:hw_decode_disabled_reason',
-or nil when unavailable."
-  (let ((log-file (ecef--default-host-log-file)))
-    (when (and ecef--host-ready
-               (stringp log-file)
-               (file-readable-p log-file))
-      (ignore-errors
-        (with-temp-buffer
-          (insert-file-contents log-file)
-          (let ((start (point-min))
-                disabled path mod)
-            (goto-char (point-max))
-            (when (re-search-backward "^==== ecef-host " nil t)
-              (setq start (point)))
-            (goto-char start)
-            (while (not (eobp))
-              (let ((line (buffer-substring-no-properties
-                           (line-beginning-position) (line-end-position))))
-                (cond
-                 ((string-match "\\(hw decode disabled:[^\r\n]*\\)" line)
-                  (setq disabled (string-trim-right (match-string 1 line))
-                        path "sw-fallback")
-                  (when (string-match "\\(0x[0-9a-fA-F]+\\)" disabled)
-                    (setq mod (downcase (match-string 1 disabled)))))
-                 ((and (or (string-match-p "VPP output layout safe for X11 import" line)
-                           (string-match-p "VPP output layout native" line)
-                           (and (string-match-p "ecef-vaapi:" line)
-                                (string-match-p "modifier 0x" line)))
-                       (string-match "\\(0x[0-9a-fA-F]+\\)" line))
-                  (setq mod (downcase (match-string 1 line)))
-                  (unless disabled
-                    (setq path (cond
-                                ((string-match-p "\\`0x0+\\'" mod) "hw + LINEAR")
-                                ((string-match-p "\\`0x0*ffffffffffffff\\'" mod) "hw + implicit")
-                                (t (concat "hw + " mod))))))))
-              (forward-line 1))
-            (let (va)
-              (when mod (setq va (plist-put va :vpp_modifier mod)))
-              (when path (setq va (plist-put va :decode_path path)))
-              (when disabled
-                (setq va (plist-put va :hw_decode_disabled_reason disabled)))
-              (when va (list :vaapi va)))))))))
-
 (defun ecef--format-hw-video-decode-status (hi diag)
   "Format the human-readable hardware video decode status from HI and DIAG."
   (let* ((vaapi-req (and hi (plist-get hi :vaapi_requested)
@@ -4531,7 +4474,7 @@ or nil when unavailable."
   (interactive)
   (let* ((st (and (fboundp 'ecef-module-stats) (ignore-errors (ecef-module-stats))))
          (hi ecef--hello-info)
-         (diag (or ecef--last-diag (ecef--hw-decode-status-from-log)))
+         (diag ecef--last-diag)
          (backend (or (plist-get hi :backend) "unknown"))
          (platform (or (plist-get hi :platform) "unknown"))
          (hw (if (plist-get hi :hw_accel) "yes" "no"))

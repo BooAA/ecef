@@ -463,6 +463,8 @@ CefRefPtr<CefDictionaryValue> probeX11Info(Display *dpy)
 }
 
 void collectVaapiDiagnostics(int timeoutMs,
+                             bool hwDecodeActive,
+                             pid_t hostPid,
                              std::function<void(CefRefPtr<CefDictionaryValue>)> done)
 {
     struct State {
@@ -490,8 +492,25 @@ void collectVaapiDiagnostics(int timeoutMs,
         deliver(timeout);
     });
 
-    std::thread([deliver]() {
+    std::thread([deliver, hwDecodeActive, hostPid]() {
         CefRefPtr<CefDictionaryValue> o = probeVaapi();
+        // WHY: Parse the host log on the worker thread alongside libva probing
+        // so ECEF_CMD_DIAG never performs synchronous file I/O on TID_UI and
+        // remains the single canonical parser for VA-API runtime state.
+        const VaapiRuntimeState vaRuntime = probeVaapiRuntimeState("", hostPid);
+        std::string decodePath = vaRuntime.decodePath;
+        if (decodePath.empty() && !hwDecodeActive) {
+            decodePath = "sw-fallback";
+        }
+        if (!decodePath.empty()) {
+            o->SetString("decode_path", decodePath);
+        }
+        if (!vaRuntime.vppModifier.empty()) {
+            o->SetString("vpp_modifier", vaRuntime.vppModifier);
+        }
+        if (!vaRuntime.disabledReason.empty()) {
+            o->SetString("hw_decode_disabled_reason", vaRuntime.disabledReason);
+        }
         if (!Host::isCefReady()) return;
         postUiTask([deliver, o]() {
             deliver(o);

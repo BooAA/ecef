@@ -26,10 +26,12 @@ CefRefPtr<CefListValue> probeDrmNodes();
 // Present, XWAYLAND, GLX).  Returns empty dict when dpy is null.
 CefRefPtr<CefDictionaryValue> probeX11Info(Display *dpy);
 
-// VA-API facts via dlopen(libva.so.2 / libva-drm.so.2) on a worker thread.
-// DONE is invoked on TID_UI exactly once, with {"status":"timeout"} after
-// TIMEOUT_MS.
+// VA-API facts via dlopen(libva.so.2 / libva-drm.so.2) plus host-log VA-API
+// runtime state parsing on a worker thread (off TID_UI).  DONE is invoked on
+// TID_UI exactly once, with {"status":"timeout"} after TIMEOUT_MS.
 void collectVaapiDiagnostics(int timeoutMs,
+                             bool hwDecodeActive,
+                             pid_t hostPid,
                              std::function<void(CefRefPtr<CefDictionaryValue>)> done);
 
 } // namespace ecef

@@ -188,70 +188,16 @@
       (should (string-match-p "sw-fallback" info))
       (should (string-match-p "hw decode disabled: non-linear modifier 0x100000000000009" info)))))
 
-(ert-deftest ecef-test-info-hw-decode-from-host-log ()
-  "Test `ecef-info' falls back to current session in `ecef-host-log-file' when diag is nil."
-  (let* ((tmp (make-temp-file "ecef-hwdec-log-"))
-         (ecef-host-log-file tmp)
-         (ecef--host-ready t)
-         (ecef--last-diag nil)
-         (ecef--hello-info '(:backend "cef" :platform "xcb" :hw_accel t
-                                      :vaapi_requested t :pipewire t))
-         (ecef--views (make-hash-table :test 'eql))
-         (ecef-hardware-video-decode 'auto))
-    (unwind-protect
-        (progn
-          ;; CreateSurfaces success alone must NOT claim hw + LINEAR.
-          (with-temp-file tmp
-            (insert "==== ecef-host 2026-12-19 01:00:00 pid=100 ====\n"
-                    "ecef-vaapi: ARGB CreateSurfaces usage_hints=0x0 attrs=2 linear_req=1 status=0(success)\n"
-                    "ecef-vaapi: VPP output: 1 LINEAR 1920x1080 surfaces\n"))
-          (should-not (ecef--hw-decode-status-from-log))
-          (should (string-match-p "Hardware video decode: enabled\\'" (ecef-info)))
-          ;; Post-export modifier 0x0 -> hw + LINEAR (ignoring older session warning).
-          (with-temp-file tmp
-            (insert "==== ecef-host 2026-12-19 01:00:00 pid=100 ====\n"
-                    "ecef-vaapi: hw decode disabled: non-linear modifier 0xdeadbeef\n"
-                    "==== ecef-host 2026-12-19 02:00:00 pid=200 ====\n"
-                    "ecef-vaapi: VPP output layout safe for X11 import (modifier 0x0)\n"))
-          (let ((info (ecef-info)))
-            (should (string-match-p "Hardware video decode: enabled (LINEAR VPP, hw \\+ LINEAR, modifier 0x0)" info)))
-          ;; Post-export modifier 0xffffffffffffff -> hw + implicit.
-          (with-temp-file tmp
-            (insert "==== ecef-host 2026-12-19 02:30:00 pid=250 ====\n"
-                    "ecef-vaapi: VPP output layout safe for X11 import (modifier 0xffffffffffffff)\n"))
-          (let ((info (ecef-info)))
-            (should (string-match-p "Hardware video decode: enabled (hw \\+ implicit, modifier 0xffffffffffffff)" info)))
-          ;; Native Wayland tiled modifier -> hw + 0x100000000000009 (NOT forced linear, NOT sw-fallback).
-          (with-temp-file tmp
-            (insert "==== ecef-host 2026-12-19 02:45:00 pid=275 ====\n"
-                    "ecef-vaapi: ARGB CreateSurfaces usage_hints=0x4 attrs=1 linear_req=0 status=0(success)\n"
-                    "ecef-vaapi: VPP output layout native (modifier 0x100000000000009)\n"))
-          (let ((info (ecef-info)))
-            (should (string-match-p "Hardware video decode: enabled (hw \\+ 0x100000000000009, modifier 0x100000000000009)" info)))
-          ;; X11 unsafe non-linear modifier -> sw-fallback.
-          (with-temp-file tmp
-            (insert "==== ecef-host 2026-12-19 03:00:00 pid=300 ====\n"
-                    "ecef-vaapi: hw decode disabled: non-linear modifier 0x100000000000009\n"))
-          (let ((info (ecef-info)))
-            (should (string-match-p "Hardware video decode: disabled" info))
-            (should (string-match-p "sw-fallback" info))
-            (should (string-match-p "hw decode disabled: non-linear modifier 0x100000000000009" info)))
-          ;; When `ecef-host-log-file' is nil (default), fall back to $XDG_STATE_HOME/ecef/host.log.
-          (let* ((state-dir (make-temp-file "ecef-state-" t))
-                 (def-log (expand-file-name "ecef/host.log" state-dir))
-                 (ecef-host-log-file nil)
-                 (process-environment (cons (concat "XDG_STATE_HOME=" state-dir)
-                                            process-environment)))
-            (unwind-protect
-                (progn
-                  (make-directory (file-name-directory def-log) t)
-                  (with-temp-file def-log
-                    (insert "==== ecef-host 2026-12-19 04:00:00 pid=400 ====\n"
-                            "ecef-vaapi: VPP output layout safe for X11 import (modifier 0x0)\n"))
-                  (let ((info (ecef-info)))
-                    (should (string-match-p "Hardware video decode: enabled (LINEAR VPP, hw \\+ LINEAR, modifier 0x0)" info))))
-              (delete-directory state-dir t))))
-      (delete-file tmp))))
+(ert-deftest ecef-test-info-hw-decode-without-diag-uses-hello-info ()
+  "Test `ecef-info' falls back cleanly to `ecef--hello-info' when `ecef--last-diag' is nil."
+  (let ((ecef--host-ready t)
+        (ecef--last-diag nil)
+        (ecef--hello-info '(:backend "cef" :platform "xcb" :hw_accel t
+                                     :vaapi_requested t :pipewire t))
+        (ecef--views (make-hash-table :test 'eql))
+        (ecef-hardware-video-decode 'auto))
+    (should-not (fboundp 'ecef--hw-decode-status-from-log))
+    (should (string-match-p "Hardware video decode: enabled\\'" (ecef-info)))))
 
 (ert-deftest ecef-test-wayland-flag-controls-implicit-vaapi-layout ()
   "Verify `--wayland' is passed iff running under EWM (`pwayl'/`pgtk').
