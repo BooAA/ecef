@@ -9,7 +9,8 @@ All notable changes to `ecef` are documented in this file.
 ## [Unreleased]
 
 ### Maintenance & Workflow
-- Documented infrequent, user-initiated CEF update cadence (with the security trade-off of skipping intermediate point releases stated plainly), symmetric A/B filesystem/path parity, reviews-first flow, post-gate change classification, and fast/nightly gate targets in `docs/agents/maintenance.md` and `docs/agents/release-process.md`.
+- Standardized the quiet-measurement lock path on `${ECEF_PERF_LOCK:-/tmp/ecef-perf.lock}` across `scripts/perf-run.sh`, documentation, and regression checks.
+- Documented infrequent, user-initiated CEF updates (stating the security trade-off of skipping intermediate point releases plainly), symmetric A/B filesystem/path parity, reviews-first flow, post-gate change classification, and fast/nightly gate targets in `docs/agents/maintenance.md` and `docs/agents/release-process.md`.
 
 ---
 

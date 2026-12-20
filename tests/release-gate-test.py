@@ -1347,5 +1347,48 @@ class LoudSkipsAndWaylandTier(unittest.TestCase):
             self.assertNotEqual(bad.returncode, 0)
 
 
+class PerfLockUnificationTests(unittest.TestCase):
+    """Verify a single canonical perf-lock path (/tmp/ecef-perf.lock) across scripts and docs."""
+
+    def test_perf_run_exports_canonical_lock(self):
+        script = HERE.parent / "scripts" / "perf-run.sh"
+        self.assertTrue(script.is_file())
+        env = os.environ.copy()
+        if any(s in env.get("LD_PRELOAD", "") for s in ("libtsan", "libasan")):
+            env.pop("LD_PRELOAD", None)
+        with tempfile.TemporaryDirectory() as d:
+            lock_path = str(Path(d) / "test-perf.lock")
+            env["ECEF_PERF_LOCK"] = lock_path
+            env["ECEF_PERF_MAX_LOAD"] = "9999"
+            r = subprocess.run(
+                ["sh", str(script), "sh", "-c", 'printf "%s|%s" "$ECEF_PERF_LOCK" "$ECEF_PERF_LOCK_HELD"'],
+                capture_output=True, text=True, timeout=10, env=env,
+            )
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, f"{lock_path}|1")
+            self.assertIn(f"lock={lock_path}", r.stderr)
+        text = script.read_text(encoding="utf-8")
+        self.assertIn("/tmp/ecef-perf.lock", text)
+
+    def test_no_conflicting_perf_lock_names_in_repo(self):
+        import re
+        pat = re.compile(r"/tmp/[A-Za-z0-9_.-]+-perf\.lock\b")
+        mismatches = []
+        for root_name in ("AGENTS.md", "Makefile", "scripts", "docs", "tests", "bench"):
+            p = HERE.parent / root_name
+            files = [p] if p.is_file() else [f for f in p.rglob("*") if f.is_file()]
+            for f in files:
+                if f.suffix in (".png", ".svg", ".info", ".pdf", ".gz", ".elc"):
+                    continue
+                try:
+                    content = f.read_text(encoding="utf-8")
+                except UnicodeDecodeError:
+                    continue
+                for m in pat.finditer(content):
+                    if m.group(0) != "/tmp/ecef-perf.lock":
+                        mismatches.append((str(f.relative_to(HERE.parent)), m.group(0)))
+        self.assertEqual(mismatches, [], f"Non-canonical perf-lock names found: {mismatches}")
+
+
 if __name__ == "__main__":
     sys.exit(unittest.main())
