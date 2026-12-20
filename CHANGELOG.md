@@ -9,6 +9,7 @@ All notable changes to `ecef` are documented in this file.
 ## [Unreleased]
 
 ### Bug Fixes
+- Improved Wayland `org.freedesktop.portal.ScreenCast` unavailability diagnostics (`host/desktop_portal.h`): logged the exact failing probe stage and `GError` message, showed a one-time user-facing Emacs message and `*ecef-console*` error with an actionable GNOME restart hint (while preserving fail-closed semantics), and added passive portal backend/unit-state diagnostics and Wayland/D-Bus session environment status to `M-x ecef-bug-report`.
 - Added optional `"permission"` key to `ECEF_CMD_CLEAR_PERMISSIONS` so `ecef-site-settings-revoke` revokes only the selected `(origin . permission)` in CEF without wiping other permissions granted to the same origin.
 - Saved and zeroed `tab-bar-lines` in `ecef--handle-fullscreen` (restoring it on exit) and added a 5-second idle fullscreen hold regression test.
 

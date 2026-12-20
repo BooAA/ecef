@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "desktop_portal.h"
 #include "include/cef_client.h"
 #include "include/cef_context_menu_handler.h"
 #include "include/cef_dialog_handler.h"
@@ -186,7 +187,7 @@ public:
                                              uint32_t requestedPermissions,
                                              bool desktopAudio,
                                              CefRefPtr<CefMediaAccessCallback> callback,
-                                             bool portalAvailable);
+                                             ecef::PortalProbeResult probe);
     bool handleDownloadAction(uint32_t dlId, const std::string &action, const std::string &path);
     void captureScreenshot(const std::string &path, std::function<void(bool)> done);
 

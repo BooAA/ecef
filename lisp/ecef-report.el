@@ -144,6 +144,7 @@ Emacs: %s (%s), window system %s
 Display mode: %s, ecef-embed-mode %s, %s views
 Frame: outer %S, inner %S
 Environment: %s
+Portal: %s
 "
           (with-temp-buffer
             (insert-file-contents (expand-file-name "ecef.el" ecef--dir) nil 0 400)
@@ -162,9 +163,41 @@ Environment: %s
           ecef-embed-mode (if (ecef--toplevel-p) "top-level" "reparented")
           (ignore-errors (frame-edges nil 'outer-edges))
           (ignore-errors (frame-edges nil 'inner-edges))
-          (or (seq-filter (lambda (e) (string-match-p "\\`\\(ECEF\\|QT\\|DISPLAY\\|WAYLAND\\)" e))
-                          process-environment)
-              "none")))
+          (or (append
+               (seq-filter
+                (lambda (e)
+                  (string-match-p
+                   "\\`\\(ECEF\\|QT\\|DISPLAY\\|WAYLAND\\|XDG_SESSION_TYPE\\|XDG_CURRENT_DESKTOP\\)"
+                   e))
+                process-environment)
+               (list (format "DBUS_SESSION_BUS_ADDRESS=%s"
+                             (if (getenv "DBUS_SESSION_BUS_ADDRESS") "set" "unset"))
+                     (format "XDG_RUNTIME_DIR=%s"
+                             (if (getenv "XDG_RUNTIME_DIR") "set" "unset"))))
+              "none")
+          (ecef--report-portal-summary)))
+
+(defun ecef--report-portal-summary ()
+  "Return a passive one-line summary of installed xdg-desktop-portal backends.
+Never activates or restarts any D-Bus/systemd service."
+  (let* ((pdir "/usr/share/xdg-desktop-portal/portals")
+         (portals (and (file-directory-p pdir)
+                       (sort (seq-filter (lambda (f) (string-suffix-p ".portal" f))
+                                         (directory-files pdir nil nil t))
+                             #'string<)))
+         (unit-state
+          (lambda (unit)
+            (if (executable-find "systemctl")
+                (string-trim
+                 (with-output-to-string
+                   (with-current-buffer standard-output
+                     (ignore-errors
+                       (call-process "systemctl" nil t nil "--user" "is-active" unit)))))
+              "no-systemctl"))))
+    (format "backends=%s xdg-desktop-portal=%s xdg-desktop-portal-gnome=%s"
+            (if portals (string-join portals ",") "none")
+            (funcall unit-state "xdg-desktop-portal")
+            (funcall unit-state "xdg-desktop-portal-gnome"))))
 
 (defun ecef--report-format-crashes (output)
   "Format recent ecef/Emacs crash lines from coredumpctl OUTPUT."

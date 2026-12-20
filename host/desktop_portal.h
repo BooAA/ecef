@@ -6,8 +6,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
+#include <string>
+#include <unistd.h>
 
 namespace ecef {
 
@@ -25,7 +28,29 @@ inline bool waylandCaptureSession(bool hostWayland,
     return xdgSessionType && std::strcmp(xdgSessionType, "wayland") == 0;
 }
 
+struct PortalProbeResult {
+    bool available = false;
+    std::string detail;
+};
+
 namespace detail {
+
+// ABI-stable prefix of GLib's GError struct (glib/gerror.h).
+struct MinimalGError {
+    uint32_t domain;
+    int code;
+    char *message;
+};
+
+inline std::string takeGErrorMessage(void *&err, void (*errFree)(void *))
+{
+    if (!err) return {};
+    const auto *ge = static_cast<const MinimalGError *>(err);
+    std::string msg = (ge->message && *ge->message) ? std::string(ge->message) : "unknown GError";
+    if (errFree) errFree(err);
+    err = nullptr;
+    return msg;
+}
 
 struct GioDbusApi {
     using AddressForBusFn = char *(*)(int, void *, void **);
@@ -45,7 +70,6 @@ struct GioDbusApi {
     using UnrefFn = void (*)(void *);
     using FreeFn = void (*)(void *);
 
-    bool gioMissing = false;
     AddressForBusFn addrForBus = nullptr;
     ConnForAddrFn connForAddr = nullptr;
     CallSyncFn callSync = nullptr;
@@ -66,10 +90,7 @@ struct GioDbusApi {
     bool load() {
         void *gio = dlopen("libgio-2.0.so.0", RTLD_LAZY | RTLD_NOLOAD);
         if (!gio) gio = dlopen("libgio-2.0.so.0", RTLD_LAZY);
-        if (!gio) {
-            gioMissing = true;
-            return false;
-        }
+        if (!gio) return false;
         addrForBus = reinterpret_cast<AddressForBusFn>(dlsym(gio, "g_dbus_address_get_for_bus_sync"));
         connForAddr = reinterpret_cast<ConnForAddrFn>(dlsym(gio, "g_dbus_connection_new_for_address_sync"));
         callSync = reinterpret_cast<CallSyncFn>(dlsym(gio, "g_dbus_connection_call_sync"));
@@ -86,30 +107,28 @@ struct GioDbusApi {
         objectUnref = reinterpret_cast<UnrefFn>(dlsym(gio, "g_object_unref"));
         gFree = reinterpret_cast<FreeFn>(dlsym(gio, "g_free"));
         errFree = reinterpret_cast<FreeFn>(dlsym(gio, "g_error_free"));
-        if (!addrForBus || !connForAddr || !callSync || !closeSync || !variantNew ||
-            !variantGet || !variantTypeStr || !variantChildVal || !variantNChildren ||
-            !variantGetChild || !variantGetVariant || !variantGetUint32 ||
-            !variantUnref || !objectUnref || !gFree || !errFree) {
-            gioMissing = true;
-            return false;
-        }
-        return true;
+        return addrForBus && connForAddr && callSync && closeSync && variantNew &&
+               variantGet && variantTypeStr && variantChildVal && variantNChildren &&
+               variantGetChild && variantGetVariant && variantGetUint32 &&
+               variantUnref && objectUnref && gFree && errFree;
     }
 
-    void *openSessionBus() const {
+    void *openSessionBus(std::string *errOut = nullptr) const {
         constexpr int kBusTypeSession = 2;              // G_BUS_TYPE_SESSION
         constexpr int kConnFlags = (1 << 0) | (1 << 3); // AUTHENTICATION_CLIENT | MESSAGE_BUS_CONNECTION
         void *err = nullptr;
         char *addr = addrForBus(kBusTypeSession, nullptr, &err);
         if (err) {
-            errFree(err);
+            if (errOut) *errOut = "g_dbus_address_get_for_bus_sync: " + takeGErrorMessage(err, errFree);
+            else errFree(err);
             err = nullptr;
         }
         if (!addr) return nullptr;
         void *conn = connForAddr(addr, kConnFlags, nullptr, nullptr, &err);
         gFree(addr);
         if (err) {
-            errFree(err);
+            if (errOut) *errOut = "g_dbus_connection_new_for_address_sync: " + takeGErrorMessage(err, errFree);
+            else errFree(err);
             err = nullptr;
         }
         return conn;
@@ -123,7 +142,10 @@ struct GioDbusApi {
         objectUnref(conn);
     }
 
-    bool hasServiceOnBus(void *conn, const char *serviceName, int timeoutMs) const {
+    bool hasServiceOnBus(void *conn,
+                         const char *serviceName,
+                         int timeoutMs,
+                         std::string *errOut = nullptr) const {
         constexpr int kCallFlagsNone = 0;
         void *err = nullptr;
         bool found = false;
@@ -141,8 +163,9 @@ struct GioDbusApi {
                                      nullptr,
                                      &err);
         if (err) {
-            errFree(err);
-            err = nullptr;
+            if (errOut) *errOut = "NameHasOwner: " + takeGErrorMessage(err, errFree);
+            else errFree(err);
+            return false;
         }
         if (hasOwnerRes) {
             const char *ts = variantTypeStr(hasOwnerRes);
@@ -168,8 +191,9 @@ struct GioDbusApi {
                                     nullptr,
                                     &err);
             if (err) {
-                errFree(err);
-                err = nullptr;
+                if (errOut) *errOut = "ListActivatableNames: " + takeGErrorMessage(err, errFree);
+                else errFree(err);
+                return false;
             }
             if (actRes) {
                 const char *ts = variantTypeStr(actRes);
@@ -198,22 +222,35 @@ struct GioDbusApi {
 } // namespace detail
 
 // Verifies that org.freedesktop.portal.Desktop is present AND actually exports
-// org.freedesktop.portal.ScreenCast (version >= 1) on /org/freedesktop/portal/desktop.
-// WHY: Minimal desktops can own org.freedesktop.portal.Desktop (e.g. for
-// FileChooser/Settings) without any ScreenCast backend; checking ScreenCast
-// version prevents getDisplayMedia() from resolving with a dead track.
+// org.freedesktop.portal.ScreenCast (version >= 1) on /org/freedesktop/portal/desktop,
+// returning structured diagnostic detail (failing stage + GError message).
+// WHY: Minimal desktops or portals started before the compositor can own
+// org.freedesktop.portal.Desktop without any ScreenCast backend; checking
+// ScreenCast version prevents getDisplayMedia() from resolving with a dead
+// track and lets ecef explain the exact refusal to the user.
 // NOTE: Call off TID_UI (e.g., TID_FILE_USER_BLOCKING) so slow D-Bus activation
 // never stalls UI/IPC or triggers the module watchdog.
-inline bool isScreenCastPortalAvailable(int timeoutMs = 3000)
+inline PortalProbeResult probeScreenCastPortal(int timeoutMs = 3000)
 {
     detail::GioDbusApi api;
-    if (!api.load()) return api.gioMissing; // Fail open if GIO is unavailable.
+    if (!api.load()) {
+        // Fail open only if libgio-2.0 is unavailable (matching v1.1).
+        return {true, "libgio-2.0.so.0 unavailable"};
+    }
 
-    void *conn = api.openSessionBus();
-    if (!conn) return false;
+    std::string busErr;
+    void *conn = api.openSessionBus(&busErr);
+    if (!conn) {
+        return {false, busErr.empty() ? "openSessionBus failed" : busErr};
+    }
 
-    bool ok = false;
-    if (api.hasServiceOnBus(conn, "org.freedesktop.portal.Desktop", timeoutMs)) {
+    PortalProbeResult result{false, ""};
+    std::string svcErr;
+    if (!api.hasServiceOnBus(conn, "org.freedesktop.portal.Desktop", timeoutMs, &svcErr)) {
+        result.detail = svcErr.empty()
+            ? "org.freedesktop.portal.Desktop not owned or activatable on session D-Bus"
+            : svcErr;
+    } else {
         constexpr int kCallFlagsNone = 0;
         void *err = nullptr;
         void *res = api.callSync(conn,
@@ -228,10 +265,9 @@ inline bool isScreenCastPortalAvailable(int timeoutMs = 3000)
                                  nullptr,
                                  &err);
         if (err) {
-            api.errFree(err);
-            err = nullptr;
-        }
-        if (res) {
+            result.detail = "Properties.Get(ScreenCast, version): " +
+                            detail::takeGErrorMessage(err, api.errFree);
+        } else if (res) {
             const char *ts = api.variantTypeStr(res);
             if (ts && std::strcmp(ts, "(v)") == 0) {
                 void *boxed = api.variantChildVal(res, 0);
@@ -240,19 +276,69 @@ inline bool isScreenCastPortalAvailable(int timeoutMs = 3000)
                     if (inner) {
                         const char *its = api.variantTypeStr(inner);
                         if (its && std::strcmp(its, "u") == 0) {
-                            ok = (api.variantGetUint32(inner) >= 1);
+                            const uint32_t ver = api.variantGetUint32(inner);
+                            if (ver >= 1) {
+                                result.available = true;
+                                result.detail = "ScreenCast version=" + std::to_string(ver);
+                            } else {
+                                result.detail = "ScreenCast version=0";
+                            }
+                        } else {
+                            result.detail = std::string("unexpected ScreenCast version type: ") +
+                                            (its ? its : "<null>");
                         }
                         api.variantUnref(inner);
                     }
                     api.variantUnref(boxed);
                 }
+            } else {
+                result.detail = std::string("unexpected Properties.Get reply type: ") +
+                                (ts ? ts : "<null>");
             }
             api.variantUnref(res);
+        } else {
+            result.detail = "Properties.Get returned null without GError";
         }
     }
 
     api.closeSessionBus(conn);
-    return ok;
+    return result;
+}
+
+inline bool isScreenCastPortalAvailable(int timeoutMs = 3000)
+{
+    return probeScreenCastPortal(timeoutMs).available;
+}
+
+// Build a user-facing hint when org.freedesktop.portal.ScreenCast is
+// unavailable on a Wayland session. Never restarts user services.
+inline std::string buildScreenCastMissingHint(
+    const std::string & /*detail*/,
+    const char *xdgCurrentDesktop = nullptr,
+    const char *portalDir = "/usr/share/xdg-desktop-portal/portals")
+{
+    const char *desk = xdgCurrentDesktop ? xdgCurrentDesktop : std::getenv("XDG_CURRENT_DESKTOP");
+    bool isGnome = false;
+    if (desk && *desk) {
+        std::string upper(desk);
+        for (char &ch : upper) {
+            if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - 'a' + 'A');
+        }
+        isGnome = upper.find("GNOME") != std::string::npos;
+    }
+    bool gnomePortalPresent = false;
+    if (portalDir && *portalDir) {
+        std::string gp = std::string(portalDir) + "/gnome.portal";
+        gnomePortalPresent = (access(gp.c_str(), F_OK) == 0);
+    }
+    if (isGnome && gnomePortalPresent) {
+        return "Screen sharing unavailable: xdg-desktop-portal is running without a "
+               "ScreenCast backend (xdg-desktop-portal-gnome inactive). Try: "
+               "systemctl --user restart xdg-desktop-portal-gnome xdg-desktop-portal";
+    }
+    return "Screen sharing unavailable: xdg-desktop-portal ScreenCast backend is "
+           "missing. Install or enable a portal backend with ScreenCast "
+           "(e.g. xdg-desktop-portal-gnome, xdg-desktop-portal-kde, or xdg-desktop-portal-wlr).";
 }
 
 } // namespace ecef

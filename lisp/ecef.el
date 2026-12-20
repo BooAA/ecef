@@ -3488,6 +3488,18 @@ SCHEME is shown in the confirmation prompt."
           (lambda () (ecef--open-external-scheme url scheme))
           #'ignore))))))
 
+(defvar ecef--portal-unavailable-notified nil
+  "Non-nil once a missing ScreenCast portal notice has been shown this session.")
+
+(defun ecef--handle-desktop-media-unavailable (data)
+  "Show a one-time user-facing message when ScreenCast portal is missing.
+DATA is the event plist with `:message' and optional `:detail'."
+  (let ((msg (plist-get data :message)))
+    (when (and (stringp msg) (not (string-empty-p msg))
+               (not ecef--portal-unavailable-notified))
+      (setq ecef--portal-unavailable-notified t)
+      (message "%s" msg))))
+
 (defun ecef--handle-ui-request (view-id serial data)
   "Dispatch `UI_REQUEST' DATA for VIEW-ID and SERIAL."
   (let ((buf (gethash view-id ecef--views))
@@ -3501,6 +3513,7 @@ SCHEME is shown in the confirmation prompt."
         ("auth" (ecef--handle-auth view-id serial buf data))
         ("cert" (ecef--handle-cert view-id serial buf data))
         ("desktop_media" (ecef--handle-desktop-media view-id serial buf data))
+        ("desktop_media_unavailable" (ecef--handle-desktop-media-unavailable data))
         ("print" (ecef--handle-print view-id serial buf data))
         ("external_scheme" (ecef--handle-external-scheme view-id serial buf data))
         ((or "select" "datetime") (ecef--handle-select view-id serial buf data))

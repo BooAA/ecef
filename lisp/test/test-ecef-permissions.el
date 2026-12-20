@@ -621,5 +621,26 @@
         (should (eq (ecef--permission-lookup "https://meet.example" "camera") 'allow))
         (should-not (ecef--permission-lookup "https://meet.example" "notifications"))))))
 
+(ert-deftest ecef-test-desktop-media-unavailable-notifies-once ()
+  "Missing ScreenCast portal notice displays user-facing hint once without replying."
+  (let ((ecef--portal-unavailable-notified nil)
+        (ecef--views (make-hash-table :test 'eql))
+        (msgs nil)
+        (replied nil))
+    (with-temp-buffer
+      (puthash 1 (current-buffer) ecef--views)
+      (cl-letf (((symbol-function 'message)
+                 (lambda (fmt &rest args) (push (apply #'format fmt args) msgs)))
+                ((symbol-function 'ecef--ui-reply)
+                 (lambda (&rest args) (push args replied))))
+        (let ((data '(:kind "desktop_media_unavailable"
+                      :message "Screen sharing unavailable: Try: systemctl --user restart xdg-desktop-portal-gnome xdg-desktop-portal"
+                      :detail "No such interface")))
+          (ecef--handle-ui-request 1 0 data)
+          (ecef--handle-ui-request 1 0 data)
+          (should (= (length msgs) 1))
+          (should (string-match-p "systemctl --user restart xdg-desktop-portal-gnome" (car msgs)))
+          (should (null replied)))))))
+
 (provide 'test-ecef-permissions)
 ;;; test-ecef-permissions.el ends here

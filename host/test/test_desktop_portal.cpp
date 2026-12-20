@@ -4,8 +4,10 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <fcntl.h>
 #include <filesystem>
 #include <string>
+#include <sys/prctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -178,6 +180,30 @@ int main(int argc, char **argv)
         int delayMs = (argc >= 5) ? std::atoi(argv[4]) : 0;
         return runMockPortal(std::atoi(argv[2]), std::atoi(argv[3]), delayMs);
     }
+    if (argc >= 3 && std::strcmp(argv[1], "--activatable-portal") == 0) {
+        // Simulate a slow D-Bus-activated portal service (sleeps before exporting
+        // ScreenCast and claiming org.freedesktop.portal.Desktop).
+        // Die automatically when dbus-daemon exits and detach from CTest's
+        // stdout/stderr pipes so CTest never blocks waiting for pipe EOF.
+        prctl(PR_SET_PDEATHSIG, SIGTERM);
+        alarm(15);
+        int devNull = open("/dev/null", O_RDWR);
+        if (devNull >= 0) {
+            dup2(devNull, STDIN_FILENO);
+            dup2(devNull, STDOUT_FILENO);
+            dup2(devNull, STDERR_FILENO);
+            if (devNull > 2) close(devNull);
+        }
+        if (const char *starter = std::getenv("DBUS_STARTER_ADDRESS"); starter && *starter) {
+            setenv("DBUS_SESSION_BUS_ADDRESS", starter, 1);
+        }
+        int bootDelayMs = std::atoi(argv[2]);
+        if (bootDelayMs > 0) {
+            usleep(static_cast<useconds_t>(bootDelayMs) * 1000u);
+        }
+        int readyNull = open("/dev/null", O_WRONLY);
+        return runMockPortal(4, readyNull >= 0 ? readyNull : 2, 0);
+    }
     // 1. Wayland capture session detection (X11 must never require portal).
     CHECK(ecef::waylandCaptureSession(true, nullptr, nullptr));
     CHECK(ecef::waylandCaptureSession(true, "wayland-0", "wayland"));
@@ -259,28 +285,123 @@ int main(int argc, char **argv)
         setenv("DBUS_SESSION_BUS_ADDRESS", addr.c_str(), 1);
         CHECK(!ecef::isScreenCastPortalAvailable());
 
-        // Portal bus name owned WITHOUT ScreenCast interface -> must return false.
+        // Portal bus name owned WITHOUT ScreenCast interface -> refused + diagnostic detail + hint.
         {
             ChildGuard noScPortal = spawnMockPortal(addr.c_str(), -1);
-            CHECK(!ecef::isScreenCastPortalAvailable());
+            auto res = ecef::probeScreenCastPortal();
+            CHECK(!res.available);
+            CHECK(!res.detail.empty());
+            std::string fakePortalDir = std::string(tmp) + "/portals";
+            std::filesystem::create_directories(fakePortalDir);
+            std::FILE *gpf = std::fopen((fakePortalDir + "/gnome.portal").c_str(), "w");
+            CHECK(gpf != nullptr);
+            std::fputs("[portal]\n", gpf);
+            std::fclose(gpf);
+            const std::string gnomeHint =
+                ecef::buildScreenCastMissingHint(res.detail, "GNOME", fakePortalDir.c_str());
+            CHECK(gnomeHint.find("systemctl --user restart xdg-desktop-portal-gnome xdg-desktop-portal") != std::string::npos);
+            const std::string genericHint =
+                ecef::buildScreenCastMissingHint(res.detail, "sway", fakePortalDir.c_str());
+            CHECK(genericHint.find("Install or enable a portal backend with ScreenCast") != std::string::npos);
         }
 
-        // ScreenCast interface exported with version 0 -> must return false.
+        // ScreenCast interface exported with version 0 -> refused.
         {
             ChildGuard zeroVerPortal = spawnMockPortal(addr.c_str(), 0);
-            CHECK(!ecef::isScreenCastPortalAvailable());
+            auto res = ecef::probeScreenCastPortal();
+            CHECK(!res.available);
+            CHECK(!res.detail.empty());
         }
 
-        // ScreenCast interface exported with version >= 1 -> must return true.
+        // ScreenCast interface exported with version >= 1 -> available.
         {
             ChildGuard validPortal = spawnMockPortal(addr.c_str(), 4);
-            CHECK(ecef::isScreenCastPortalAvailable());
+            auto res = ecef::probeScreenCastPortal();
+            CHECK(res.available);
+            CHECK(res.detail.find("version=4") != std::string::npos);
         }
 
-        // Slow portal (2000 ms delay) still resolves cleanly with default timeout.
+        // Probe error / timeout exceeding timeoutMs -> fail-closed with logged detail.
         {
-            ChildGuard slowPortal = spawnMockPortal(addr.c_str(), 4, 2000);
-            CHECK(ecef::isScreenCastPortalAvailable());
+            ChildGuard timeoutPortal = spawnMockPortal(addr.c_str(), 4, 600);
+            auto res = ecef::probeScreenCastPortal(150);
+            CHECK(!res.available);
+            CHECK(!res.detail.empty());
+        }
+
+        // Activatable-but-not-yet-running slow portal -> D-Bus activates within 3000 ms.
+        {
+            std::string svcDir = std::string(tmp) + "/services";
+            std::filesystem::create_directories(svcDir);
+            std::string actCfg = std::string(tmp) + "/bus-act.conf";
+            std::FILE *acf = std::fopen(actCfg.c_str(), "w");
+            CHECK(acf != nullptr);
+            std::fprintf(acf,
+                         "<!DOCTYPE busconfig PUBLIC \"-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN\"\n"
+                         " \"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">\n"
+                         "<busconfig>\n"
+                         "  <type>session</type>\n"
+                         "  <listen>unix:tmpdir=%s</listen>\n"
+                         "  <servicedir>%s</servicedir>\n"
+                         "  <policy context=\"default\">\n"
+                         "    <allow send_destination=\"*\"/>\n"
+                         "    <allow eavesdrop=\"true\"/>\n"
+                         "    <allow own=\"*\"/>\n"
+                         "    <allow user=\"*\"/>\n"
+                         "  </policy>\n"
+                         "</busconfig>\n",
+                         tmp, svcDir.c_str());
+            std::fclose(acf);
+
+            char selfExe[1024] = {};
+            ssize_t elen = readlink("/proc/self/exe", selfExe, sizeof(selfExe) - 1);
+            CHECK(elen > 0);
+            selfExe[elen] = '\0';
+
+            std::string svcFile = svcDir + "/org.freedesktop.portal.Desktop.service";
+            std::FILE *sf = std::fopen(svcFile.c_str(), "w");
+            CHECK(sf != nullptr);
+            std::fprintf(sf,
+                         "[D-BUS Service]\n"
+                         "Name=org.freedesktop.portal.Desktop\n"
+                         "Exec=%s --activatable-portal 400\n",
+                         selfExe);
+            std::fclose(sf);
+
+            int apipe[2];
+            CHECK(pipe(apipe) == 0);
+            pid_t apid = fork();
+            CHECK(apid >= 0);
+            if (apid == 0) {
+                unsetenv("DBUS_SESSION_BUS_ADDRESS");
+                close(apipe[0]);
+                dup2(apipe[1], STDOUT_FILENO);
+                close(apipe[1]);
+                execl("/usr/bin/dbus-daemon", "dbus-daemon",
+                      "--config-file", actCfg.c_str(),
+                      "--nofork", "--nopidfile", "--print-address=1",
+                      nullptr);
+                _exit(127);
+            }
+            close(apipe[1]);
+            ChildGuard actBus{apid};
+
+            std::string actAddr;
+            char abuf[256];
+            ssize_t an = 0;
+            while ((an = read(apipe[0], abuf, sizeof(abuf))) > 0) {
+                actAddr.append(abuf, static_cast<size_t>(an));
+                if (actAddr.find('\n') != std::string::npos) break;
+            }
+            close(apipe[0]);
+            while (!actAddr.empty() && (actAddr.back() == '\n' || actAddr.back() == '\r')) {
+                actAddr.pop_back();
+            }
+            CHECK(!actAddr.empty());
+
+            setenv("DBUS_SESSION_BUS_ADDRESS", actAddr.c_str(), 1);
+            auto res = ecef::probeScreenCastPortal(3000);
+            CHECK(res.available);
         }
     }
 

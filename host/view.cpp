@@ -4023,16 +4023,29 @@ void View::finishWaylandDesktopMediaPermission(const std::string &origin,
                                                uint32_t requestedPermissions,
                                                bool desktopAudio,
                                                CefRefPtr<CefMediaAccessCallback> callback,
-                                               bool portalAvailable)
+                                               ecef::PortalProbeResult probe)
 {
     if (destroying_ || closed_ || !host_ || !browser_) {
         if (callback) callback->Cancel();
         return;
     }
-    if (!portalAvailable) {
+    if (!probe.available) {
+        const std::string hint = ecef::buildScreenCastMissingHint(probe.detail);
         std::fprintf(stderr,
                      "ecef-host: rejecting desktop capture on Wayland: "
-                     "org.freedesktop.portal.ScreenCast unavailable on session D-Bus\n");
+                     "org.freedesktop.portal.ScreenCast unavailable (%s) -- %s\n",
+                     probe.detail.c_str(), hint.c_str());
+        auto ce = CefDictionaryValue::Create();
+        ce->SetString("level", "error");
+        ce->SetString("message", hint + " (" + probe.detail + ")");
+        ce->SetString("source", "ecef-host");
+        ce->SetInt("line", 0);
+        host_->ipc()->sendDict(ECEF_EVT_CONSOLE, id_, 0, ce);
+        auto notice = CefDictionaryValue::Create();
+        notice->SetString("kind", "desktop_media_unavailable");
+        notice->SetString("message", hint);
+        notice->SetString("detail", probe.detail);
+        host_->ipc()->sendDict(ECEF_EVT_UI_REQUEST, id_, 0, notice, ECEF_FLAG_ESSENTIAL);
         if (callback) callback->Cancel();
         return;
     }
@@ -4086,12 +4099,12 @@ bool View::OnRequestMediaAccessPermission(CefRefPtr<CefBrowser> /*browser*/,
                 new FnCefTask([self, origin = std::move(origin),
                                requested_permissions, desktopAudio,
                                callback]() {
-                    const bool portalOk = ecef::isScreenCastPortalAvailable();
+                    ecef::PortalProbeResult probe = ecef::probeScreenCastPortal();
                     postUiTask([self, origin, requested_permissions,
-                                desktopAudio, callback, portalOk]() {
+                                desktopAudio, callback, probe = std::move(probe)]() mutable {
                         self->finishWaylandDesktopMediaPermission(
                             origin, requested_permissions, desktopAudio,
-                            callback, portalOk);
+                            callback, std::move(probe));
                     });
                 }));
             return true;
