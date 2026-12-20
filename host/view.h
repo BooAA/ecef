@@ -144,7 +144,8 @@ public:
     bool isClosed() const { return closed_; }
     double scale() const { return scale_; }
     const std::string &bridgeToken() const { return bridgeToken_; }
-    bool isHoldingFocusForPermission() const { return !pendingFocusPermSerials_.empty(); }
+    bool isHoldingFocusForPermission() const { return !pendingFocusPermSerials_.empty() || holdFocus_; }
+    void setHoldFocus(bool hold);
     bool shouldSuppressBrowserFocusOut(int mode, int detail) const;
     void reassertBrowserFocus();
     bool handleBrowserX11KeyPress(unsigned int keycode, unsigned int x11State);
@@ -644,6 +645,8 @@ private:
     std::unordered_map<uint32_t, PendingMediaPerm> pendingMediaPerms_;
     std::unordered_map<uint32_t, CefRefPtr<CefPermissionPromptCallback>> pendingPerms_;
     std::unordered_set<uint32_t> pendingFocusPermSerials_;
+    bool holdFocus_ = false;
+    uint64_t holdFocusToken_ = 0;
     std::unordered_set<uint32_t> pendingNotifPermSerials_;
     std::unordered_map<uint32_t, CefRefPtr<CefAuthCallback>> pendingAuths_;
     std::unordered_map<uint32_t, CefRefPtr<CefCallback>> pendingCerts_;

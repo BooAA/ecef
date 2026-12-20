@@ -109,17 +109,31 @@ Return non-nil when VIEW-ID was newly initialized."
   (let ((message-log-max nil))
     (message "Hint (C-g to cancel): %s" (plist-get ecef-hints--state :typed))))
 
-(defun ecef-hints--finish ()
+(defun ecef-hints--finish (&optional keep-message)
   "Deactivate the transient keymap and clear `ecef-hints--state'.
+When KEEP-MESSAGE is non-nil, leave the current echo-area message intact.
 Return the previous state plist, or nil."
   (let ((st ecef-hints--state))
     (setq ecef-hints--state nil)
     (when st
-      (let ((message-log-max nil))
-        (message nil))
+      (unless keep-message
+        (let ((message-log-max nil))
+          (message nil)))
+      (when (and (plist-get st :hold-focus)
+                 (buffer-live-p (plist-get st :buffer)))
+        (plist-put st :hold-focus nil)
+        (ignore-errors
+          (ecef--send (plist-get st :id) ecef--cmd-set-focus
+                      (list :hold_focus :false) 0 ecef--flag-essential)))
       (when (functionp (plist-get st :exit))
         (funcall (plist-get st :exit)))
-      (ecef--ewm-sync-intercept-keys))
+      (ecef--ewm-sync-intercept-keys)
+      ;; WHY: `ecef-hints--finish' runs inside the async JS_RESULT filter, not
+      ;; an interactive command, so EWM's post-command hook does not fire to
+      ;; clear its transient-map menu-active latch until we refresh it.
+      (when (and (fboundp 'ecef--ewm-p) (ecef--ewm-p)
+                 (fboundp 'ewm-layout--on-post-command))
+        (ignore-errors (ewm-layout--on-post-command))))
     st))
 
 (defun ecef-hints--on-exit ()
@@ -232,11 +246,22 @@ Optional SESSION identifies the hint session that issued the call."
                      (format " (%s)" err)
                    "")))
        ((plist-get v :done)
+        ;; WHY: Dispatch the hint action (e.g. ECEF_CMD_CLICK) BEFORE
+        ;; releasing `:hold_focus' in `ecef-hints--finish'; FIFO IPC ordering
+        ;; guarantees the click lands before any deferred Wayland blur fires.
         (let ((id (plist-get st :id)))
-          (ecef-hints--finish)
-          (ecef-hints--act (plist-get v :done) v id)))
+          (ecef-hints--act (plist-get v :done) v id)
+          (ecef-hints--finish t)))
        ((and (numberp (plist-get v :n)) (> (plist-get v :n) 0))
         (unless (plist-get st :exit)
+          ;; Hold Chromium focus while the transient keymap is active so EWM's
+          ;; `ewm-layout--reading-key-p' deactivation does not fire window.blur
+          ;; and dismiss blur-sensitive dropdown menus before the hint click.
+          (when (buffer-live-p (plist-get st :buffer))
+            (plist-put st :hold-focus t)
+            (ignore-errors
+              (ecef--send (plist-get st :id) ecef--cmd-set-focus
+                          (list :hold_focus t) 0 ecef--flag-essential)))
           (plist-put st :exit
                      (set-transient-map (plist-get st :map)
                                         #'ecef-hints--keep-p

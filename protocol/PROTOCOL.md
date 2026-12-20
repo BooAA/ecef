@@ -104,7 +104,7 @@ Message type IDs are partitioned into ranges:
 | `102` | `ECEF_CMD_REPARENT` | Yes | `{"parent":12345,"outer":12345}` |
 | `103` | `ECEF_CMD_RESIZE` | No | `{"x":0,"y":0,"w":800,"h":600}` |
 | `104` | `ECEF_CMD_SET_VISIBLE` | No | `{"visible":true}` |
-| `105` | `ECEF_CMD_SET_FOCUS` | No | `{"focused":true}` |
+| `105` | `ECEF_CMD_SET_FOCUS` | No | `{"focused":true,"return_focus":true,"hold_focus":false}` (all fields optional; `"hold_focus"` temporarily suppresses blur during transient keymaps such as link hints) |
 | `110` | `ECEF_CMD_LOAD_URL` | No | `{"url":"https://..."}` |
 | `111` | `ECEF_CMD_NAVIGATE` | No | `{"action":"back"\|"forward"\|"reload"\|"reload_bypass_cache"\|"stop"}` |
 | `112` | `ECEF_CMD_SET_ZOOM` | No | `{"zoom":1.0}` |

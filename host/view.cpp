@@ -812,10 +812,40 @@ void View::finishDeferredHide()
     hideX11ContainerNow();
 }
 
+void View::setHoldFocus(bool hold)
+{
+    if (destroying_ || closed_) return;
+    if (hold) {
+        holdFocus_ = true;
+        const uint64_t tok = ++holdFocusToken_;
+        // WHY: Safety timeout guarantees a focus hold (e.g. during transient
+        // hint keymaps on EWM) can never stick forever if Emacs exits the
+        // session abnormally without sending hold_focus=false.
+        CefRefPtr<View> self(this);
+        postUiDelayedTask(15000, [self, tok]() {
+            if (!self->destroying_ && !self->closed_ &&
+                self->holdFocus_ && self->holdFocusToken_ == tok) {
+                self->setHoldFocus(false);
+            }
+        });
+        return;
+    }
+    const bool wasHeld = holdFocus_;
+    holdFocus_ = false;
+    ++holdFocusToken_;
+    if (wasHeld && !isHoldingFocusForPermission() && !focused_ && browser_) {
+        browser_->GetHost()->SetFocus(false);
+    }
+}
+
 void View::setVisible(bool visible)
 {
     if (destroying_) return;
     lispVisible_ = visible;
+    if (!visible) {
+        holdFocus_ = false;
+        ++holdFocusToken_;
+    }
     if (host_->isWayland()) {
         visible_ = visible;
         if (!visible && isHoldingFocusForPermission() && browser_) {
@@ -3179,6 +3209,8 @@ void View::rejectAllPending()
     pendingPickers_.clear();
     pendingPrintSerials_.clear();
     pendingFocusPermSerials_.clear();
+    holdFocus_ = false;
+    ++holdFocusToken_;
     pendingNotifPermSerials_.clear();
 }
 

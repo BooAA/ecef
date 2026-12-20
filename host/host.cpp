@@ -939,13 +939,20 @@ void Host::handleFrame(const IpcFrame &f)
         v->setVisible(obj->HasKey("visible") && obj->GetBool("visible"));
         break;
     case ECEF_CMD_SET_FOCUS: {
-        bool focused = obj->HasKey("focused") && obj->GetBool("focused");
-        bool returnFocus = !obj->HasKey("return_focus") || obj->GetBool("return_focus");
-        if (debug_) {
-            std::fprintf(stderr, "ecef-host: IPC SET_FOCUS view=%u focused=%d ret=%d ser=%u\n",
-                         f.viewId, focused ? 1 : 0, returnFocus ? 1 : 0, f.serial);
+        const bool hasHold = obj->HasKey("hold_focus");
+        const bool hasFocused = obj->HasKey("focused");
+        if (hasHold) {
+            v->setHoldFocus(obj->GetBool("hold_focus"));
         }
-        v->setFocus(focused, returnFocus, f.serial);
+        if (hasFocused || !hasHold) {
+            bool focused = hasFocused && obj->GetBool("focused");
+            bool returnFocus = !obj->HasKey("return_focus") || obj->GetBool("return_focus");
+            if (debug_) {
+                std::fprintf(stderr, "ecef-host: IPC SET_FOCUS view=%u focused=%d ret=%d ser=%u\n",
+                             f.viewId, focused ? 1 : 0, returnFocus ? 1 : 0, f.serial);
+            }
+            v->setFocus(focused, returnFocus, f.serial);
+        }
         break;
     }
     case ECEF_CMD_LOAD_URL:

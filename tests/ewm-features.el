@@ -898,6 +898,47 @@ Each step is (DELAY . FN) or (wait PRED TIMEOUT FN)."
                            ws ecef--host-ready pid0 pid2 rst2 js-val)))
                 (delete-other-windows))
 
+              ;; 6b. Link hints on blur-sensitive dropdown menu (role="menu"/"menuitem")
+              ;;     Verify hint-focus hold prevents window.blur from closing the menu
+              ;;     before ECEF_CMD_CLICK lands, and EWM restores layout after exit.
+              (let* ((blur-file (expand-file-name "blur-menu.html" out-dir))
+                     (blur-url (concat "file://" blur-file)))
+                (with-temp-file blur-file
+                  (insert "<!doctype html><html><head><meta charset='utf-8'><title>BlurMenu</title></head>"
+                          "<body style='margin:24px;font:16px sans-serif'>"
+                          "<button id='open-menu'>New meeting</button>"
+                          "<div id='menu' role='menu' style='display:none;margin-top:12px;padding:8px;border:1px solid #333'>"
+                          "<button id='mi-instant' role='menuitem'>Start an instant meeting</button>"
+                          "</div>"
+                          "<script>"
+                          "window.__menuBlurs = 0; window.__menuClicked = 0;"
+                          "var m = document.getElementById('menu');"
+                          "document.getElementById('open-menu').addEventListener('click', function(){ m.style.display='block'; });"
+                          "window.addEventListener('blur', function(){ if (m.style.display==='block') { window.__menuBlurs++; m.style.display='none'; } });"
+                          "document.getElementById('mi-instant').addEventListener('click', function(){ window.__menuClicked++; });"
+                          "</script></body></html>"))
+                (let ((t-bm (float-time)))
+                  (with-current-buffer buf (ecef-open blur-url))
+                  (ecef-ewm-feat--wait
+                   (lambda ()
+                     (and (equal (buffer-local-value 'ecef--title buf) "BlurMenu")
+                          (ecef-ewm-feat--find-event ecef--evt-load-state t-bm vid
+                                                    (lambda (d) (equal (plist-get d :state) "succeeded")))))
+                   10.0)
+                  (ecef-ewm-feat--eval-js buf "document.getElementById('open-menu').click(); 1")
+                  (ecef-ewm-feat--wait
+                   (lambda () (equal (ecef-ewm-feat--eval-js buf "getComputedStyle(document.getElementById('menu')).display") "block"))
+                   4.0)
+                  (let* ((res (ecef-ewm-feat--hint-for buf "#mi-instant"))
+                         (clicked (ecef-ewm-feat--wait
+                                   (lambda () (eql (ecef-ewm-feat--eval-js buf "window.__menuClicked") 1))
+                                   5.0))
+                         (blurs (ecef-ewm-feat--eval-js buf "window.__menuBlurs")))
+                    (ecef-ewm-feat--report
+                     "ewm-feat-hints-blur-sensitive-menu"
+                     (and res clicked (eql blurs 0))
+                     (format "ws=%s hint=%S clicked=%S blurs=%S" ws res clicked blurs)))))
+
               ;; 7. Close all views -> verify global hooks & timer removed at 0 views
               (dolist (b (copy-sequence ecef--buffers))
                 (when (buffer-live-p b)

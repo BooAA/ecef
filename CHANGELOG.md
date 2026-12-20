@@ -9,6 +9,7 @@ All notable changes to `ecef` are documented in this file.
 ## [Unreleased]
 
 ### Bug Fixes
+- Added optional `"hold_focus"` to `ECEF_CMD_SET_FOCUS` and a hint-focus hold in `lisp/ecef-hints.el` (plus EWM layout refresh on finish and a Quail composition guard on `ewm-layout--reading-key-p`) so link hints on EWM do not fire `window.blur` and dismiss blur-sensitive dropdown menus before the hint click lands.
 - Deduplicated VA-API runtime log parsing onto `collectVaapiDiagnostics`'s worker thread (`host/diag.cpp`), removing synchronous `TID_UI` log scanning in `host/host.cpp` and the duplicate Lisp log parser in `lisp/ecef.el`.
 - Enabled caret and visual selection mode (`ecef-caret`) inside visible readonly `<textarea>` elements using `selectionStart`/`selectionEnd` and `.value` navigation while preserving normal DOM text preference on pages with overlaid textareas.
 - Fixed EXWM top-level focus and buffer-kill polish: clicking non-editable content while in `char-mode` now exits insert mode back to `line-mode`, and plain `kill-buffer` on a healthy host destroys the view cleanly instead of detaching a leftover ` *ecef-pending*` staging buffer.

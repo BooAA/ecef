@@ -5396,6 +5396,13 @@ EWM frames are PGTK or native Wayland (`pwayl')."
     (ecef--ewm-sync-visibility)
     (ecef--ewm-flush-mode-line buffer)))
 
+(defun ecef--ewm-not-composing (&rest _)
+  "Return non-nil when EWM is not actively composing a Quail input sequence.
+Used as `:before-while' advice on `ewm-layout--reading-key-p' so multi-key
+Emacs Quail input methods (which bind `overriding-terminal-local-map') do
+not trigger surface deactivation and abort `text-input-v3' composition."
+  (not (bound-and-true-p ewm-text-input--composing)))
+
 (defun ecef--ewm-ensure-advice ()
   "Install EWM advice for intercept keys and mode-line flushing once."
   (unless ecef--ewm-advice-installed
@@ -5411,6 +5418,9 @@ EWM frames are PGTK or native Wayland (`pwayl')."
     (when (fboundp 'ewm--handle-intercepted-command)
       (advice-add 'ewm--handle-intercepted-command :after
                   #'ecef--ewm-after-intercepted-command))
+    (when (fboundp 'ewm-layout--reading-key-p)
+      (advice-add 'ewm-layout--reading-key-p :before-while
+                  #'ecef--ewm-not-composing))
     (setq ecef--ewm-advice-installed t)))
 
 (defun ecef--ewm-sync-intercept-keys ()
