@@ -9,6 +9,7 @@ All notable changes to `ecef` are documented in this file.
 ## [Unreleased]
 
 ### Bug Fixes
+- Enabled caret and visual selection mode (`ecef-caret`) inside visible readonly `<textarea>` elements using `selectionStart`/`selectionEnd` and `.value` navigation while preserving normal DOM text preference on pages with overlaid textareas.
 - Fixed EXWM top-level focus and buffer-kill polish: clicking non-editable content while in `char-mode` now exits insert mode back to `line-mode`, and plain `kill-buffer` on a healthy host destroys the view cleanly instead of detaching a leftover ` *ecef-pending*` staging buffer.
 - Improved Wayland `org.freedesktop.portal.ScreenCast` unavailability diagnostics (`host/desktop_portal.h`): logged the exact failing probe stage and `GError` message, showed a one-time user-facing Emacs message and `*ecef-console*` error with an actionable GNOME restart hint (while preserving fail-closed semantics), and added passive portal backend/unit-state diagnostics and Wayland/D-Bus session environment status to `M-x ecef-bug-report`.
 - Added optional `"permission"` key to `ECEF_CMD_CLEAR_PERMISSIONS` so `ecef-site-settings-revoke` revokes only the selected `(origin . permission)` in CEF without wiping other permissions granted to the same origin.

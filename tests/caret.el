@@ -161,6 +161,51 @@
                             (null ecef-caret--state)
                             (equal (ecef-test-js vid caret-el-js 1) 0))
                        4)
-       (format "kill=%S state=%S" (car kill-ring) ecef-caret--state)))))
+       (format "kill=%S state=%S" (car kill-ring) ecef-caret--state))
+
+      ;; 3. Readonly <textarea> caret & visual-line yank.
+      (let* ((ro-file (expand-file-name "ro-textarea.html" ecef-test-out-dir))
+             (ro-url (concat "file://" ro-file)))
+        (with-temp-file ro-file
+          (insert "<!doctype html><html><body style='margin:24px'>"
+                  "<textarea id='ro' readonly style='width:480px;height:140px;font:18px/1.5 monospace'>"
+                  "alpha beta gamma\nsecond line here</textarea>"
+                  "</body></html>"))
+        (let ((t1 (float-time)))
+          (with-current-buffer buf (ecef-open ro-url))
+          (ecef-test-await
+           (ecef-test-find-event ecef--evt-load-state t1 vid
+                                (lambda (d) (equal (plist-get d :state) "succeeded")))
+           10)
+          (ecef-test-await (ecef-test-js vid "Boolean(document.getElementById('ro'))" 0) 5)
+          ;; 3a. Enter caret mode, visual-word yank "alpha"
+          (setq kill-ring nil)
+          (ecef-test-xdotool "key" "--delay" "15" "v")
+          (let ((entered (ecef-test-await
+                          (and ecef-caret--state
+                               (not (plist-get ecef-caret--state :starting))
+                               (equal (buffer-local-value 'ecef--caret-lighter buf) " [caret]")
+                               (equal (ecef-test-js vid caret-el-js 1) 1))
+                          4)))
+            (ecef-test-report "caret-readonly-textarea-enter" (not (null entered))
+                             (format "entered=%S lighter=%S" entered
+                                     (buffer-local-value 'ecef--caret-lighter buf)))
+            (when entered
+              (ecef-test-xdotool "key" "--delay" "15" "v" "w" "y")
+              (ecef-test-report
+               "caret-readonly-textarea-word-yank"
+               (ecef-test-await (and (equal (car kill-ring) "alpha")
+                                    (null ecef-caret--state))
+                               4)
+               (format "kill=%S" (car kill-ring)))
+              ;; 3b. Visual-line yank full first line
+              (setq kill-ring nil)
+              (ecef-test-xdotool "key" "--delay" "15" "v" "V" "y")
+              (ecef-test-report
+               "caret-readonly-textarea-line-yank"
+               (ecef-test-await (and (equal (car kill-ring) "alpha beta gamma")
+                                    (null ecef-caret--state))
+                               4)
+               (format "kill=%S" (car kill-ring))))))))))
 
 ;;; caret.el ends here

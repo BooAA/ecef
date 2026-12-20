@@ -42,7 +42,88 @@
   'use strict';
   if (window.__ecefCaret) return;
   var curWin = window, curDoc = document, active = false, mode = 'caret', el = null, anchorLine = null;
+  var curTa = null, taAnchor = 0, taFocus = 0, taLineStart = 0, taLineEnd = 0;
   var SKIP = /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|TEXTAREA|OPTION)$/;
+  function isReadonlyTa(node, win) {
+    if (!node || node.tagName !== 'TEXTAREA') return false;
+    if (!(node.readOnly || node.getAttribute('aria-readonly') === 'true')) return false;
+    if (!node.value || !node.value.length) return false;
+    var cs = win.getComputedStyle(node), r = node.getBoundingClientRect();
+    return cs.display !== 'none' && cs.visibility !== 'hidden' && cs.opacity !== '0' &&
+      r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < win.innerHeight && r.right > 0 && r.left < win.innerWidth;
+  }
+  function findReadonlyTa(win, doc) {
+    if (isReadonlyTa(doc.activeElement, win)) return doc.activeElement;
+    var tas = doc.querySelectorAll('textarea'), cx = win.innerWidth / 2, cy = win.innerHeight / 2;
+    var best = null, bestD = Infinity;
+    for (var i = 0; i < tas.length; i++) {
+      if (!isReadonlyTa(tas[i], win)) continue;
+      var r = tas[i].getBoundingClientRect();
+      var dx = Math.max(r.left - cx, 0, cx - r.right), dy = Math.max(r.top - cy, 0, cy - r.bottom);
+      if (dx * dx + dy * dy < bestD) { bestD = dx * dx + dy * dy; best = tas[i]; }
+    }
+    return best;
+  }
+  function taLineBounds(val, idx) {
+    var s = idx > 0 ? val.lastIndexOf('\\n', idx - 1) : -1;
+    s = s < 0 ? 0 : s + 1;
+    var e = val.indexOf('\\n', idx);
+    if (e < 0) e = val.length;
+    return [s, e];
+  }
+  function taStep(val, idx, dir, gran) {
+    var fwd = dir === 'forward', len = val.length;
+    if (gran === 'character') return Math.max(0, Math.min(len, idx + (fwd ? 1 : -1)));
+    if (gran === 'lineboundary') { var lb = taLineBounds(val, idx); return fwd ? lb[1] : lb[0]; }
+    if (gran === 'word') {
+      var i = idx;
+      if (fwd) {
+        while (i < len && /\\s/.test(val[i])) i++;
+        if (i < len && /\\w/.test(val[i])) { while (i < len && /\\w/.test(val[i])) i++; }
+        else if (i < len) { while (i < len && !/\\s/.test(val[i]) && !/\\w/.test(val[i])) i++; }
+      } else {
+        while (i > 0 && /\\s/.test(val[i - 1])) i--;
+        if (i > 0 && /\\w/.test(val[i - 1])) { while (i > 0 && /\\w/.test(val[i - 1])) i--; }
+        else if (i > 0) { while (i > 0 && !/\\s/.test(val[i - 1]) && !/\\w/.test(val[i - 1])) i--; }
+      }
+      return i;
+    }
+    if (gran === 'line') {
+      var cur = taLineBounds(val, idx), col = idx - cur[0];
+      if (fwd) {
+        if (cur[1] >= len) return len;
+        var nxt = taLineBounds(val, cur[1] + 1);
+        return Math.min(nxt[0] + col, nxt[1]);
+      }
+      if (cur[0] <= 0) return 0;
+      var prv = taLineBounds(val, cur[0] - 1);
+      return Math.min(prv[0] + col, prv[1]);
+    }
+    return idx;
+  }
+  function taSync() {
+    if (!curTa) return;
+    var s = Math.min(taAnchor, taFocus), e = Math.max(taAnchor, taFocus);
+    try {
+      curTa.focus({preventScroll: true});
+      curTa.setSelectionRange(s, e, taFocus >= taAnchor ? 'forward' : 'backward');
+    } catch (err) {}
+  }
+  function taRect() {
+    if (!curTa) return null;
+    var r = curTa.getBoundingClientRect(), cs = curWin.getComputedStyle(curTa);
+    var fs = parseFloat(cs.fontSize) || 14;
+    var lh = parseFloat(cs.lineHeight) || Math.round(fs * 1.4);
+    var pl = parseFloat(cs.paddingLeft) || 0, pt = parseFloat(cs.paddingTop) || 0;
+    var pre = curTa.value.slice(0, taFocus), nl = pre.lastIndexOf('\\n');
+    var row = (pre.match(/\\n/g) || []).length;
+    var col = nl < 0 ? pre.length : pre.length - nl - 1;
+    var left = r.left + curTa.clientLeft + pl + col * (fs * 0.6) - curTa.scrollLeft;
+    var top = r.top + curTa.clientTop + pt + row * lh - curTa.scrollTop;
+    left = Math.max(r.left, Math.min(r.right - 2, left));
+    top = Math.max(r.top, Math.min(r.bottom - lh, top));
+    return {left: left, top: top, bottom: top + lh, height: lh};
+  }
   function firstVisible(win, doc) {
     var root = doc.body || doc.documentElement; if (!root) return null;
     var w = doc.createTreeWalker(root, 4), cx = win.innerWidth / 2, cy = win.innerHeight / 2;
@@ -112,7 +193,7 @@
   }
   function updateCaret() {
     if (!active) return;
-    var r = focusRect(curWin.getSelection(), curWin, curDoc); if (!r) { if (el) el.style.display = 'none'; return; }
+    var r = curTa ? taRect() : focusRect(curWin.getSelection(), curWin, curDoc); if (!r) { if (el) el.style.display = 'none'; return; }
     var off = frameOffset(curWin);
     if (!el || !el.isConnected) {
       el = document.createElement('div'); el.setAttribute('data-ecef-caret', '1');
@@ -123,6 +204,7 @@
       height: Math.max(14, Math.round(r.height)) + 'px', background: mode === 'caret' ? '#e53935' : '#1e88e5'});
   }
   function scrollIntoView() {
+    if (curTa) return;
     var sel = curWin.getSelection(), r = focusRect(sel, curWin, curDoc); if (!r) return;
     var pad = Math.min(60, Math.round(curWin.innerHeight * 0.15));
     var dy = r.top < pad ? r.top - pad : r.bottom > curWin.innerHeight - pad ? r.bottom - (curWin.innerHeight - pad) : 0;
@@ -154,21 +236,34 @@
   }
   function start() {
     detachListeners();
-    curWin = window; curDoc = document; anchorLine = null;
-    var sel = curWin.getSelection();
-    if (sel.rangeCount > 0 && !sel.isCollapsed) { mode = 'visual'; } else {
-      var fSel = findFrame(window, document, true);
-      if (fSel) { curWin = fSel.win; curDoc = fSel.doc; mode = 'visual'; } else {
-        mode = 'caret';
-        var r = sel.rangeCount > 0 && sel.focusNode ? focusRect(sel, curWin, curDoc) : null;
-        if (!(r && r.bottom > 0 && r.top < curWin.innerHeight && r.left >= 0 && r.left < curWin.innerWidth)) {
-          var pos = firstVisible(curWin, curDoc);
-          if (!pos) {
-            var fPos = findFrame(window, document, false);
-            if (!fPos) return {ok: false};
-            curWin = fPos.win; curDoc = fPos.doc; sel = curWin.getSelection(); pos = fPos.pos;
+    curWin = window; curDoc = document; anchorLine = null; curTa = null;
+    if (isReadonlyTa(curDoc.activeElement, curWin)) {
+      curTa = curDoc.activeElement;
+      taAnchor = curTa.selectionStart || 0;
+      taFocus = curTa.selectionEnd || 0;
+      mode = taAnchor !== taFocus ? 'visual' : 'caret';
+      taSync();
+    } else {
+      var sel = curWin.getSelection();
+      if (sel.rangeCount > 0 && !sel.isCollapsed) { mode = 'visual'; } else {
+        var fSel = findFrame(window, document, true);
+        if (fSel) { curWin = fSel.win; curDoc = fSel.doc; mode = 'visual'; } else {
+          mode = 'caret';
+          var r = sel.rangeCount > 0 && sel.focusNode ? focusRect(sel, curWin, curDoc) : null;
+          if (!(r && r.bottom > 0 && r.top < curWin.innerHeight && r.left >= 0 && r.left < curWin.innerWidth)) {
+            var pos = firstVisible(curWin, curDoc);
+            if (!pos) {
+              var fPos = findFrame(window, document, false);
+              if (fPos) {
+                curWin = fPos.win; curDoc = fPos.doc; sel = curWin.getSelection(); pos = fPos.pos;
+              } else {
+                var roTa = findReadonlyTa(curWin, curDoc);
+                if (!roTa) return {ok: false};
+                curTa = roTa; taAnchor = 0; taFocus = 0; taSync();
+              }
+            }
+            if (!curTa && pos) sel.collapse(pos[0], pos[1]);
           }
-          sel.collapse(pos[0], pos[1]);
         }
       }
     }
@@ -180,7 +275,18 @@
     scrollIntoView(); updateCaret(); return {ok: true, mode: mode};
   }
   function move(dir, gran) {
-    var sel = curWin.getSelection(); if (!active || !sel || !sel.rangeCount) return false;
+    if (!active) return false;
+    if (curTa) {
+      taFocus = taStep(curTa.value, taFocus, dir, gran);
+      if (mode === 'caret') { taAnchor = taFocus; }
+      else if (mode === 'line') {
+        var lb = taLineBounds(curTa.value, taFocus);
+        if (taFocus >= taLineStart) { taAnchor = taLineStart; taFocus = lb[1]; }
+        else { taAnchor = taLineEnd; taFocus = lb[0]; }
+      }
+      taSync(); updateCaret(); return true;
+    }
+    var sel = curWin.getSelection(); if (!sel || !sel.rangeCount) return false;
     if (mode === 'line' && anchorLine) {
       sel.modify('extend', dir, gran);
       var fn = sel.focusNode, fo = sel.focusOffset, fwd = cmpPoint(fn, fo, anchorLine.sn, anchorLine.so) >= 0;
@@ -191,6 +297,18 @@
   }
   function toggle(target) {
     if (!active) return mode;
+    if (curTa) {
+      if (target === 'line' && mode !== 'line') {
+        mode = 'line';
+        var lb = taLineBounds(curTa.value, taFocus);
+        taLineStart = lb[0]; taLineEnd = lb[1]; taAnchor = lb[0]; taFocus = lb[1];
+      } else if (target === 'visual' && mode === 'caret') {
+        mode = 'visual'; taAnchor = taFocus;
+      } else {
+        mode = 'caret'; taAnchor = taFocus;
+      }
+      taSync(); updateCaret(); return mode;
+    }
     var sel = curWin.getSelection();
     if (target === 'line' && mode !== 'line') {
       mode = 'line'; if (sel && sel.rangeCount && sel.focusNode) anchorLine = captureLine(sel, sel.focusNode, sel.focusOffset);
@@ -199,7 +317,14 @@
     scrollIntoView(); updateCaret(); return mode;
   }
   function swap() {
-    var sel = curWin.getSelection(); if (!active || !sel || !sel.rangeCount || sel.isCollapsed) return false;
+    if (!active) return false;
+    if (curTa) {
+      if (taAnchor === taFocus) return false;
+      var tmp = taAnchor; taAnchor = taFocus; taFocus = tmp;
+      if (mode === 'line') { var lb = taLineBounds(curTa.value, taAnchor); taLineStart = lb[0]; taLineEnd = lb[1]; }
+      taSync(); updateCaret(); return true;
+    }
+    var sel = curWin.getSelection(); if (!sel || !sel.rangeCount || sel.isCollapsed) return false;
     sel.setBaseAndExtent(sel.focusNode, sel.focusOffset, sel.anchorNode, sel.anchorOffset);
     if (mode === 'line') {
       var curAn = sel.anchorNode, curAo = sel.anchorOffset, curFn = sel.focusNode, curFo = sel.focusOffset;
@@ -211,11 +336,24 @@
     active = false; mode = 'caret'; anchorLine = null;
     detachListeners();
     if (el) { el.remove(); el = null; }
-    if (clearSel) { try { var sel = curWin.getSelection(); if (sel) sel.removeAllRanges(); } catch (e) {} }
+    if (curTa) {
+      if (clearSel) { try { curTa.setSelectionRange(taFocus, taFocus); } catch (e) {} }
+      curTa = null;
+    } else if (clearSel) {
+      try { var sel = curWin.getSelection(); if (sel) sel.removeAllRanges(); } catch (e) {}
+    }
     curWin = window; curDoc = document;
     return true;
   }
-  function yank() { var sel = curWin.getSelection(), t = sel ? sel.toString() : ''; if (!t && sel && sel.rangeCount > 0) { try { t = sel.getRangeAt(0).toString(); } catch (e) {} } stop(true); return t; }
+  function yank() {
+    if (curTa) {
+      var s = Math.min(taAnchor, taFocus), e = Math.max(taAnchor, taFocus);
+      var txt = curTa.value.slice(s, e);
+      stop(true);
+      return txt;
+    }
+    var sel = curWin.getSelection(), t = sel ? sel.toString() : ''; if (!t && sel && sel.rangeCount > 0) { try { t = sel.getRangeAt(0).toString(); } catch (e) {} } stop(true); return t;
+  }
   window.__ecefCaret = Object.freeze({start: start, move: move, toggle: toggle, swap: swap, stop: stop, yank: yank});
 })();
 "
