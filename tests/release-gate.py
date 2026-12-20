@@ -3121,6 +3121,26 @@ def _median(vals: list[float]) -> float:
     return s[k // 2] if k % 2 else (s[k // 2 - 1] + s[k // 2]) / 2.0
 
 
+def _theil_sen_slope(vals: list[float]) -> float:
+    """Return the Theil-Sen median pairwise slope of vals per sample.
+
+    WHY: Ordinary least squares on the soak tail has a 0% breakdown point, so a
+    single transient V8/GC allocation spike at the final sample (highest
+    leverage point) can fail the 5% tail check even when memory is flat.
+    Theil-Sen has a ~29.3% breakdown point while preserving exact sensitivity
+    to sustained linear, staircase, and late-starting leaks.
+    """
+    m = len(vals)
+    if m < 2:
+        return 0.0
+    slopes = [
+        (vals[j] - vals[i]) / (j - i)
+        for i in range(m - 1)
+        for j in range(i + 1, m)
+    ]
+    return _median(slopes)
+
+
 def plateau_growth(warm: list[float], steady: list[float], max_pct: float, min_abs: float) -> dict:
     n = len(steady)
     q = max(1, n // 4)
@@ -3128,7 +3148,7 @@ def plateau_growth(warm: list[float], steady: list[float], max_pct: float, min_a
     ref = max(_median(early[max(0, i - 1):i + 2]) for i in range(len(early)))
     final = _median(steady[n - q:])
     tail = steady[n // 2:]
-    tail_delta = _fit_slope(tail) * (n - 1) if len(tail) >= 2 else 0.0
+    tail_delta = _theil_sen_slope(tail) * (n - 1) if len(tail) >= 2 else 0.0
     growth = final - ref
     limit_abs = max(min_abs, (max_pct / 100.0) * max(ref, 1.0))
     return {"ref": ref, "final": final, "growth": growth, "tail_delta": tail_delta,

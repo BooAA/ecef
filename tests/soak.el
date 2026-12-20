@@ -487,8 +487,23 @@ print(json.dumps({'method': 'xwininfo', 'x_res': wins, 'x_pixmap_kb': 0}))
        (format "fit=%.1f->%.1f delta=%+.1f (%+.2f%%) limit=<=+%.1f (n=%d)"
                y0 y1 delta pct limit-abs n)))))
 
+(defun ecef-soak--theil-sen-slope (vals)
+  "Return the Theil-Sen median pairwise slope of VALS per sample.
+Robust to transient V8/GC spikes at the final sample while keeping
+full sensitivity to sustained leaks (mirrors release-gate.py)."
+  (let* ((v (vconcat (mapcar #'float vals)))
+         (n (length v))
+         (slopes nil))
+    (if (< n 2)
+        0.0
+      (dotimes (i (1- n))
+        (let ((yi (aref v i)))
+          (cl-loop for j from (1+ i) below n do
+                   (push (/ (- (aref v j) yi) (float (- j i))) slopes))))
+      (ecef-soak--median slopes))))
+
 (defun ecef-soak--plateau-growth (warm steady max-pct min-abs)
-  "Return growth of a memory curve as a plist, robust to allocator dips."
+  "Return memory curve growth as a plist, robust to allocator dips and end spikes."
   (let* ((n (length steady))
          (q (max 1 (/ n 4)))
          (early (vconcat warm (seq-take steady q)))
@@ -500,7 +515,7 @@ print(json.dumps({'method': 'xwininfo', 'x_res': wins, 'x_pixmap_kb': 0}))
          (final (ecef-soak--median (seq-drop steady (- n q))))
          (tail (seq-drop steady (/ n 2)))
          (tail-delta (if (>= (length tail) 2)
-                         (* (ecef-soak--fit-slope tail) (float (1- n)))
+                         (* (ecef-soak--theil-sen-slope tail) (float (1- n)))
                        0.0))
          (growth (- final ref))
          (limit (max (float min-abs) (* (/ max-pct 100.0) (max ref 1.0)))))

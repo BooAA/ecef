@@ -156,6 +156,12 @@ def _memory_curves():
         ("staircase-leak", flat_warm, [500000 + 12000 * (i // 17) + w(i) for i in range(68)], False),
         ("leak-starting-late", flat_warm,
          [500000 + w(i) for i in range(40)] + [500000 + 1500 * i + w(i) for i in range(28)], False),
+        ("final-sample-gc-spike", flat_warm,
+         [500000 + w(i) for i in range(67)] + [580000], True),
+        ("two-sample-end-gc-spike", flat_warm,
+         [500000 + w(i) for i in range(66)] + [560000, 580000], True),
+        ("sustained-late-tail-leak", flat_warm,
+         [500000 + w(i) for i in range(50)] + [500000 + 2500 * (i + 1) + w(i) for i in range(18)], False),
     ]
 
 
@@ -172,6 +178,16 @@ class SoakPlateauGrowth(unittest.TestCase):
         _, warm, steady, _ = _memory_curves()[1]
         delta = rg._fit_slope(steady) * (len(steady) - 1)
         self.assertGreater(delta, 0.05 * steady[0])
+
+    def test_old_ols_tail_failed_final_sample_gc_spike(self):
+        spike = next(c for c in _memory_curves() if c[0] == "final-sample-gc-spike")
+        _, warm, steady, _ = spike
+        tail = steady[len(steady) // 2:]
+        ols_tail_delta = rg._fit_slope(tail) * (len(steady) - 1)
+        self.assertGreater(ols_tail_delta, 0.05 * steady[0])
+        g = rg.plateau_growth(warm, steady, rg.SOAK_MAX_GROWTH_PCT, 8192)
+        self.assertTrue(g["ok"], g)
+        self.assertLess(abs(g["tail_delta"]), 1000.0, g)
 
     def test_evaluate_resource_growth_uses_it_for_memory(self):
         _, warm, steady, _ = _memory_curves()[1]
