@@ -239,11 +239,16 @@ pid_t findEcefRendererHostPid(pid_t hostPid, int nsPid, const std::string &pidNs
 
 class WaylandWindowDelegate : public CefWindowDelegate {
 public:
-    WaylandWindowDelegate(CefRefPtr<View> view, CefRefPtr<CefBrowserView> bv, int w, int h)
-        : view_(std::move(view)), browserView_(std::move(bv)), w_(w), h_(h) {}
+    WaylandWindowDelegate(CefRefPtr<View> view,
+                          CefRefPtr<CefBrowserView> bv,
+                          int w,
+                          int h,
+                          cef_runtime_style_t runtimeStyle = CEF_RUNTIME_STYLE_ALLOY)
+        : view_(std::move(view)), browserView_(std::move(bv)),
+          w_(w), h_(h), runtimeStyle_(runtimeStyle) {}
 
     cef_runtime_style_t GetWindowRuntimeStyle() override {
-        return CEF_RUNTIME_STYLE_ALLOY;
+        return runtimeStyle_;
     }
 
     bool IsFrameless(CefRefPtr<CefWindow> /*window*/) override {
@@ -300,6 +305,7 @@ private:
     CefRefPtr<CefBrowserView> browserView_;
     int w_ = 800;
     int h_ = 600;
+    cef_runtime_style_t runtimeStyle_ = CEF_RUNTIME_STYLE_ALLOY;
     IMPLEMENT_REFCOUNTING(WaylandWindowDelegate);
 };
 
@@ -322,8 +328,12 @@ public:
     {
         if (is_devtools) {
             // WHY: CEF's browser_view_impl.cc CHECKs that DevTools popups do
-            // not request Alloy style; only Chrome style is supported.
-            return new WaylandBrowserViewDelegate(nullptr, CEF_RUNTIME_STYLE_CHROME);
+            // not request Alloy style; only Chrome style is supported.  Attach
+            // our paired View so OnPopupBrowserViewCreated wraps DevTools in a
+            // Chrome-style WaylandWindowDelegate (Emacs buffer in EWM).
+            CefRefPtr<View> pending = owner_ ? owner_->takePendingDevToolsView() : nullptr;
+            CefRefPtr<View> dtView = client ? static_cast<View *>(client.get()) : pending;
+            return new WaylandBrowserViewDelegate(dtView, CEF_RUNTIME_STYLE_CHROME);
         }
         CefRefPtr<View> popupView = static_cast<View *>(client.get());
         return new WaylandBrowserViewDelegate(popupView, CEF_RUNTIME_STYLE_ALLOY);
@@ -333,24 +343,21 @@ public:
                                    CefRefPtr<CefBrowserView> popup_browser_view,
                                    bool is_devtools) override
     {
-        if (is_devtools) {
-            // WHY: Per cef_browser_view_delegate.h, returning false lets CEF
-            // create a default Chrome-style CefWindow for DevTools rather than
-            // wrapping it in our Alloy-style WaylandWindowDelegate (which
-            // cannot host a Chrome BrowserView and must not bind DevTools'
-            // window lifecycle to the opener View).
-            return false;
-        }
         CefRefPtr<View> popupView;
         if (popup_browser_view && popup_browser_view->GetBrowser() &&
             popup_browser_view->GetBrowser()->GetHost()) {
             CefRefPtr<CefClient> c = popup_browser_view->GetBrowser()->GetHost()->GetClient();
             if (c) popupView = static_cast<View *>(c.get());
         }
+        if (!popupView && is_devtools && owner_) {
+            popupView = owner_->takePendingDevToolsView();
+        }
         if (!popupView) popupView = owner_;
         if (!popupView) return false;
+        const cef_runtime_style_t style =
+            is_devtools ? CEF_RUNTIME_STYLE_CHROME : CEF_RUNTIME_STYLE_ALLOY;
         CefRefPtr<CefWindowDelegate> winDel =
-            new WaylandWindowDelegate(popupView, popup_browser_view, 800, 600);
+            new WaylandWindowDelegate(popupView, popup_browser_view, 800, 600, style);
         CefWindow::CreateTopLevelWindow(winDel);
         return true;
     }
@@ -842,13 +849,14 @@ void View::setVisible(bool visible)
 {
     if (destroying_) return;
     lispVisible_ = visible;
+    const bool wasHolding = isHoldingFocusForPermission();
     if (!visible) {
         holdFocus_ = false;
         ++holdFocusToken_;
     }
     if (host_->isWayland()) {
         visible_ = visible;
-        if (!visible && isHoldingFocusForPermission() && browser_) {
+        if (!visible && wasHolding && browser_) {
             browser_->GetHost()->SetFocus(false);
         }
         if (!visible && pendingBlur_) {
@@ -1321,11 +1329,18 @@ void View::toggleDevTools(const std::string &action, int x, int y)
     if (!host_ || host_->isWayland()) {
         CefWindowInfo windowInfo;
         // WHY: CEF requires Chrome runtime style for DevTools popups
-        // (browser_view_impl.cc CHECKs against Alloy style).  On Wayland Views
-        // ShowDevTools ignores windowInfo and uses GetBrowserRuntimeStyle(),
-        // but setting CHROME here keeps every ShowDevTools path consistent.
+        // (browser_view_impl.cc CHECKs against Alloy style).  Pair a new View
+        // with disposition "devtools" so EWM manages DevTools as an Emacs
+        // *ecef-devtools* buffer via a Chrome-style WaylandWindowDelegate.
         windowInfo.runtime_style = CEF_RUNTIME_STYLE_CHROME;
-        host->ShowDevTools(windowInfo, nullptr, CefBrowserSettings{}, inspectAt);
+        CefRefPtr<View> dtView = (!hasDt && host_)
+            ? host_->createPopupView(id_, "devtools://devtools/bundled/inspector.html", "devtools")
+            : nullptr;
+        if (dtView) {
+            dtView->markBrowserCreating();
+            pendingDevToolsView_ = dtView;
+        }
+        host->ShowDevTools(windowInfo, dtView, CefBrowserSettings{}, inspectAt);
         return;
     }
     CefRefPtr<View> dtView = host_->createPopupView(
@@ -3211,6 +3226,7 @@ void View::rejectAllPending()
     pendingFocusPermSerials_.clear();
     holdFocus_ = false;
     ++holdFocusToken_;
+    pendingDevToolsView_ = nullptr;
     pendingNotifPermSerials_.clear();
 }
 

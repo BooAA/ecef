@@ -145,6 +145,11 @@ public:
     double scale() const { return scale_; }
     const std::string &bridgeToken() const { return bridgeToken_; }
     bool isHoldingFocusForPermission() const { return !pendingFocusPermSerials_.empty() || holdFocus_; }
+    CefRefPtr<View> takePendingDevToolsView() {
+        CefRefPtr<View> v = std::move(pendingDevToolsView_);
+        pendingDevToolsView_ = nullptr;
+        return v;
+    }
     void setHoldFocus(bool hold);
     bool shouldSuppressBrowserFocusOut(int mode, int detail) const;
     void reassertBrowserFocus();
@@ -647,6 +652,7 @@ private:
     std::unordered_set<uint32_t> pendingFocusPermSerials_;
     bool holdFocus_ = false;
     uint64_t holdFocusToken_ = 0;
+    CefRefPtr<View> pendingDevToolsView_;
     std::unordered_set<uint32_t> pendingNotifPermSerials_;
     std::unordered_map<uint32_t, CefRefPtr<CefAuthCallback>> pendingAuths_;
     std::unordered_map<uint32_t, CefRefPtr<CefCallback>> pendingCerts_;

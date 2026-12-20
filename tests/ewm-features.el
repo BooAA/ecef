@@ -868,18 +868,26 @@ Each step is (DELAY . FN) or (wait PRED TIMEOUT FN)."
                      (pid0 (plist-get st0 :host-pid))
                      (rst0 (or (plist-get st0 :restarts) 0)))
                 (with-current-buffer buf (ecef-devtools))
-                (ecef-ewm-feat--pump 1.5)
-                (let* ((st1 (and (fboundp 'ecef-module-stats) (ecef-module-stats)))
+                (let* ((dt-buf (ecef-ewm-feat--wait
+                                (lambda ()
+                                  (seq-find (lambda (b)
+                                              (and (buffer-live-p b)
+                                                   (string-prefix-p "*ecef-devtools*" (buffer-name b))))
+                                            (buffer-list)))
+                                6.0))
+                       (st1 (and (fboundp 'ecef-module-stats) (ecef-module-stats)))
                        (pid1 (plist-get st1 :host-pid))
                        (rst1 (or (plist-get st1 :restarts) 0)))
                   (ecef-ewm-feat--report
                    "ewm-feat-devtools-open-no-crash"
                    (and ecef--host-ready
+                        (buffer-live-p dt-buf)
                         (integerp pid0) (> pid0 0)
                         (eql pid1 pid0)
                         (= rst0 0) (= rst1 0))
-                   (format "ws=%s ready=%S pid=%S->%S restarts=%d->%d"
-                           ws ecef--host-ready pid0 pid1 rst0 rst1)))
+                   (format "ws=%s ready=%S dt-buf=%S pid=%S->%S restarts=%d->%d"
+                           ws ecef--host-ready (and (buffer-live-p dt-buf) (buffer-name dt-buf))
+                           pid0 pid1 rst0 rst1)))
                 (when (buffer-live-p buf)
                   (with-current-buffer buf (ecef-devtools)))
                 (ecef-ewm-feat--pump 0.6)
