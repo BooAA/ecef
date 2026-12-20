@@ -191,6 +191,7 @@
 (ert-deftest ecef-test-info-hw-decode-without-diag-uses-hello-info ()
   "Test `ecef-info' falls back cleanly to `ecef--hello-info' when `ecef--last-diag' is nil."
   (let ((ecef--host-ready t)
+        (ecef--pipe-process nil)
         (ecef--last-diag nil)
         (ecef--hello-info '(:backend "cef" :platform "xcb" :hw_accel t
                                      :vaapi_requested t :pipewire t))
@@ -198,6 +199,45 @@
         (ecef-hardware-video-decode 'auto))
     (should-not (fboundp 'ecef--hw-decode-status-from-log))
     (should (string-match-p "Hardware video decode: enabled\\'" (ecef-info)))))
+
+(ert-deftest ecef-test-info-refreshes-live-diag-all-four-paths ()
+  "Test `ecef-info' requests `ECEF_CMD_DIAG' when host is live and formats all 4 paths."
+  (dolist (case
+           '(("hw + 0x100000000000009 (DRI3 1.2)" "0x100000000000009" nil
+              "Hardware video decode: enabled (hw \\+ 0x100000000000009 (DRI3 1\\.2), modifier 0x100000000000009)")
+             ("hw + LINEAR (dri3-modifier-import failed: forced test failure)" "0x0" nil
+              "Hardware video decode: enabled (hw \\+ LINEAR (dri3-modifier-import failed: forced test failure), modifier 0x0)")
+             ("hw + implicit" "0xffffffffffffff" nil
+              "Hardware video decode: enabled (hw \\+ implicit, modifier 0xffffffffffffff)")
+             ("sw-fallback" "0x100000000000009" "hw decode disabled: non-linear modifier 0x100000000000009"
+              "Hardware video decode: disabled (sw-fallback; hw decode disabled: non-linear modifier 0x100000000000009)")))
+    (let* ((path (nth 0 case))
+           (mod (nth 1 case))
+           (dis (nth 2 case))
+           (expect (nth 3 case))
+           (ecef--host-ready t)
+           (ecef--pipe-process 'fake-pipe)
+           (ecef--last-diag nil)
+           (ecef--diag-callbacks (make-hash-table :test 'eql))
+           (ecef--hello-info '(:backend "cef" :platform "x11" :hw_accel t
+                                        :vaapi_requested t :pipewire t))
+           (ecef--views (make-hash-table :test 'eql))
+           (ecef-hardware-video-decode 'auto)
+           (requested 0))
+      (cl-letf (((symbol-function 'process-live-p) (lambda (_p) t))
+                ((symbol-function 'ecef-module-send) #'ignore)
+                ((symbol-function 'accept-process-output) (lambda (&rest _) nil))
+                ((symbol-function 'ecef--request-diag)
+                 (lambda (cb &optional _vid _shot)
+                   (setq requested (1+ requested))
+                   (let* ((va (list :decode_path path :vpp_modifier mod))
+                          (va (if dis (plist-put va :hw_decode_disabled_reason dis) va))
+                          (d (list :vaapi va)))
+                     (setq ecef--last-diag d)
+                     (funcall cb d)))))
+        (let ((info (ecef-info)))
+          (should (= requested 1))
+          (should (string-match-p expect info)))))))
 
 (ert-deftest ecef-test-wayland-flag-controls-implicit-vaapi-layout ()
   "Verify `--wayland' is passed iff running under EWM (`pwayl'/`pgtk').

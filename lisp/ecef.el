@@ -4469,9 +4469,22 @@ With prefix argument INSERT, insert the version string at point."
      (t
       "Hardware video decode: enabled"))))
 
+(defun ecef--refresh-diag-sync (&optional timeout)
+  "Request a fresh `ECEF_EVT_DIAG' from the live host, waiting up to TIMEOUT s."
+  (when (and ecef--host-ready
+             (process-live-p ecef--pipe-process)
+             (fboundp 'ecef-module-send))
+    (let ((done nil)
+          (deadline (+ (float-time) (or timeout 0.5))))
+      (ignore-errors
+        (ecef--request-diag (lambda (_d) (setq done t)))
+        (while (and (not done) (< (float-time) deadline))
+          (accept-process-output ecef--pipe-process 0.05))))))
+
 (defun ecef-info ()
   "Display GPU pipeline, host, module statistics, and current view info."
   (interactive)
+  (ecef--refresh-diag-sync 0.5)
   (let* ((st (and (fboundp 'ecef-module-stats) (ignore-errors (ecef-module-stats))))
          (hi ecef--hello-info)
          (diag ecef--last-diag)
