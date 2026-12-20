@@ -272,8 +272,12 @@ window.pauseVideo = function() {
 
 (defun ecef-test-hr--get-count (port tag)
   "Fetch HTTP /ping count for TAG from server on PORT."
-  (let* ((url (format "http://127.0.0.1:%d/counts" port))
-         (buf (url-retrieve-synchronously url t t 3.0)))
+  ;; WHY: Python's SimpleHTTPRequestHandler speaks HTTP/1.0 and closes after
+  ;; each response; disabling url-http keep-alives avoids reusing a half-closed
+  ;; socket (which returned an empty buffer -> count 0 under parallel load).
+  (let* ((url-http-attempt-keepalives nil)
+         (url (format "http://127.0.0.1:%d/counts" port))
+         (buf (url-retrieve-synchronously url t t 5.0)))
     (if (not (buffer-live-p buf))
         0
       (unwind-protect
@@ -286,7 +290,7 @@ window.pauseVideo = function() {
                             (buffer-substring-no-properties (point) (point-max))
                             :object-type 'alist))))
                 (or (alist-get (intern tag) tbl) 0))))
-        (with-current-buffer buf (ecef-close))))))
+        (when (buffer-live-p buf) (kill-buffer buf))))))
 
 (defun ecef-test-hr--paired-buf (vid)
   "Return the paired `exwm-mode' buffer for view VID, or nil."

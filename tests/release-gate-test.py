@@ -1458,5 +1458,47 @@ class ExclusiveDisplayAllocationTests(unittest.TestCase):
             self.assertEqual(cef_item.get("display"), ":194")
 
 
+class SuiteDedupAndSchedulingTests(unittest.TestCase):
+    """Verify test deduplication and resource-locked parallel scheduling in run-suite.py."""
+
+    def _load_run_suite(self):
+        spec = importlib.util.spec_from_file_location("ecef_run_suite_test_mod", str(HERE / "run-suite.py"))
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_no_exact_duplicates_in_tier1_or_tier2(self):
+        rs = self._load_run_suite()
+        for redundant in ("gpu-x-test", "release-gate-test", "vaapi-modifier"):
+            self.assertNotIn(redundant, rs.TIER1)
+        for redundant in ("goldens@xfwm4", "hwdec-mse@xfwm4"):
+            self.assertNotIn(redundant, rs.TIER2)
+        self.assertIn("goldens", rs.TIER2)
+        self.assertIn("hwdec-mse", rs.TIER1)
+        self.assertIn("hwdec-mse@exwm", rs.TIER2)
+        self.assertIn("ime", rg.JOURNEYS_COVERED_SUITES)
+
+    def test_only_quiet_perf_is_exclusive_and_resource_locks_classified(self):
+        rs = self._load_run_suite()
+        self.assertEqual(rs.SERIAL_SUITES, {"perf", "perf@exwm"})
+        self.assertTrue(rs.is_headless_suite("ewm-real"))
+        self.assertTrue(rs.is_headless_suite("cuj@ewm-pgtk"))
+        self.assertFalse(rs.is_headless_suite("lifecycle@exwm"))
+        self.assertTrue(rs.uses_video10("camera"))
+        self.assertTrue(rs.uses_video10("cuj@exwm"))
+        self.assertTrue(rs.uses_video10("ewm-media-pwayl"))
+        self.assertFalse(rs.uses_video10("lifecycle"))
+
+    def test_skip_covered_by_deduplicates_split_functional_runs(self):
+        all_ext = ["stress", "qa", "ime", "ewm-soak", "focus-fuzz@exwm", "host-tests"]
+        sel_full, excl_full = rg.select_extended_suites(all_ext, {"functional", "journeys", "soak"})
+        self.assertEqual(sel_full, ["stress", "host-tests"])
+        self.assertEqual(set(excl_full), {"qa", "ime", "ewm-soak", "focus-fuzz@exwm"})
+        sel_alone, excl_alone = rg.select_extended_suites(all_ext, {"functional"})
+        self.assertEqual(sel_alone, all_ext)
+        self.assertEqual(excl_alone, [])
+
+
 if __name__ == "__main__":
     sys.exit(unittest.main())

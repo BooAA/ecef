@@ -49,8 +49,8 @@ make fuzz FUZZ_TIME=600                                    # 0 crashes/leaks/UB
 make wpt-smoke                                             # 51 curated WPT tests (13 embedder categories)
 make ceftests                                              # 761 Alloy non-OSR ceftests
 make dist-smoke                                            # tarball extract -> no-op make -> make check -> GPU first paint
-python3 tests/run-suite.py --tier 1                        # 48 core hermetic suites (incl. wpt-smoke), 0 retries
-python3 tests/run-suite.py --tier 2                        # 84 extended suites (EXWM, EWM, matrices, QA)
+python3 tests/run-suite.py --tier 1                        # 50 core hermetic suites (incl. wpt-smoke), 0 retries
+python3 tests/run-suite.py --tier 2                        # 84 extended suites (EXWM, EWM, matrices, QA; parallel with resource locks)
 python3 tests/run-suite.py --wm all keys focus             # none, xfwm4, mutter-like, exwm
 ECEF_TEST_DISPLAY=:190 ./tests/run-test.sh <suite>         # single suite
 ./tests/ewm-real.sh                                        # EWM PGTK (auto-discovers ECEF_EWM_EMACS_DIR)
@@ -76,6 +76,25 @@ ECEF_EWM_EMACS="${ECEF_EWM_EMACS_DIR:-$HOME/.cache/ecef-test-emacs}/pwayl/bin/em
   - camera/mic: frames or tones received;
   - calendar: event appears at the expected time after create/drag/resize.
 - **Per-app feature inventory:** For multi-feature application suites, maintain a feature inventory marking each main feature covered or not covered (with a reason) so coverage gaps remain visible.
+- **Parallel GPU scheduling:** `tests/run-suite.py` runs GPU/WM/EWM suites in parallel by default across private displays `:190–:199` (up to 8 X11 displays + 2 concurrent headless EWM workers without consuming X displays), serializing only `/dev/video10` camera users, capping live-network concurrency at 2, and keeping only quiet perf suites (`perf`, `perf@exwm`) exclusive. Pass `--serial` for serial debugging.
+
+### Feature & User-Journey Coverage Map
+
+| Feature / Subsystem | Authoritative Tests | Platforms |
+|---|---|---|
+| Lisp UI, keymaps, settings, docs, hygiene | `make lint`, `ctest` (`ecef-lisp*`, `doc-sync`, `doc-dev`), `daily-driver-lisp` | Batch + X11 |
+| C11 module, IPC framing, coalescing, watchdog | `ctest` (`ecef-module*`, host unit tests), `fuzz-replay`, `fuzz`, `nonblocking`, `lifecycle` | C11 / C++20 + X11 |
+| Window lifecycle, crash/hang recovery, multi-view | `lifecycle`, `exwm-crash`, `exwm-switch`, `host-tests`, `ewm-real{,-pwayl}` | `xfwm4`, EXWM, EWM |
+| X11 embedding, splits, reparent, WM focus policies | `embed`, `click-blur`, `focus`, `focus-race`, `escape-modal`, `wm-matrix` (`mutter-like`), `exwm-full`, `exwm-wsdel`, `fullscreen-{xfwm4,exwm}` | `xfwm4`, `mutter-like`, EXWM |
+| Keyboard, mouse, hints, caret, scroll | `keys`, `mouse`, `mouse-ext`, `hints`, `keyboard-coverage`, `caret`, `hover`, `scroll-e2e`, `features` (+ `@exwm`) | `xfwm4`, `mutter-like`, EXWM |
+| IME (XIM fcitx5-chewing & Wayland `text-input-v3`) | `ime`, `ime-spot`, `ime-hang`, `ime-restart` (+ `@exwm`), `office-ime`, `ewm-ime{,-pwayl}`, `wayland-session` | `xfwm4`, EXWM, EWM, Wayland+Xw |
+| Permissions, dialogs, popups, sandbox, CSP, prompts | `sandbox`, `csp-sandbox`, `permissions`, `perm-edge`, `perm-edge-exwm@exwm`, `ewm-perm-edge{,-pwayl}`, `dialogs`, `popups`, `popup-ext`, `lost-release`, `ui-prompts`, `search-submit` | All 4 Emacs envs + `mutter-like` |
+| Downloads, PDF, JS worlds, plugins, bug-report, nav | `nav`, `js-world`, `downloads-ext`, `downloads-web`, `plugins`, `bug-report`, `daily-driver`, `wpt-smoke`, `ewm-features{,-pwayl}` | `xfwm4`, EXWM, EWM |
+| HiDPI scaling & visual goldens | `scale@{xfwm4,exwm}`, `xsettings-scale`, `exwm-hidpi`, `ewm-hidpi{,-pwayl}`, `goldens`, `flicker` | `xfwm4`, EXWM, EWM |
+| Video decode (VA-API/SW), MSE, pixels & pacing | `vaapi-modifier`, `ihd-contract`, `video`, `video-pixels`, `video-pixels-matrix`, `hwdec-mse` (+ `@exwm`), `ewm-media{,-pwayl}`, `wayland-session`, `gpu-required` | X11, EXWM, EWM, Wayland+Xw |
+| Camera, WebRTC, audio, screencast | `camera`, `webrtc`, `screen-share-source@{xfwm4,exwm}`, `screencast`, `wayland-session`, `cuj@ewm-{pgtk,pwayl}` | X11, EXWM, EWM, Wayland+Xw |
+| Resource bounds, hidden-tab freeze, stability | `hidden-resources@{xfwm4,exwm}`, `hidden-resources-ewm{,-pwayl}`, `procs`, `stress`, `perf`, `soak`, `focus-fuzz` | All 4 Emacs envs |
+| Productivity, community, upstream patches, tarball | `office`, `office-ime`, `make test-office`, `community`, `ceftests`, `dist-smoke`, `journeys` | All 4 Emacs envs |
 
 ---
 

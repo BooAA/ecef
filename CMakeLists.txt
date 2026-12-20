@@ -182,7 +182,7 @@ if(EMACS_EXECUTABLE)
                 -l "${CMAKE_CURRENT_SOURCE_DIR}/lisp/test/test-ecef-ewm.el"
                 -f ert-run-tests-batch-and-exit
     )
-    foreach(_suite hints-click permissions popups info-security hwdecode downloads audio parity pwayl scroll close settings widevine)
+    foreach(_suite hints-click permissions popups info-security hwdecode downloads audio parity pwayl scroll close settings widevine polish)
         if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/lisp/test/test-ecef-${_suite}.el")
             add_test(
                 NAME "ecef-lisp-${_suite}-tests"

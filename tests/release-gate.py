@@ -222,6 +222,7 @@ SKIP_ALLOWLIST: dict[str, str] = {
 # Extended platform/safety suites already covered by journeys (recorded CUJs)
 # or soak (full soaks/focus-fuzz) when those phases are part of the run.
 JOURNEYS_COVERED_SUITES: tuple[str, ...] = (
+    "ime",
     "qa",
     "yt-nav",
     "cuj",
@@ -1121,6 +1122,8 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
     cfg = profile_config(args.profile)
     phases_raw = getattr(args, "phases", "functional,journeys,performance,soak")
     phases_req = {p.strip().lower() for p in phases_raw.split(",") if p.strip()}
+    skip_covered_raw = getattr(args, "skip_covered_by", "") or ""
+    phases_dedup = phases_req | {p.strip().lower() for p in skip_covered_raw.split(",") if p.strip()}
 
     # 5. Fuzzing (0 retries) + corpus replay & short fuzz across proto/wayland-wire/ipc
     fuzz_mode = cfg["fuzz_mode"]
@@ -1282,7 +1285,7 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
                 ext_env[k] = val
         if cfg["full_suites"]:
             all_ext = _load_extended_suites()
-            selected_ext, excluded_ext = select_extended_suites(all_ext, phases_req)
+            selected_ext, excluded_ext = select_extended_suites(all_ext, phases_dedup)
             if selected_ext and excluded_ext:
                 print(
                     f"  [functional] extended-suites ({len(selected_ext)} suites; excluded {len(excluded_ext)} covered by journeys/soak)...",
@@ -3916,6 +3919,8 @@ def main() -> int:
                     help="Optional prebuilt release tarball for dist-smoke (skips local make dist)")
     ap.add_argument("--phases", default="functional,journeys,performance,soak",
                     help="Comma-separated phases to run: functional, journeys, performance, soak (default: functional,journeys,performance,soak)")
+    ap.add_argument("--skip-covered-by", default="",
+                    help="Comma-separated phases (e.g. journeys,soak) run separately so functional skips their covered extended suites")
     ap.add_argument("--journeys", default="",
                     help="Optional comma-separated user-journey IDs or prefixes (e.g. cuj9,cuj10)")
     ap.add_argument("--no-perf-lock", action="store_true",

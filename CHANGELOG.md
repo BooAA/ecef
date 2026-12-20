@@ -9,6 +9,7 @@ All notable changes to `ecef` are documented in this file.
 ## [Unreleased]
 
 ### Maintenance & Workflow
+- Deduplicated overlapping test suites (removed `gpu-x-test`, `release-gate-test`, `vaapi-modifier` from Tier 1 and `goldens@xfwm4`, `hwdec-mse@xfwm4` from Tier 2 without coverage loss; added `ime` to `JOURNEYS_COVERED_SUITES` and `--skip-covered-by` to `tests/release-gate.py`; wired `lisp/test/test-ecef-polish.el` into CTest) and replaced blanket `SERIAL_SUITES` serialization in `tests/run-suite.py` with resource-specific locks (`/dev/video10`, live-network cap, headless EWM concurrency, and quiet-perf exclusivity only).
 - Evicted `cachedDescendants_` entries alongside `hiddenStateCache_` in `X11Embed::clearWindowHiddenStateCache` so torn-down browser XIDs do not linger in the descendant cache.
 - Replaced ordinary least squares with a robust Theil-Sen median-slope tail estimator in `tests/release-gate.py` (`plateau_growth`) and `tests/soak.el` (`ecef-soak--plateau-growth`), preventing transient final-sample V8/GC spikes from causing false soak failures without loosening the 5% growth limit.
 - Allocated an exclusive private X display for `ceftests` and other focus-sensitive single-display suites in `tests/release-gate.py` (clearing inherited `ECEF_TEST_DISPLAY` so `scripts/run-ceftests.sh` never reuses a shared display).

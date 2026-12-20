@@ -84,7 +84,7 @@ Run a single suite with `tests/run-test.sh NAME`:
 (`ECEF_TEST_JOBS`, default 4) using LPT ordering, then runs `SERIAL_SUITES`
 sequentially.
 
-- **Hermetic functional suites (`--tier 1`, 48 suites, 0 retries)**:
+- **Hermetic functional suites (`--tier 1`, 50 suites, 0 retries)**:
   `lifecycle`, `embed`, `keys`, `mouse`, `hints`, `nav`, `js-world`,
   `permissions`, `dialogs`, `popups`, `camera`, `webrtc`, `video`,
   `video-pixels`, `flicker`, `nonblocking`, `features`, `scroll-e2e`,

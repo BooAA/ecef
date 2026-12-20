@@ -33,6 +33,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -45,7 +46,9 @@ from gpu_x import (  # noqa: E402
     validate_display,
 )
 
-MAX_WORKERS = 4
+MAX_WORKERS = 8
+HEADLESS_MAX_CONCURRENT = 2
+LIVE_NET_MAX_CONCURRENT = 2
 
 TIER1 = [
     "lifecycle",
@@ -86,14 +89,11 @@ TIER1 = [
     "downloads-ext",
     "downloads-web",
     "plugins",
-    "gpu-x-test",
-    "release-gate-test",
     "caret",
     "focus",
     "hover",
     "keyboard-coverage",
     "hwdec-mse",
-    "vaapi-modifier",
     "ime-spot",
     "ime-hang",
     "daily-driver",
@@ -175,10 +175,8 @@ TIER2 = [
     "ime-hang@exwm",
     "ime-restart@exwm",
     "video-pixels-matrix",
-    "hwdec-mse@xfwm4",
     "hwdec-mse@exwm",
     "goldens",
-    "goldens@xfwm4",
     "screencast",
     "gpu",
     "youtube-ui",
@@ -220,6 +218,8 @@ WM_SENSITIVE_SUITES: tuple[str, ...] = (
     "focus",
     "hover",
     "keyboard-coverage",
+    "hwdec-mse",
+    "goldens",
     "hidden-resources",
     "screen-share-source",
     "youtube-ui",
@@ -345,95 +345,26 @@ LIVE_NET_SUITES: set[str] = {
     "office-live", "community-live",
 }
 
-# Suites that must run serially (exclusive /dev/video10, WM/EXWM/EWM, live-net, or stress/perf).
-SERIAL_SUITES: set[str] = {
-    "stress",
-    "procs",
-    "drm-widevine",
+# Only quiet perf suites require exclusive machine access (no concurrent GPU suites).
+PERF_EXCLUSIVE_SUITES: set[str] = {
     "perf",
     "perf@exwm",
-    "host-tests",
-    "fullscreen-xfwm4",
-    "fullscreen-exwm",
-    "exwm-switch",
-    "exwm-full",
-    "exwm-hidpi",
-    "exwm-wsdel",
-    "exwm-crash",
-    "perm-edge-exwm@exwm",
-    "ui-prompts@exwm",
-    "downloads-ext@exwm",
-    "downloads-web@exwm",
-    "search-submit@exwm",
-    "lost-release@exwm",
-    "bug-report@exwm",
-    "hints@exwm",
-    "caret@exwm",
-    "keys@exwm",
-    "focus@exwm",
-    "dialogs@exwm",
-    "popups@exwm",
-    "popup-ext@exwm",
-    "plugins@exwm",
-    "mouse-ext@exwm",
-    "escape-modal@exwm",
-    "hover@exwm",
-    "keyboard-coverage@exwm",
-    "features@exwm",
-    "nav@exwm",
-    "js-world@exwm",
-    "nonblocking@exwm",
-    "lifecycle@exwm",
-    "permissions@exwm",
-    "scale@exwm",
-    "focus-fuzz@exwm",
-    "focus-fuzz@ime",
-    "ewm-real",
-    "ewm-real-pwayl",
-    "ewm-perm-edge",
-    "ewm-perm-edge-pwayl",
-    "ewm-features",
-    "ewm-features-pwayl",
+}
+
+# Suites that capture from the shared /dev/video10 loopback device.
+VIDEO10_SUITES: set[str] = {
+    "camera",
     "ewm-media",
     "ewm-media-pwayl",
-    "ewm-soak",
-    "ewm-soak-pwayl",
-    "ewm-ime",
-    "ewm-ime-pwayl",
-    "ewm-focus-fuzz",
-    "ewm-focus-fuzz-pwayl",
-    "ewm-hidpi",
-    "ewm-hidpi-pwayl",
-    "hidden-resources@xfwm4",
-    "hidden-resources@exwm",
-    "screen-share-source@xfwm4",
-    "screen-share-source@exwm",
-    "hidden-resources-ewm",
-    "hidden-resources-ewm-pwayl",
-    "ime@exwm",
-    "ime-spot@exwm",
-    "ime-hang@exwm",
-    "ime-restart@exwm",
-    "video-pixels-matrix",
-    "hwdec-mse@xfwm4",
-    "hwdec-mse@exwm",
-    "goldens",
-    "goldens@xfwm4",
-    "screencast",
-    "gpu",
-    "youtube-ui",
-    "youtube-human",
-    "yt-nav",
-    "qa",
     "cuj",
-    "cuj@hidpi",
-    "cuj@exwm",
-    "cuj@ewm-pgtk",
-    "cuj@ewm-pwayl",
-    "office-live",
-    "community-live",
 }
-# Suites that run headless (no X11 display needed).
+
+# Kept as an alias for callers/tests inspecting SERIAL_SUITES: only quiet perf is exclusive;
+# all other GPU/WM/EWM suites run in parallel with per-resource locks (video10, live-net,
+# and per-display isolation across :190-:199).
+SERIAL_SUITES: set[str] = set(PERF_EXCLUSIVE_SUITES)
+
+# Suites that run headless (no X11 display needed; run concurrently alongside X11 displays).
 HEADLESS_SUITES: set[str] = {
     "ewm-real", "ewm-real-pwayl", "ewm-perm-edge", "ewm-perm-edge-pwayl",
     "ewm-features", "ewm-features-pwayl",
@@ -443,6 +374,18 @@ HEADLESS_SUITES: set[str] = {
     "ewm-hidpi", "ewm-hidpi-pwayl",
     "hidden-resources-ewm", "hidden-resources-ewm-pwayl", "gpu-x-test", "release-gate-test",
 }
+
+
+def is_headless_suite(suite_spec: str) -> bool:
+    """Return True if suite_spec runs without an X11 display."""
+    base_s, wm_mode = split_suite_wm(suite_spec)
+    return base_s in HEADLESS_SUITES or wm_mode in ("ewm", "ewm-pgtk", "ewm-pwayl")
+
+
+def uses_video10(suite_spec: str) -> bool:
+    """Return True if suite_spec accesses the shared /dev/video10 device."""
+    base_s, _ = split_suite_wm(suite_spec)
+    return base_s in VIDEO10_SUITES
 # Python suites that start their own GpuX(ECEF_TEST_DISPLAY) and report via stdout/exit code.
 SELF_DISPLAY_SUITES: set[str] = {
     "host-tests", "fullscreen-xfwm4", "fullscreen-exwm",
@@ -913,7 +856,8 @@ def main() -> int:
         help="X11 WM policy (default: xfwm4 click-to-focus for WM-sensitive suites; all: full matrix)",
     )
     ap.add_argument("--emacs", default="", help="Path to Emacs binary")
-    ap.add_argument("--jobs", type=int, default=0, help="Max parallel workers (1..4)")
+    ap.add_argument("--jobs", type=int, default=0, help=f"Max parallel X11 workers (1..{MAX_WORKERS})")
+    ap.add_argument("--serial", action="store_true", help="Run all suites serially (debug mode)")
     ap.add_argument("--retries", type=int, default=2, help="Retries for live-net suites only")
     ap.add_argument("--flake-history", default="", help="Flake history JSONL path")
     ap.add_argument("--quarantine-file", default="", help="Quarantine list path")
@@ -954,24 +898,22 @@ def main() -> int:
     )
     quarantine = load_quarantine(quar_path)
 
-    req_jobs = args.jobs or int(os.environ.get("ECEF_TEST_JOBS", str(MAX_WORKERS)))
-    jobs = max(1, min(MAX_WORKERS, req_jobs, len(suites)))
-
-    need_x = any(
-        split_suite_wm(s)[0] not in HEADLESS_SUITES
-        and split_suite_wm(s)[1] not in ("ewm", "ewm-pgtk", "ewm-pwayl")
-        for s in suites
-    )
-    need_prestart_x = any(
-        split_suite_wm(s)[0] not in HEADLESS_SUITES
-        and split_suite_wm(s)[0] not in SELF_DISPLAY_SUITES
-        for s in suites
-    )
     disp_env = os.environ.get("ECEF_TEST_DISPLAYS", "").strip()
+    env_disp_list = [validate_display(d) for d in re.split(r"[\s,]+", disp_env) if d] if disp_env else []
+    default_jobs = len(env_disp_list) if env_disp_list else 4
+    req_jobs = 1 if args.serial else (args.jobs or int(os.environ.get("ECEF_TEST_JOBS", str(default_jobs))))
+    x_suites = [s for s in suites if not is_headless_suite(s)]
+    jobs = max(1, min(MAX_WORKERS, req_jobs, max(1, len(x_suites))))
+
+    need_x = bool(x_suites)
+    need_prestart_x = any(
+        split_suite_wm(s)[0] not in SELF_DISPLAY_SUITES
+        for s in x_suites
+    )
     if not need_x:
         displays = ["headless"]
-    elif disp_env:
-        displays = [validate_display(d) for d in re.split(r"[\s,]+", disp_env) if d][:jobs]
+    elif env_disp_list:
+        displays = env_disp_list[:jobs]
     else:
         displays = probe_free_displays(jobs)
     if not displays:
@@ -1045,14 +987,33 @@ def main() -> int:
         for d in displays:
             disp_q.put(d)
 
-        def worker(s: str) -> dict:
-            d = disp_q.get()
+        # Resource locks acquired in fixed order: video10 -> live_net -> (headless | display)
+        # to guarantee deadlock-free parallel execution.
+        video10_lock = threading.Lock()
+        live_net_sem = threading.Semaphore(1 if args.serial else LIVE_NET_MAX_CONCURRENT)
+        headless_sem = threading.Semaphore(1 if args.serial else HEADLESS_MAX_CONCURRENT)
+        gpux_lock = threading.Lock()
+
+        def _run_on_resource(s: str) -> dict:
             base_s, _ = split_suite_wm(s)
+            if is_headless_suite(s):
+                with headless_sem:
+                    res = run_with_retries(s, "headless", test_dir, base_out, emacs, args.retries, quarantine)
+                    print(
+                        f"  [{res['status']:<5}] {s:<26} {res['passes']:>3} pass  "
+                        f"{res['fails']:>2} fail  {res['dur']:5.1f}s  (headless)",
+                        flush=True,
+                    )
+                    return res
+            d = disp_q.get()
             try:
-                if base_s in SELF_DISPLAY_SUITES or base_s in HEADLESS_SUITES:
-                    stop_disp(d)
-                elif d != "headless" and not display_active(d):
-                    start_disp(d)
+                if base_s in SELF_DISPLAY_SUITES:
+                    with gpux_lock:
+                        stop_disp(d)
+                elif d != "headless":
+                    with gpux_lock:
+                        if not display_active(d):
+                            start_disp(d)
                 res = run_with_retries(s, d, test_dir, base_out, emacs, args.retries, quarantine)
                 print(
                     f"  [{res['status']:<5}] {s:<26} {res['passes']:>3} pass  "
@@ -1063,15 +1024,46 @@ def main() -> int:
             finally:
                 disp_q.put(d)
 
+        def worker(s: str) -> dict:
+            base_s, _ = split_suite_wm(s)
+            need_v10 = uses_video10(s)
+            need_net = base_s in LIVE_NET_SUITES
+            if need_v10:
+                video10_lock.acquire()
+            try:
+                if need_net:
+                    live_net_sem.acquire()
+                try:
+                    return _run_on_resource(s)
+                finally:
+                    if need_net:
+                        live_net_sem.release()
+            finally:
+                if need_v10:
+                    video10_lock.release()
+
         scheduled = sorted(suites, key=lambda s: -SUITE_ESTIMATED_SECS.get(split_suite_wm(s)[0], 15))
-        par_suites = [s for s in scheduled if s not in SERIAL_SUITES and split_suite_wm(s)[0] not in SERIAL_SUITES]
-        ser_suites = [s for s in scheduled if s in SERIAL_SUITES or split_suite_wm(s)[0] in SERIAL_SUITES]
+        if args.serial:
+            par_suites: list[str] = []
+            ser_suites = scheduled
+        else:
+            par_suites = [s for s in scheduled if s not in SERIAL_SUITES and split_suite_wm(s)[0] not in SERIAL_SUITES]
+            ser_suites = [s for s in scheduled if s in SERIAL_SUITES or split_suite_wm(s)[0] in SERIAL_SUITES]
         t0 = time.monotonic()
         results: list[dict] = []
         if par_suites:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=len(displays)) as ex:
-                futs = [ex.submit(worker, s) for s in par_suites]
-                for fut in futs:
+            par_headless = [s for s in par_suites if is_headless_suite(s)]
+            par_x11 = [s for s in par_suites if not is_headless_suite(s)]
+            futs: list[concurrent.futures.Future] = []
+            # Run headless suites in a dedicated pool so X11 suites waiting on
+            # disp_q never cause head-of-line blocking for headless EWM runs.
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(displays))) as ex_x11, \
+                 concurrent.futures.ThreadPoolExecutor(max_workers=max(1, HEADLESS_MAX_CONCURRENT)) as ex_hl:
+                for s in par_x11:
+                    futs.append(ex_x11.submit(worker, s))
+                for s in par_headless:
+                    futs.append(ex_hl.submit(worker, s))
+                for fut in concurrent.futures.as_completed(futs):
                     results.append(fut.result())
         if ser_suites:
             for d in list(started_gpux.keys()):
