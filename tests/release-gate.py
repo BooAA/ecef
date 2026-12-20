@@ -1513,6 +1513,21 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
                 "backtraces": art_wl["backtraces"],
             }, wl_skips))
 
+            wl_portal = SCRIPT_DIR / "wayland_portal_e2e.py"
+            if wl_portal.is_file():
+                log_wp = logs_dir / "wayland-portal-e2e.log"
+                print(f"  [functional] wayland-portal-e2e (real portal + PipeWire on {wl_disp})...", flush=True)
+                wp_cmd = [sys.executable, str(wl_portal), "--display", wl_disp]
+                rc_wp, dur_wp = run_cmd_logged(wp_cmd, log_wp, env=base_env)
+                items.append({
+                    "name": "wayland-portal-e2e",
+                    "status": "PASS" if rc_wp == 0 else "FAIL",
+                    "rc": rc_wp, "attempts": 1, "live_net": False,
+                    "duration_s": dur_wp, "suites": [],
+                    "log": str(log_wp.relative_to(art_dir)),
+                    "backtraces": [],
+                })
+
     phase_skips = classify_skips(phase_raw_skips)
     verdict = "PASS" if (
         all(it["status"] in ("PASS", "FLAKY", "QUAR", "SKIP") for it in items)
