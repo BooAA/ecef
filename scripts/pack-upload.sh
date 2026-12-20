@@ -93,7 +93,7 @@ mkdir -p "$WORK_TMP/src" "$WORK_TMP/build" "$WORK_TMP/stage"
 
 say "copying ecef sources into isolated work dir"
 BUNDLE_DOCS="AGENTS.md CHANGELOG.md CMakeLists.txt COPYING Makefile README.md"
-for item in $BUNDLE_DOCS doc docs host lisp module protocol scripts tests; do
+for item in $BUNDLE_DOCS contrib doc docs host lisp module protocol scripts tests; do
     if [ -e "$ECEF_SRC/$item" ]; then
         cp -a "$ECEF_SRC/$item" "$WORK_TMP/src/$item"
     fi
@@ -165,7 +165,7 @@ say "staging relocatable bundle"
 STAGE="$WORK_TMP/stage"
 mkdir -p "$STAGE/build/host" "$STAGE/build/module"
 
-for item in $BUNDLE_DOCS doc docs host lisp module protocol scripts tests; do
+for item in $BUNDLE_DOCS contrib doc docs host lisp module protocol scripts tests; do
     if [ -e "$WORK_TMP/src/$item" ]; then
         cp -a "$WORK_TMP/src/$item" "$STAGE/$item"
     fi
@@ -174,6 +174,9 @@ done
 [ -f "$STAGE/doc/ecef-dev.info" ] || die "missing doc/ecef-dev.info (run 'make info' with pandoc before packaging)"
 [ -f "$STAGE/doc/dir" ] || die "missing doc/dir (run 'make info' with install-info before packaging)"
 chmod 755 "$STAGE/scripts/check-runtime.sh" "$STAGE/scripts/pack-upload.sh" "$STAGE/scripts/fetch-widevine.sh"
+if [ -f "$STAGE/contrib/ewm-ecef-session" ]; then
+    chmod 755 "$STAGE/contrib/ewm-ecef-session"
+fi
 
 for b in ecef-host ecef-helper; do
     cp -p "$WORK_TMP/build/host/$b" "$STAGE/build/host/$b"

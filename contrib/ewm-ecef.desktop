@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Example Wayland display-manager entry for contrib/ewm-ecef-session.
+# Copy to /usr/share/wayland-sessions/ewm-ecef.desktop and replace
+# /path/to/ewm-ecef-session with the installed path (or wrap with env vars
+# such as EMACS=... EWM_DIR=... as needed).
+[Desktop Entry]
+Name=EWM (ecef)
+Comment=Emacs Window Manager session with xdg-desktop-portal-gnome ScreenCast
+Exec=/path/to/ewm-ecef-session
+Type=Application
+DesktopNames=ewm;GNOME

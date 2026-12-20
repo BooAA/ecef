@@ -1598,5 +1598,26 @@ class WallTimeAndImpactGateTests(unittest.TestCase):
             self.assertNotIn("--tier", ext_cmds[0])
 
 
+class ContribScripts(unittest.TestCase):
+    """Validate contrib/ session launcher syntax, permissions, and desktop entry."""
+
+    def test_ewm_ecef_session_syntax_and_shellcheck(self):
+        script = rg.PROJ_DIR / "contrib" / "ewm-ecef-session"
+        self.assertTrue(script.is_file(), f"missing {script}")
+        self.assertTrue(os.access(script, os.X_OK), f"{script} must be executable")
+        syn = subprocess.run(["sh", "-n", str(script)], capture_output=True, text=True)
+        self.assertEqual(syn.returncode, 0, syn.stderr)
+        if shutil.which("shellcheck"):
+            sc = subprocess.run(["shellcheck", str(script)], capture_output=True, text=True)
+            self.assertEqual(sc.returncode, 0, sc.stdout + sc.stderr)
+
+    def test_ewm_ecef_desktop_entry(self):
+        desktop = rg.PROJ_DIR / "contrib" / "ewm-ecef.desktop"
+        self.assertTrue(desktop.is_file(), f"missing {desktop}")
+        txt = desktop.read_text(encoding="utf-8")
+        for key in ("[Desktop Entry]", "Name=", "Exec=", "Type=Application"):
+            self.assertIn(key, txt)
+
+
 if __name__ == "__main__":
     sys.exit(unittest.main())

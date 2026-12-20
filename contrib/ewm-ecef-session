@@ -1,0 +1,107 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ewm-ecef-session — start EWM as a Wayland display-manager session (e.g. GDM)
+# with working xdg-desktop-portal ScreenCast / screen sharing for ecef.
+#
+# Prerequisites:
+#  * EWM built with its screencast feature (`cargo build --features screencast`).
+#  * `xdg-desktop-portal` and `xdg-desktop-portal-gnome` installed.
+#  * No concurrent GNOME session logged in for the same user (GNOME holds
+#    `org.gnome.Mutter.ScreenCast` and EWM cannot take it over).
+#
+# Why each step exists:
+#  * `xdg-desktop-portal-gnome` (the backend EWM's screencast protocol talks to)
+#    is a systemd user unit with `Requisite=graphical-session.target`, which is
+#    only activated by GNOME or an `ewm.service` session unit.  Starting it
+#    directly once EWM is up avoids needing custom systemd user units.
+#  * EWM exports `XDG_CURRENT_DESKTOP=ewm`.  Without an `ewm-portals.conf`,
+#    `xdg-desktop-portal` would not select `gnome.portal` (`UseIn=gnome`).
+#    Setting `XDG_CURRENT_DESKTOP=ewm:GNOME` reuses the system GNOME portal
+#    configuration with no files under `~/.config/xdg-desktop-portal`.
+#
+# Configurable environment variables:
+#  * EMACS           — Emacs binary with dynamic modules + Wayland/PGTK support
+#                      (default: `emacs` from PATH).
+#  * EWM_DIR         — EWM source checkout containing `lisp/` and `compositor/`
+#                      (default: `$HOME/src/ewm`).
+#  * EWM_MODULE_PATH — Explicit path to `libewm_core.so` (optional; autodetected
+#                      from `$EWM_DIR/compositor/target/{release,debug}`).
+#  * PORTAL_GNOME    — Explicit path to `xdg-desktop-portal-gnome` (optional;
+#                      autodetected from `/usr/libexec` or `/usr/lib`).
+
+EMACS="${EMACS:-emacs}"
+EWM_DIR="${EWM_DIR:-$HOME/src/ewm}"
+
+if [ -z "${EWM_MODULE_PATH:-}" ]; then
+  if [ -f "$EWM_DIR/compositor/target/release/libewm_core.so" ]; then
+    EWM_MODULE_PATH="$EWM_DIR/compositor/target/release/libewm_core.so"
+  else
+    EWM_MODULE_PATH="$EWM_DIR/compositor/target/debug/libewm_core.so"
+  fi
+fi
+export EWM_MODULE_PATH
+
+if [ -z "${PORTAL_GNOME:-}" ]; then
+  for candidate in \
+    /usr/libexec/xdg-desktop-portal-gnome \
+    /usr/lib/xdg-desktop-portal-gnome \
+    /usr/lib/xdg-desktop-portal/xdg-desktop-portal-gnome; do
+    if [ -x "$candidate" ]; then
+      PORTAL_GNOME="$candidate"
+      break
+    fi
+  done
+fi
+
+LOG="${XDG_STATE_HOME:-$HOME/.local/state}/ewm-ecef-session.log"
+mkdir -p "$(dirname "$LOG")"
+exec >>"$LOG" 2>&1
+echo "=== $(date -Is) ewm-ecef-session start ==="
+
+if [ -z "${PORTAL_GNOME:-}" ] || [ ! -x "$PORTAL_GNOME" ]; then
+  echo "WARNING: xdg-desktop-portal-gnome not found; screen sharing will be unavailable"
+fi
+
+# Clear values a previous session may have left in the activation environment.
+systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP 2>/dev/null || true
+
+# 1. Start EWM (Emacs owns the compositor).  Your normal init file is loaded.
+"$EMACS" --fg-daemon -L "$EWM_DIR/lisp" -l ewm -f ewm-start-module &
+EMACS_PID=$!
+
+# 2. Wait until EWM has published its Wayland socket to the activation env.
+WL=""
+i=0
+while [ "$i" -lt 150 ]; do
+  WL="$(systemctl --user show-environment 2>/dev/null | sed -n 's/^WAYLAND_DISPLAY=//p')"
+  if [ -n "$WL" ] && [ -S "${XDG_RUNTIME_DIR:-}/$WL" ]; then
+    break
+  fi
+  kill -0 "$EMACS_PID" 2>/dev/null || { echo "Emacs/EWM exited early"; exit 1; }
+  sleep 0.2
+  i=$((i + 1))
+done
+echo "EWM Wayland socket: ${WL:-<not found>}"
+
+# 3. Portal setup for this session only.
+PORTAL_PID=""
+if [ -n "$WL" ] && [ -n "${PORTAL_GNOME:-}" ] && [ -x "$PORTAL_GNOME" ]; then
+  dbus-update-activation-environment --systemd XDG_CURRENT_DESKTOP=ewm:GNOME || true
+  systemctl --user stop xdg-desktop-portal-gnome.service xdg-desktop-portal.service 2>/dev/null || true
+  WAYLAND_DISPLAY="$WL" XDG_CURRENT_DESKTOP=ewm:GNOME "$PORTAL_GNOME" &
+  PORTAL_PID=$!
+  sleep 1
+  systemctl --user restart xdg-desktop-portal.service || true
+  echo "portal-gnome pid=$PORTAL_PID; xdg-desktop-portal restarted"
+fi
+
+# 4. Run until EWM exits, then clean up.
+wait "$EMACS_PID"
+EMACS_RC=$?
+echo "=== $(date -Is) EWM exited (status $EMACS_RC) ==="
+if [ -n "$PORTAL_PID" ]; then
+  kill "$PORTAL_PID" 2>/dev/null || true
+fi
+systemctl --user stop xdg-desktop-portal.service 2>/dev/null || true
+systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE 2>/dev/null || true
+exit "$EMACS_RC"
