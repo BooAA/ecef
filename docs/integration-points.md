@@ -4,7 +4,7 @@ This guide describes how `ecef` integrates with GNU Emacs core, `pwayl` and PGTK
 
 Entries are organized by **what `ecef` needs**, not by individual function names. Upstream releases often introduce cleaner or better mechanisms than what `ecef` uses today; when upgrading a dependency, start from the capability below to see why `ecef` needs it, how it works today, which existing tests verify it, and where to look upstream for newer or better ways to do it.
 
-For CEF/Chromium upgrade procedures, see [docs/agents/cef-upgrade.md](agents/cef-upgrade.md).
+For the step-by-step pin-bump workflow and batch probing recipe, see [docs/agents/dependency-upgrade.md](agents/dependency-upgrade.md) (and [docs/agents/cef-upgrade.md](agents/cef-upgrade.md) for CEF/Chromium).
 
 ---
 

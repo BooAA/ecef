@@ -16,6 +16,7 @@ integration-points.md | Integration Points | chapter | Integration Points
 DECISIONS.md | Architecture Decision Records | chapter | Architecture Decision Records
 glossary.md | Glossary | chapter | Glossary
 agents/cef-upgrade.md | CEF Upgrade Procedure | appendix | CEF Upgrade & Engine Patch Procedure
+agents/dependency-upgrade.md | Dependency Upgrade Procedure | appendix | Dependency Upgrade Procedure
 agents/maintenance.md | Maintenance Runbook | appendix | Maintenance Runbook
 agents/optimization-loop.md | Optimization Loop Procedure | appendix | Optimization Loop Procedure
 agents/release-process.md | Release Process | appendix | Release Process

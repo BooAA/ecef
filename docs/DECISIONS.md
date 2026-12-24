@@ -294,3 +294,19 @@ ADR-019 restored clean Intel VA-API video on X11/Xwayland by forcing `LINEAR` VP
 - *Removing ADR-019's LINEAR fallback:* Breaks older X servers (DRI3 < 1.2) and removes the `ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY=1` user escape hatch.
 - *Silent downgrade from failed `PixmapFromBuffers` to `PixmapFromBuffer`:* Strips the tiling modifier and reproduces the v1.1 striped-video regression.
 - *Querying `x11::Connection` from `VaapiVideoDecoder`'s decoder thread:* Thread-unsafe; publishing the cached boolean via `OzonePlatform::PlatformRuntimeProperties` avoids cross-thread X11 access.
+
+---
+
+## ADR-023: Descriptive integration guide (`docs/integration-points.md`) and dependency-upgrade handbook
+
+Upgrading GNU Emacs `master`, `pwayl`/Skia, EWM, EXWM/`xelb`, CEF/Chromium, or system libraries (VA-API `iHD`, `xdg-desktop-portal-gnome`, GTK4) previously required detective work to recall why `ecef` used a particular hook, private symbol, or engine patch and where to look upstream when it changed.
+
+**Decision:**
+1. **Descriptive integration guide (`docs/integration-points.md`):** Document how `ecef` integrates today organized around 29 stable capability IDs (`cap-embed-*`, `cap-input-*`, `cap-ime-*`, `cap-media-*`, `cap-screencast-*`, `cap-perm-*`, `cap-net-*`, `cap-life-*`). Each entry explains why `ecef` needs the capability, how it works today across Emacs, `pwayl`/PGTK, EWM, EXWM/`xelb`, CEF/Chromium, and system packages, which existing tests verify it, and where to look upstream for newer or better ways after an upgrade.
+2. **Dependency-upgrade handbook (`docs/agents/dependency-upgrade.md`):** Provide a lightweight recipe handbook (including a copy-pasteable isolated `emacs -Q --batch` probe snippet and judgement notes) for bumping pins in `tests/env/versions.mk`.
+3. **Reuse existing tests:** Keep capability verification on existing functional/unit suites rather than adding enforced symbol-contract scanners or dedicated probe CLIs.
+
+**Alternatives rejected:**
+- *Enforced external-symbol contract scanner (`scripts/deps/scan.py` + `contracts.json`) and generated symbol index:* Future Emacs, EWM, EXWM, and CEF releases often introduce cleaner public APIs or better ways to achieve the same capability. Enforcing a rigid list of today's private symbols adds maintenance churn and biases upgrades toward preserving yesterday's workarounds instead of adopting better upstream mechanisms.
+- *Dedicated `make deps-check` CLI script (`scripts/deps/deps_check.py`):* Pin bumps are infrequent and each upstream breakage varies; maintaining a hardcoded wrapper script and negative test fixtures adds fragile tooling for rare use, whereas a short copy-pasteable batch Elisp snippet is immediately adaptable.
+- *Flat per-symbol tables without capabilities:* Tells you a symbol changed, not what user-facing behavior is affected or what better upstream replacement to look for.

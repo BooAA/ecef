@@ -11,6 +11,7 @@ Entry point for coding agents. Read this file first, then load only the procedur
   - [docs/agents/testing-harness.md](docs/agents/testing-harness.md) — test tiers, GPU displays, sanitizers, dogfood harness, video-first visual debugging
   - [docs/agents/release-process.md](docs/agents/release-process.md) — release gate (`functional`, `journeys`, `performance`, `soak`), packaging (`make dist`), portability audit, release-notes template
   - [docs/agents/cef-upgrade.md](docs/agents/cef-upgrade.md) — bumping CEF/Chromium pin, patch rebasing, 6-point patch evidence standard
+  - [docs/agents/dependency-upgrade.md](docs/agents/dependency-upgrade.md) — bumping Emacs/`pwayl`/EWM/EXWM/system pins using `docs/integration-points.md`
 
 ---
 

@@ -10,6 +10,7 @@ All notable changes to `ecef` are documented in this file.
 
 ### Maintenance & Workflow
 - Added [docs/integration-points.md](docs/integration-points.md), a capability-by-capability description of how `ecef` integrates with GNU Emacs, `pwayl`/PGTK, EWM, EXWM/`xelb`, CEF/Chromium (including every engine patch) and system packages: what each mechanism is for, which existing tests cover it, and where to look for better upstream ways after an upgrade.
+- Added the dependency-upgrade handbook in [docs/agents/dependency-upgrade.md](docs/agents/dependency-upgrade.md) with a copy-pasteable isolated batch-Emacs symbol probe (ADR-023).
 - Gave `tests/run-suite.py` and test-impact selection one shared, deterministic suite scheduling order (`tests/suite_order.py`).
 
 ---
