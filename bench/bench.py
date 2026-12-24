@@ -1117,17 +1117,43 @@ class ChromeDriver:
         self.work_dir = work_dir
         self.tag = tag
         self.srv = srv
+        self.env_dir = self.work_dir / "chrome-env"
         self.proc = None
+
+    def _build_env(self, base_env: dict | None = None) -> dict:
+        # Isolate HOME, XDG_*_HOME, and IM env vars from the host desktop so
+        # reference Chrome never reads host ~/.config (e.g. stale IBus bus
+        # files that make GTK3 im-ibus drop synthetic keystrokes).
+        dirs = {}
+        for sub in ("home", "config", "data", "cache", "state"):
+            d = self.env_dir / sub
+            d.mkdir(parents=True, exist_ok=True)
+            dirs[sub] = str(d)
+        env = dict(os.environ if base_env is None else base_env)
+        env["DISPLAY"] = self.disp
+        for var in (
+            "WAYLAND_DISPLAY",
+            "SESSION_MANAGER",
+            "IBUS_ADDRESS",
+            "XMODIFIERS",
+            "QT_IM_MODULE",
+            "GTK_IM_MODULE",
+        ):
+            env.pop(var, None)
+        env["GTK_IM_MODULE"] = "gtk-im-context-simple"
+        env["HOME"] = dirs["home"]
+        env["XDG_CONFIG_HOME"] = dirs["config"]
+        env["XDG_DATA_HOME"] = dirs["data"]
+        env["XDG_CACHE_HOME"] = dirs["cache"]
+        env["XDG_STATE_HOME"] = dirs["state"]
+        env["ECEF_BENCH_TAG"] = self.tag
+        return env
 
     def start(self, initial_url: str) -> None:
         chrome = shutil.which("google-chrome") or shutil.which("google-chrome-stable")
         if not chrome:
             raise RuntimeError("google-chrome not found")
-        env = os.environ.copy()
-        env["DISPLAY"] = self.disp
-        env.pop("WAYLAND_DISPLAY", None)
-        env.pop("SESSION_MANAGER", None)
-        env["ECEF_BENCH_TAG"] = self.tag
+        env = self._build_env()
         prof = self.work_dir / "chrome-profile"
         prof.mkdir(parents=True, exist_ok=True)
         self.srv.nav_target = initial_url
@@ -1189,6 +1215,7 @@ class ChromeDriver:
         if self.proc:
             pids.update(proc_tree(self.proc.pid))
         kill_pids(sorted(pids))
+        shutil.rmtree(self.env_dir, ignore_errors=True)
 
 
 # ---------------------------------------------------------------------------

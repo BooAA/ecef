@@ -252,3 +252,7 @@ add_test(
     NAME ecef-ua-client-hints-test
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/ua_client_hints_test.py" --self-test
 )
+add_test(
+    NAME ecef-bench-isolation-test
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/bench_chrome_isolation_test.py"
+)

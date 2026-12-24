@@ -734,6 +734,7 @@ class ChromeDriver:
         self.out_dir = out_dir
         self.tag = f"ecef-bench-chrome-{os.getpid()}-{run_idx}-{int(time.time())}"
         self.user_data_dir = os.path.join(out_dir, f"chrome-prof-{self.tag}")
+        self.env_dir = os.path.join(out_dir, f"chrome-env-{self.tag}")
         self.proc = None
         self.cdp_port = self._free_port()
         self.primary_tab_id = None
@@ -754,13 +755,40 @@ class ChromeDriver:
             except Exception:
                 return body
 
+    def _build_env(self, base_env: dict | None = None) -> dict:
+        # Isolate HOME, XDG_*_HOME, and IM env vars from the host desktop:
+        # inheriting XDG_CONFIG_HOME with GTK_IM_MODULE unset lets GTK3's
+        # im-ibus open stale ~/.config/ibus/bus/*-unix-<N> files (e.g. an
+        # empty IBUS_ADDRESS=), queueing and dropping all synthetic keystrokes
+        # into editable inputs while also breaking benchmark rig isolation.
+        dirs = {}
+        for sub in ("home", "config", "data", "cache", "state"):
+            d = os.path.join(self.env_dir, sub)
+            os.makedirs(d, exist_ok=True)
+            dirs[sub] = d
+        env = dict(os.environ if base_env is None else base_env)
+        env["DISPLAY"] = self.display
+        for var in (
+            "WAYLAND_DISPLAY",
+            "SESSION_MANAGER",
+            "IBUS_ADDRESS",
+            "XMODIFIERS",
+            "QT_IM_MODULE",
+            "GTK_IM_MODULE",
+        ):
+            env.pop(var, None)
+        env["GTK_IM_MODULE"] = "gtk-im-context-simple"
+        env["HOME"] = dirs["home"]
+        env["XDG_CONFIG_HOME"] = dirs["config"]
+        env["XDG_DATA_HOME"] = dirs["data"]
+        env["XDG_CACHE_HOME"] = dirs["cache"]
+        env["XDG_STATE_HOME"] = dirs["state"]
+        env["ECEF_BENCH_TAG"] = self.tag
+        return env
+
     def start(self):
         os.makedirs(self.user_data_dir, exist_ok=True)
-        env = os.environ.copy()
-        env["DISPLAY"] = self.display
-        env.pop("WAYLAND_DISPLAY", None)
-        env.pop("SESSION_MANAGER", None)
-        env["ECEF_BENCH_TAG"] = self.tag
+        env = self._build_env()
 
         log_path = os.path.join(self.out_dir, f"{self.tag}.log")
         self._log_fp = open(log_path, "w")
@@ -851,6 +879,7 @@ class ChromeDriver:
             except Exception:
                 pass
         shutil.rmtree(self.user_data_dir, ignore_errors=True)
+        shutil.rmtree(self.env_dir, ignore_errors=True)
 
 
 # ---------------------------------------------------------------------------
