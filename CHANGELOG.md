@@ -6,6 +6,13 @@ All notable changes to `ecef` are documented in this file.
 
 ---
 
+## [Unreleased]
+
+### Maintenance & Workflow
+- Gave `tests/run-suite.py` and test-impact selection one shared, deterministic suite scheduling order (`tests/suite_order.py`).
+
+---
+
 ## [1.2.0] - 2026-12-20
 
 ### Engine

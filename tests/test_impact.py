@@ -15,12 +15,23 @@ import subprocess
 import sys
 from pathlib import Path
 
-PROJ_DIR = Path(__file__).resolve().parent.parent
+TESTS_DIR = Path(__file__).resolve().parent
+if str(TESTS_DIR) not in sys.path:
+    sys.path.insert(0, str(TESTS_DIR))
+from suite_order import suite_schedule_group  # noqa: E402
+
+PROJ_DIR = TESTS_DIR.parent
 
 ALWAYS_CORE_SUITES: tuple[str, ...] = (
     "lifecycle",
     "embed",
     "keys",
+)
+
+# Include a headless EWM smoke suite alongside the core X11 suites in every
+# non-doc fast-gate impact plan.
+ALWAYS_EWM_PWAYL_SUITES: tuple[str, ...] = (
+    "ewm-real-pwayl",
 )
 
 # Module/IPC/lifecycle/input-focused sanitizer subset (~18 suites) covering all
@@ -106,7 +117,7 @@ def compute_impact_plan(changed_files: list[str]) -> dict:
         }
 
     hermetic: list[str] = list(ALWAYS_CORE_SUITES)
-    extended: list[str] = []
+    extended: list[str] = list(ALWAYS_EWM_PWAYL_SUITES)
     san_needed = False
     steps = {
         "lint": True,
@@ -129,7 +140,7 @@ def compute_impact_plan(changed_files: list[str]) -> dict:
                 "scroll-e2e", "permissions", "perm-edge", "dialogs", "popups",
                 "downloads-ext", "ui-prompts", "search-submit", "office", "community",
             ))
-            _add_unique(extended, ("ewm-features", "ewm-features-pwayl"))
+            _add_unique(extended, ("ewm-features-pwayl", "ewm-features"))
             if "ecef.el" in f or "hints" in f or "caret" in f:
                 steps["wm_matrix"] = True
         elif f.startswith("module/") or f.startswith("protocol/"):
@@ -149,13 +160,13 @@ def compute_impact_plan(changed_files: list[str]) -> dict:
             if any(k in f for k in ("wayland", "ewm")):
                 steps["fuzz"] = True
                 steps["wayland_session"] = True
-                _add_unique(extended, ("ewm-real", "ewm-real-pwayl", "ewm-features", "ewm-features-pwayl", "ewm-ime", "ewm-ime-pwayl"))
+                _add_unique(extended, ("ewm-real-pwayl", "ewm-features-pwayl", "ewm-ime-pwayl", "ewm-real", "ewm-features", "ewm-ime"))
             if any(k in f for k in ("vaapi", "video", "media", "drm")):
                 steps["ihd_contract"] = True
                 steps["vaapi_modifier"] = True
                 steps["wayland_session"] = True
                 _add_unique(hermetic, ("video", "video-pixels", "hwdec-mse", "gpu-required"))
-                _add_unique(extended, ("video-pixels-matrix", "ewm-media", "ewm-media-pwayl"))
+                _add_unique(extended, ("ewm-media-pwayl", "video-pixels-matrix", "ewm-media"))
         elif f.startswith("scripts/patches/") or f.startswith("scripts/cef-args"):
             san_needed = True
             steps["ihd_contract"] = True
@@ -175,6 +186,9 @@ def compute_impact_plan(changed_files: list[str]) -> dict:
                 _add_unique(hermetic, (suite,))
         elif f.startswith("tests/") or f.startswith("scripts/"):
             _add_unique(hermetic, ("nonblocking",))
+
+    # Preserve stable scheduling group order for extended suites.
+    extended.sort(key=suite_schedule_group)
 
     return {
         "changed_files": files,

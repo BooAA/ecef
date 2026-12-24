@@ -1644,5 +1644,45 @@ class ContribScripts(unittest.TestCase):
         self.assertEqual(rg.format_failure_summary_lines({"functional": {"items": [{"name": "lint", "status": "PASS"}]}}), [])
 
 
+class SuiteScheduleOrderTests(unittest.TestCase):
+    """Verify suite scheduling group ordering across test runners."""
+
+    def test_suite_schedule_group_classifier(self):
+        from suite_order import suite_schedule_group
+        for s in ("ewm-real-pwayl", "ewm-media-download-pwayl", "hidden-resources-ewm-pwayl", "cuj@ewm-pwayl"):
+            self.assertEqual(suite_schedule_group(s), 1, s)
+        for s in ("lifecycle", "embed", "stress", "fullscreen-xfwm4", "hidden-resources@xfwm4", "cuj"):
+            self.assertEqual(suite_schedule_group(s), 2, s)
+        for s in ("exwm-full", "keys@exwm", "fullscreen-exwm", "cuj@exwm", "ewm-real", "hidden-resources-ewm", "cuj@ewm-pgtk"):
+            self.assertEqual(suite_schedule_group(s), 3, s)
+
+    def test_select_extended_suites_schedule_order(self):
+        from suite_order import suite_schedule_group
+        all_ext = rg._load_extended_suites()
+        selected, _ = rg.select_extended_suites(all_ext, {"functional"})
+        groups = [suite_schedule_group(s) for s in selected]
+        self.assertEqual(groups, sorted(groups), "select_extended_suites must preserve scheduling order")
+        self.assertIn("ewm-real-pwayl", selected)
+        self.assertIn("stress", selected)
+        self.assertIn("exwm-full", selected)
+        self.assertIn("ewm-real", selected)
+        self.assertLess(selected.index("ewm-real-pwayl"), selected.index("stress"))
+        self.assertLess(selected.index("stress"), selected.index("exwm-full"))
+        self.assertLess(selected.index("stress"), selected.index("ewm-real"))
+
+    def test_run_suite_schedule_order(self):
+        spec = importlib.util.spec_from_file_location("ecef_run_suite_order", str(rg.SCRIPT_DIR / "run-suite.py"))
+        assert spec and spec.loader
+        rs = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rs)
+        sample = ["exwm-full", "ewm-real", "stress", "ewm-real-pwayl", "ewm-media-pwayl", "keys@exwm", "video-pixels-matrix"]
+        scheduled = rs.schedule_suites(sample)
+        groups = [rs.suite_schedule_group(s) for s in scheduled]
+        self.assertEqual(groups, sorted(groups), f"schedule_suites out of scheduling order: {scheduled}")
+        self.assertLess(scheduled.index("ewm-media-pwayl"), scheduled.index("stress"))
+        self.assertLess(scheduled.index("stress"), scheduled.index("exwm-full"))
+        self.assertLess(scheduled.index("stress"), scheduled.index("ewm-real"))
+
+
 if __name__ == "__main__":
     sys.exit(unittest.main())

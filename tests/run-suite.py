@@ -46,6 +46,7 @@ from gpu_x import (  # noqa: E402
     has_dri3,
     validate_display,
 )
+from suite_order import suite_schedule_group  # noqa: E402
 
 MAX_WORKERS = 8
 HEADLESS_MAX_CONCURRENT = 2
@@ -105,13 +106,42 @@ TIER1 = [
 ]
 
 TIER2 = [
+    # Scheduling group 1: headless EWM pwayl suites
+    "ewm-real-pwayl",
+    "ewm-perm-edge-pwayl",
+    "ewm-features-pwayl",
+    "ewm-media-pwayl",
+    "ewm-soak-pwayl",
+    "ewm-ime-pwayl",
+    "ewm-focus-fuzz-pwayl",
+    "ewm-hidpi-pwayl",
+    "hidden-resources-ewm-pwayl",
+    "cuj@ewm-pwayl",
+    # Scheduling group 2: X11 and general suites
     "stress",
     "procs",
     "drm-widevine",
     "perf",
-    "perf@exwm",
     "host-tests",
     "fullscreen-xfwm4",
+    "hidden-resources@xfwm4",
+    "screen-share-source@xfwm4",
+    "focus-fuzz@ime",
+    "ime",
+    "ime-restart",
+    "office-ime",
+    "video-pixels-matrix",
+    "goldens",
+    "screencast",
+    "gpu",
+    "youtube-ui",
+    "youtube-human",
+    "yt-nav",
+    "qa",
+    "cuj",
+    "cuj@hidpi",
+    # Scheduling group 3: EXWM and EWM PGTK suites
+    "perf@exwm",
     "fullscreen-exwm",
     "exwm-switch",
     "exwm-full",
@@ -145,51 +175,33 @@ TIER2 = [
     "permissions@exwm",
     "scale@exwm",
     "focus-fuzz@exwm",
-    "focus-fuzz@ime",
-    "ewm-real",
-    "ewm-real-pwayl",
-    "ewm-perm-edge",
-    "ewm-perm-edge-pwayl",
-    "ewm-features",
-    "ewm-features-pwayl",
-    "ewm-media",
-    "ewm-media-pwayl",
-    "ewm-soak",
-    "ewm-soak-pwayl",
-    "ewm-ime",
-    "ewm-ime-pwayl",
-    "ewm-focus-fuzz",
-    "ewm-focus-fuzz-pwayl",
-    "ewm-hidpi",
-    "ewm-hidpi-pwayl",
-    "hidden-resources@xfwm4",
     "hidden-resources@exwm",
-    "screen-share-source@xfwm4",
     "screen-share-source@exwm",
-    "hidden-resources-ewm",
-    "hidden-resources-ewm-pwayl",
-    "ime",
-    "ime-restart",
-    "office-ime",
     "ime@exwm",
     "ime-spot@exwm",
     "ime-hang@exwm",
     "ime-restart@exwm",
-    "video-pixels-matrix",
     "hwdec-mse@exwm",
-    "goldens",
-    "screencast",
-    "gpu",
-    "youtube-ui",
-    "youtube-human",
-    "yt-nav",
-    "qa",
-    "cuj",
-    "cuj@hidpi",
     "cuj@exwm",
+    "ewm-real",
+    "ewm-perm-edge",
+    "ewm-features",
+    "ewm-media",
+    "ewm-soak",
+    "ewm-ime",
+    "ewm-focus-fuzz",
+    "ewm-hidpi",
+    "hidden-resources-ewm",
     "cuj@ewm-pgtk",
-    "cuj@ewm-pwayl",
 ]
+
+
+def schedule_suites(suites: list[str]) -> list[str]:
+    """Order suites by scheduling group first, then longest estimated runtime first."""
+    return sorted(
+        suites,
+        key=lambda s: (suite_schedule_group(s), -SUITE_ESTIMATED_SECS.get(split_suite_wm(s)[0], 15)),
+    )
 
 # Suites sensitive to X11 window manager focus/raise/reparent policy.
 # Tier-1 runs these under xfwm4 click-to-focus by default; `--wm all` runs the full matrix.
@@ -1066,7 +1078,7 @@ def main() -> int:
                 if need_v10:
                     video10_lock.release()
 
-        scheduled = sorted(suites, key=lambda s: -SUITE_ESTIMATED_SECS.get(split_suite_wm(s)[0], 15))
+        scheduled = schedule_suites(suites)
         if args.serial:
             par_suites: list[str] = []
             ser_suites = scheduled

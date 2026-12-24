@@ -52,6 +52,10 @@ class TestImpactSelection(unittest.TestCase):
         self.assertFalse(plan["steps"]["ceftests"])
         self.assertIn("caret", plan["hermetic_suites"])
         self.assertIn("ewm-features", plan["extended_suites"])
+        self.assertLess(
+            plan["extended_suites"].index("ewm-features-pwayl"),
+            plan["extended_suites"].index("ewm-features"),
+        )
 
     def test_packaging_change_selects_dist_smoke(self):
         plan = ti.compute_impact_plan(["scripts/pack-upload.sh"])
@@ -66,6 +70,17 @@ class TestImpactSelection(unittest.TestCase):
         doc = json.loads(r.stdout)
         self.assertTrue(doc["steps"]["fuzz"])
         self.assertIn("nonblocking", doc["hermetic_suites"])
+
+    def test_suite_schedule_order(self):
+        plan = ti.compute_impact_plan(["host/x11_embed.cpp", "host/wayland_clipboard.cpp"])
+        ext = plan["extended_suites"]
+        self.assertTrue(ext, "expected extended suites")
+        self.assertEqual(ext[0], "ewm-real-pwayl")
+        groups = [ti.suite_schedule_group(s) for s in ext]
+        self.assertEqual(groups, sorted(groups), f"extended_suites not in scheduling order: {ext}")
+        self.assertIn(1, groups)
+        self.assertIn(2, groups)
+        self.assertIn(3, groups)
 
     def test_rc_script_dry_run(self):
         rc_sh = PROJ / "scripts" / "rc.sh"

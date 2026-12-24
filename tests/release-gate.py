@@ -1371,8 +1371,8 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
         ext_env = base_env.copy()
         ext_env["ECEF_TEST_OUT_DIR"] = str(ext_out)
         for k, variant in (
-            ("ECEF_TEST_EMACS_PGTK", "pgtk"),
             ("ECEF_TEST_EMACS_PWAYL", "pwayl"),
+            ("ECEF_TEST_EMACS_PGTK", "pgtk"),
         ):
             val = os.environ.get(k, "").strip()
             if not val:
@@ -1421,13 +1421,13 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
                     "--flake-history", str(ext_fh),
                 ]
         else:
-            print("  [functional] extended-suites (smoke: stress, ewm-real, ewm-real-pwayl)...", flush=True)
+            print("  [functional] extended-suites (smoke: ewm-real-pwayl, stress, ewm-real)...", flush=True)
             ext_cmd = [
                 "python3", str(run_suite_py),
                 "--retries", "0",
                 "--emacs", args.emacs,
                 "--flake-history", str(ext_fh),
-                "stress", "ewm-real", "ewm-real-pwayl",
+                "ewm-real-pwayl", "stress", "ewm-real",
             ]
         if run_ext:
             rc, dur = run_cmd_logged(ext_cmd, log_ext, env=ext_env)
@@ -3561,8 +3561,8 @@ def run_soak(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
     ewm_sh = SCRIPT_DIR / "ewm-real.sh"
     if ewm_sh.is_file():
         for ws, env_var in (
-            ("pgtk", "ECEF_TEST_EMACS_PGTK"),
             ("pwayl", "ECEF_TEST_EMACS_PWAYL"),
+            ("pgtk", "ECEF_TEST_EMACS_PGTK"),
         ):
             eb = os.environ.get(env_var, "").strip()
             if not eb:
