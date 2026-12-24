@@ -10,7 +10,7 @@ Entry point for coding agents. Read this file first, then load only the procedur
   - [docs/agents/optimization-loop.md](docs/agents/optimization-loop.md) — measurement protocol, A/B loop, stopping rules, active optimization inventory
   - [docs/agents/testing-harness.md](docs/agents/testing-harness.md) — test tiers, GPU displays, sanitizers, dogfood harness, video-first visual debugging
   - [docs/agents/release-process.md](docs/agents/release-process.md) — release gate (`functional`, `journeys`, `performance`, `soak`), packaging (`make dist`), portability audit, release-notes template
-  - [docs/agents/cef-upgrade.md](docs/agents/cef-upgrade.md) — bumping CEF/Chromium pin, patch rebasing, 6-point patch evidence standard
+  - [docs/agents/cef-upgrade.md](docs/agents/cef-upgrade.md) — staged CEF/Chromium upgrade handbook (`S0`–`S8`), copy-pasteable recipes, web-compat checks, and 6-point patch evidence standard
   - [docs/agents/dependency-upgrade.md](docs/agents/dependency-upgrade.md) — bumping Emacs/`pwayl`/EWM/EXWM/system pins using `docs/integration-points.md`
 
 ---
@@ -117,7 +117,7 @@ Configurable env vars: `CEF_ROOT`, `CEF_WORK` (`~/cef-build`), `BUILD_DIR` (`bui
 ## 5. Mandatory Rules Summary
 
 - **Root cause only:** Fix underlying bugs; add a regression test for every bug fix; zero retries on hermetic suites.
-- **Engine patches (6-point evidence standard):** Before patching CEF/Chromium or mitigating a suspected leak, complete all 6 steps in [docs/agents/cef-upgrade.md](docs/agents/cef-upgrade.md#engine-patch-6-point-evidence-standard).
+- **Engine patches (6-point evidence standard):** Before patching CEF/Chromium or mitigating a suspected leak, complete all 6 steps in [docs/agents/cef-upgrade.md](docs/agents/cef-upgrade.md#4-engine-patch-6-point-evidence-standard).
 - **Visual/timing UX bugs (video-first rule):** Record `ffmpeg -nostdin` screen video at >= display refresh rate side-by-side with Chrome using frame-numbered content before theorizing; see [docs/agents/testing-harness.md](docs/agents/testing-harness.md#visual-and-timing-issues-video-first-rule).
 - **Measurements:** Always hold `${ECEF_PERF_LOCK:-/tmp/ecef-perf.lock}` (`scripts/perf-run.sh`), require `cpu_busy < 15%` (`/proc/stat` over 10 s), judge efficiency by CPU% and GPU% (never watts), gate memory on PSS, and use interleaved A/B pairs.
 - **Clean git history:** One logical change per commit; fold follow-ups into unpushed commits via `--fixup`/`--autosquash` or `--amend`; never rewrite pushed commits. See [docs/agents/release-process.md](docs/agents/release-process.md#3-git-history-convention).

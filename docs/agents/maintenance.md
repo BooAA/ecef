@@ -79,10 +79,10 @@ No unexplained regression ships.
 
 ## 8. CEF Update Cadence
 
-- **Infrequent, user-initiated upgrades:** Because each CEF/Chromium upgrade requires rebasing engine patches, a full from-source rebuild, full four-phase qualification, and real-hardware Intel verification, engine upgrades are infrequent and user-initiated.
-- **Point and security releases skipped for now:** Intermediate Chromium point and security releases within a branch are skipped unless explicitly requested by the user.
-- **Security trade-off:** Skipping intermediate point releases means upstream Chromium CVEs fixed after the pinned revision remain unpatched until the next deliberate upgrade. Users browsing untrusted sites should weigh this trade-off and inspect `M-x ecef-version` or `BUILD-MANIFEST` for the active Chromium version.
-- When an upgrade is initiated, follow the full rebase, 6-point patch evidence standard, and mandatory pre-RC verification checklist in [docs/agents/cef-upgrade.md](cef-upgrade.md).
+- **Monthly-capable, user-initiated upgrades:** `ecef` maintains a staged CEF/Chromium upgrade handbook (`S0`–`S8`) capable of tracking monthly Chrome stable releases up to a Release Candidate. Upgrades run **only when the user asks**; agents never initiate an unrequested engine bump or publish without explicit approval.
+- **Security-release policy:** Routine Chromium point releases within a branch are folded into the next monthly upgrade. Critical in-the-wild Chromium CVEs follow an expedited `S1`–`S8` path with the same quality gates.
+- **Security trade-off:** Between deliberate upgrades, upstream Chromium fixes landed after the pinned revision remain unapplied until the next upgrade. Users browsing untrusted sites should inspect `M-x ecef-version` or `BUILD-MANIFEST` for the active Chromium version.
+- When an upgrade is initiated, follow the staged `S0`–`S8` runbook, 6-point patch evidence standard, web-compat/canary checks, and hardware checklist in [docs/agents/cef-upgrade.md](cef-upgrade.md).
 
 ---
 

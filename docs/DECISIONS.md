@@ -315,6 +315,27 @@ Users often want to save videos or audio streams loaded by a page (including HLS
 
 ---
 
+## ADR-022: Staged CEF upgrade handbook over hardcoded scripts, prose patch coverage, and minimal non-overlapping checks
+
+Upgrading from CEF 158 to CEF 160 surfaced several concrete failure modes (`use_alloc_token=false`, `DesktopWindowTreeHostLinux::CloseNow()` visibility, `FindTabHelper` incremental search jumps, `ceftests` Secret-portal stalls, Intel `iHD` Tile4 striping, and asymmetric `ext4`-vs-`tmpfs` A/B PSS). To make future upgrades repeatable and monthly-capable (run only when the user asks), `ecef` standardizes a staged `S0`–`S8` flow while keeping only durable, non-overlapping automation.
+
+**Decisions:**
+1. **Handbook of copy-pasteable recipes (`docs/agents/cef-upgrade.md`) instead of dedicated upgrade-orchestration scripts:** Version lookup (Chrome VersionHistory + Spotify CEF index + Bitbucket branches), patch rebase dry runs (`make cef-args` / `patch --dry-run`), `include/` header diffing (`diff -ru` + `grep`), `gn args --list` diffing, and RC orchestration (`make rc`) run at most once a month and depend on external JSON APIs, C++ header syntax, and upstream repo layouts that shift across milestones. Recording short, transparent shell recipes and judgement notes in the handbook avoids maintaining thousands of lines of brittle parser/wrapper code while keeping every lesson from the 158 -> 160 upgrade actionable.
+2. **Document patch test coverage and drop conditions in `docs/patches.md` (keeping `scripts/patches/*.patch` untouched):** `patch_set_sha256_16` hashes the full bytes of `scripts/patches/*.patch` in four places (`scripts/apply-cef-patches.sh`, `scripts/build-cef.sh`, `CMakeLists.txt`, `Makefile`). Recording **Covered by (existing tests)** and prose drop conditions (with exact file/symbol notes) in `docs/patches.md` preserves `patch_set_sha256_16` without maintaining a separate machine-parsed sidecar map or validator.
+3. **Keep only minimal, non-overlapping checks (reuse existing tests everywhere else):**
+   - `tests/ua_client_hints_test.py`: shrunk strictly to version-consistency assertions (default `User-Agent`, `navigator.userAgent`, `Sec-CH-UA`, `Sec-CH-UA-Full-Version-List`, and `navigator.userAgentData` match the pinned Chromium version in `scripts/build-cef.sh`), which `tests/js-world.el` does not cover (it only tests custom per-site UA overrides).
+   - `tests/web-feature-matrix/`: kept strictly as an **optional** S5 handbook tool (not in CTest, `run-suite.py`, or the release gate) to compare 171 web-platform APIs and CSS features across Chromium milestones without adding regular gate overhead.
+   - `tests/version-consistency-test.py`: checks CEF branch/commit/Chromium pin consistency and dynamic patch count across `Makefile`, `README.md`, `docs/`, `CHANGELOG.md`, and `scripts/pack-upload.sh` (not covered by `tests/doc-sync-test.el` or `tests/doc-dev-test.py`).
+   - `tests/release-gate.py` (`pick_prev_build_root`, `evaluate_ab_fs_symmetry`, `prune_artifacts`) and `tests/ewm-real.sh`/`tests/ewm-ime.sh` (exact `EMACS_SOCK` `AF_UNIX` `sun_path` guard): extend existing gate harnesses and `tests/release-gate-test.py` directly.
+4. **Reuse `qa` (`ECEF_TEST_QA_PART=sites`) and `community-live` for blocking old-vs-new live-site comparison in S5:** Running the existing live-site suites interleaved against `old` and `new` builds on the same display/WM provides same-session outage resilience without maintaining a duplicate live-site runner. Every reproducing difference blocks the upgrade unless fixed or explained in upgrade notes (with live-network retries capped at 2 and logged as `FLAKY` in `tests/flake-history.jsonl`).
+
+**Alternatives rejected:**
+- *Dedicated upgrade CLI scripts (`check.py`, `rebase-patches.sh`, `api-diff.py`, `upgrade-rc.sh`) and Make targets:* High maintenance surface for rarely run glue that parses changing upstream JSON APIs, C++ preprocessor guards, and Bitbucket/GN output formats; short recipes in `docs/agents/cef-upgrade.md` plus existing `make cef-args`, `scripts/apply-cef-patches.sh`, and `make rc` achieve the same rigor with far less fragility.
+- *Dedicated standalone `tests/live-canary/` runner and `scripts/patches/TESTS.map` validator:* Duplicated existing gating `qa` sites / `community-live` suites and `docs/patches.md`.
+- *Hashing only diff bodies for `patch_set_sha256_16`:* Would change the hash algorithm across `CMakeLists.txt`, `Makefile`, `build-cef.sh`, and `apply-cef-patches.sh`, breaking compatibility with existing `BUILD-MANIFEST` files and prebuilt tarballs.
+
+---
+
 ## ADR-023: Descriptive integration guide (`docs/integration-points.md`) and dependency-upgrade handbook
 
 Upgrading GNU Emacs `master`, `pwayl`/Skia, EWM, EXWM/`xelb`, CEF/Chromium, or system libraries (VA-API `iHD`, `xdg-desktop-portal-gnome`, GTK4) previously required detective work to recall why `ecef` used a particular hook, private symbol, or engine patch and where to look upstream when it changed.
