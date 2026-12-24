@@ -191,6 +191,15 @@ For the step-by-step pin-bump workflow and batch probing recipe, see [docs/agent
 - **Covered by (existing tests):** `drm-widevine`, `fetch-widevine-test`, `ecef-lisp-widevine-tests`.
 - **Where to look for new or better ways after upgrades:** CEF `CefRegisterWidevineCdm`, `scripts/cef-args.gn` (`enable_widevine=true`), and Google Chrome component manifest format in `scripts/fetch-widevine.sh`. Fully optional.
 
+<a id="cap-media-stream-remux"></a>
+### Remux downloaded local HLS streams into MP4 via optional system `ffmpeg` (`cap-media-stream-remux`)
+
+- **Why ecef needs it:** `M-x ecef-media-download` fetches HLS playlists, keys, and segments inside Chromium's request context (so cookies never appear on any command line) and invokes system `ffmpeg` on local temporary files only to decrypt AES-128 and remux into `.mp4`.
+- **How ecef does it today:**
+  - **System CLI:** Optional `ffmpeg` launched asynchronously from `lisp/ecef-media.el` (`ecef-media-ffmpeg-program` via `make-process` with `-nostdin -protocol_whitelist file,crypto -allowed_extensions ALL -i local.m3u8 [-i audio.m3u8] -c copy` into a staging file in the destination directory).
+- **Covered by (existing tests):** `ewm-media-download-pwayl`, `media-download`, `media-download@exwm`, `ecef-lisp-media-tests`.
+- **Where to look for new or better ways after upgrades:** `ffmpeg` CLI flags (`-protocol_whitelist`, `-allowed_extensions`, `-c copy`, `-movflags`) and HLS demuxer release notes. Direct media downloads (MP4/WebM/MP3) use Chromium's download pipeline without `ffmpeg`, and HLS downloads report a clear message when `ffmpeg` is absent.
+
 ---
 
 ## 5. Screen Sharing and Desktop Portal
@@ -264,14 +273,14 @@ For the step-by-step pin-bump workflow and batch probing recipe, see [docs/agent
 ## 7. Downloads, Printing, and Network
 
 <a id="cap-net-downloads-and-sniffing"></a>
-### Intercept downloads and handle page navigation lifecycle (`cap-net-downloads-and-sniffing`)
+### Intercept downloads, observe media responses, and fetch resources in the page request context (`cap-net-downloads-and-sniffing`)
 
-- **Why ecef needs it:** Downloads stage atomically into `ecef-download-directory` with Emacs mode-line progress and per-MIME actions.
+- **Why ecef needs it:** Downloads stage atomically into `ecef-download-directory` with Emacs mode-line progress and per-MIME actions, and `M-x ecef-media-download` observes media responses and fetches HLS playlists/segments using the page's own cookies and proxy.
 - **How ecef does it today:**
   - **Emacs core:** `mailcap-extension-to-mime`, plus optional `eww-download-directory` / `eww-search-prefix` (checked via `boundp`).
-  - **CEF:** `CefDownloadHandler` and `CefLoadHandler`.
-- **Covered by (existing tests):** `downloads-ext`, `downloads-web`, `ecef-lisp-downloads-tests`, `nav`.
-- **Where to look for new or better ways after upgrades:** CEF `include/cef_download_handler.h` and `include/cef_load_handler.h`.
+  - **CEF:** `CefDownloadHandler`, `CefResourceRequestHandler`, `CefURLRequest`, and `CefLoadHandler`.
+- **Covered by (existing tests):** `downloads-ext`, `downloads-web`, `media-download`, `ewm-media-download-pwayl`, `ecef-lisp-downloads-tests`, `ecef-media-test`, `nav`.
+- **Where to look for new or better ways after upgrades:** CEF `include/cef_download_handler.h`, `include/cef_resource_request_handler.h`, and `include/cef_urlrequest.h`.
 
 <a id="cap-net-printing-and-pdf"></a>
 ### Intercept `window.print()` and export pages to PDF without blocking on GTK/CUPS dialogs (`cap-net-printing-and-pdf`)

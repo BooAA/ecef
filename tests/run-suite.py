@@ -90,6 +90,7 @@ TIER1 = [
     "ui-prompts",
     "downloads-ext",
     "downloads-web",
+    "media-download",
     "plugins",
     "caret",
     "focus",
@@ -111,6 +112,7 @@ TIER2 = [
     "ewm-perm-edge-pwayl",
     "ewm-features-pwayl",
     "ewm-media-pwayl",
+    "ewm-media-download-pwayl",
     "ewm-soak-pwayl",
     "ewm-ime-pwayl",
     "ewm-focus-fuzz-pwayl",
@@ -152,6 +154,7 @@ TIER2 = [
     "ui-prompts@exwm",
     "downloads-ext@exwm",
     "downloads-web@exwm",
+    "media-download@exwm",
     "search-submit@exwm",
     "lost-release@exwm",
     "bug-report@exwm",
@@ -187,6 +190,7 @@ TIER2 = [
     "ewm-perm-edge",
     "ewm-features",
     "ewm-media",
+    "ewm-media-download",
     "ewm-soak",
     "ewm-ime",
     "ewm-focus-fuzz",
@@ -387,6 +391,7 @@ HEADLESS_SUITES: set[str] = {
     "ewm-real", "ewm-real-pwayl", "ewm-perm-edge", "ewm-perm-edge-pwayl",
     "ewm-features", "ewm-features-pwayl",
     "ewm-media", "ewm-media-pwayl",
+    "ewm-media-download", "ewm-media-download-pwayl",
     "ewm-soak", "ewm-soak-pwayl",
     "ewm-ime", "ewm-ime-pwayl", "ewm-focus-fuzz", "ewm-focus-fuzz-pwayl",
     "ewm-hidpi", "ewm-hidpi-pwayl",
@@ -543,7 +548,7 @@ def expand_suites_for_wm(suites: list[str], wm_opt: str) -> list[str]:
 
 
 _EWM_SUITES = (
-    "ewm-real", "ewm-perm-edge", "ewm-features", "ewm-media",
+    "ewm-real", "ewm-perm-edge", "ewm-features", "ewm-media", "ewm-media-download",
     "ewm-soak", "ewm-ime", "ewm-focus-fuzz", "ewm-hidpi", "hidden-resources-ewm",
 )
 

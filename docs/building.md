@@ -45,6 +45,10 @@ make         # fetches/patches/builds the exact pinned CEF, then builds ecef
 
 Check what is currently installed at any time via `make version`, `ecef-host --version`, or `M-x ecef-version`.
 
+## Optional runtime dependency: `ffmpeg`
+
+`M-x ecef-media-download` uses the system `ffmpeg` (any recent release; set `ecef-media-ffmpeg-program` to override) only to decrypt AES-128 and remux already-downloaded local HLS segments into `.mp4`, invoked as `ffmpeg -nostdin -protocol_whitelist file,crypto -allowed_extensions ALL ... -c copy`. It is not needed to build or run `ecef`, and direct MP4/WebM/audio downloads work without it; when it is missing, HLS downloads stop with a message naming the program. `make check` does not require it, and `ffprobe` is used only by the test suite.
+
 ## `Makefile` targets and knobs
 
 | Target | Purpose |

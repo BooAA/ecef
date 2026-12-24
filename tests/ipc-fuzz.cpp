@@ -9,7 +9,9 @@
 
 #include "chromium_flags.h"
 #include "ecef_proto.h"
+#include "hls_parser.h"
 #include "keys.h"
+#include "media_sniffer.h"
 
 #include <cassert>
 #include <cstdint>
@@ -177,30 +179,99 @@ static void fuzzMultiViewProtocol(const uint8_t *data, size_t size)
     ecef_chan_close(&rx);
 }
 
+static void fuzzMediaAndHls(const uint8_t *data, size_t size)
+{
+    const size_t n = size > 4096 ? 4096 : size;
+    std::string text(reinterpret_cast<const char *>(data), n);
+
+    // Split fuzz input into URL/MIME/content pieces for sniffer and HLS parser.
+    size_t nl = text.find('\n');
+    std::string first = (nl == std::string::npos) ? text : text.substr(0, nl);
+    std::string rest = (nl == std::string::npos) ? text : text.substr(nl + 1);
+
+    std::string label;
+    auto kind = ecef::classifyMedia(first, rest.substr(0, std::min<size_t>(rest.size(), 64)), &label);
+    g_sink += static_cast<size_t>(kind) + label.size();
+    g_sink += static_cast<size_t>(ecef::parseMediaSize(first, rest.substr(0, std::min<size_t>(rest.size(), 64))));
+    g_sink += ecef::sanitizeMediaFilename(first, ".mp4").size();
+
+    std::string resolved = ecef::resolveHlsUrl("https://example.com/a/b/master.m3u8", first);
+    g_sink += resolved.size();
+
+    auto parsed = ecef::parseHlsPlaylist(text, "https://example.com/a/b/master.m3u8");
+    g_sink += static_cast<size_t>(parsed.status) + parsed.variants.size() + parsed.segments.size();
+    if (parsed.status == ecef::HlsParseStatus::Ok) {
+        std::vector<std::string> kNames(parsed.keys.size(), "v_key_000.key");
+        std::vector<std::string> mNames(parsed.maps.size(), "v_map_000.bin");
+        std::vector<std::string> sNames(parsed.segments.size(), "v_seg_000000.ts");
+        std::string rw = ecef::rewriteLocalMediaPlaylist(parsed, kNames, mNames, sNames);
+        // Security invariant: rewritten local playlist must never contain \r, \0,
+        // schemes (://), path separators (/ or \), or ".." traversal in any URI/line.
+        assert(rw.find('\r') == std::string::npos);
+        assert(rw.find('\0') == std::string::npos);
+        assert(rw.find("://") == std::string::npos);
+        assert(rw.find("..") == std::string::npos);
+        size_t pos = 0;
+        while (pos < rw.size()) {
+            size_t nl = rw.find('\n', pos);
+            std::string line = (nl == std::string::npos) ? rw.substr(pos) : rw.substr(pos, nl - pos);
+            if (!line.empty() && line[0] != '#') {
+                assert(line.find('/') == std::string::npos);
+                assert(line.find('\\') == std::string::npos);
+                assert(line == "v_seg_000000.ts");
+            } else if (line.rfind("#EXT-X-KEY:", 0) == 0 || line.rfind("#EXT-X-MAP:", 0) == 0) {
+                size_t u = line.find("URI=\"");
+                if (u != std::string::npos) {
+                    size_t endq = line.find('"', u + 5);
+                    assert(endq != std::string::npos);
+                    std::string uri = line.substr(u + 5, endq - (u + 5));
+                    assert(uri.find('/') == std::string::npos);
+                    assert(uri.find('\\') == std::string::npos);
+                    assert(uri.find("..") == std::string::npos);
+                    assert(uri.find("://") == std::string::npos);
+                }
+            }
+            if (nl == std::string::npos) break;
+            pos = nl + 1;
+        }
+        g_sink += rw.size();
+    }
+
+    // Exercise new media IPC command/event framing & essential classification.
+    assert(ecef_msg_is_essential(ECEF_CMD_MEDIA_LIST, 0));
+    assert(ecef_msg_is_essential(ECEF_CMD_MEDIA_DOWNLOAD, 0));
+    assert(ecef_msg_is_essential(ECEF_EVT_MEDIA_LIST, 0));
+}
+
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     if (!data || size == 0) {
         fuzzChromiumFlags(reinterpret_cast<const uint8_t *>(""), 0);
         fuzzKeys(reinterpret_cast<const uint8_t *>(""), 0);
         fuzzMultiViewProtocol(reinterpret_cast<const uint8_t *>(""), 0);
+        fuzzMediaAndHls(reinterpret_cast<const uint8_t *>(""), 0);
         return 0;
     }
 
-    // Run all three domains on small inputs, or dispatch by first byte on larger ones.
+    // Run all four domains on small inputs, or dispatch by first byte on larger ones.
     if (size <= 256) {
         fuzzChromiumFlags(data, size);
         fuzzKeys(data, size);
         fuzzMultiViewProtocol(data, size);
+        fuzzMediaAndHls(data, size);
     } else {
-        switch (data[0] % 3u) {
+        switch (data[0] % 4u) {
         case 0:
             fuzzChromiumFlags(data + 1, size - 1);
             break;
         case 1:
             fuzzKeys(data + 1, size - 1);
             break;
-        default:
+        case 2:
             fuzzMultiViewProtocol(data + 1, size - 1);
+            break;
+        default:
+            fuzzMediaAndHls(data + 1, size - 1);
             break;
         }
     }

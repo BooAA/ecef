@@ -8,6 +8,10 @@ All notable changes to `ecef` are documented in this file.
 
 ## [Unreleased]
 
+### Features
+- **Media sniffer & HLS downloader (`M-x ecef-media-download`):** Passively detects HLS (`.m3u8`) and direct video/audio resources loaded by the current page (`View::OnResourceResponse`, excluding `.ts`/`.m4s` segments and `blob:` URLs), probes HLS master playlists for variant resolution/bitrate and separate audio renditions, and downloads via CEF's own network stack (`CefURLRequest` in the page's request context so cookies never appear on child command lines) into `ecef-media-download-directory` (`~/Downloads`) without clobbering existing files. Optional system `ffmpeg` remuxes local HLS segments (including AES-128 and separate audio) with `-protocol_whitelist file,crypto -allowed_extensions ALL -c copy`; direct files reuse CEF `StartDownload` without `ffmpeg`. Refuses DRM-protected (`SAMPLE-AES*`, Widevine/FairPlay `KEYFORMAT`, `skd://`) and live streams (no `#EXT-X-ENDLIST`) with clear messages (ADR-021).
+- **Downloads manager (`*ecef-downloads*`, `M-x ecef-downloads`):** Unified buffer for direct and HLS downloads showing progress (segments done/total, bytes, speed), with `k` to cancel (stopping requests/remux and cleaning temporary files), `RET` to open the downloaded file, and `d` to open its directory in Dired.
+
 ### Maintenance & Workflow
 - Added [docs/integration-points.md](docs/integration-points.md), a capability-by-capability description of how `ecef` integrates with GNU Emacs, `pwayl`/PGTK, EWM, EXWM/`xelb`, CEF/Chromium (including every engine patch) and system packages: what each mechanism is for, which existing tests cover it, and where to look for better upstream ways after an upgrade.
 - Added the dependency-upgrade handbook in [docs/agents/dependency-upgrade.md](docs/agents/dependency-upgrade.md) with a copy-pasteable isolated batch-Emacs symbol probe (ADR-023).

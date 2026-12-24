@@ -161,12 +161,14 @@ build_ipc() {
         "$CLANGXX" ${CLANG_GCC_FLAG:+$CLANG_GCC_FLAG} -std=c++20 -Wall -Wextra -O1 -g \
             -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer \
             -DECEF_LIBFUZZER -I"$PROJ/host" -I"$PROJ/protocol" -isystem "$CEF_INC" \
-            -o "$out" "$TEST_DIR/ipc-fuzz.cpp" "$PROJ/host/keys.cpp"
+            -o "$out" "$TEST_DIR/ipc-fuzz.cpp" "$PROJ/host/keys.cpp" \
+            "$PROJ/host/media_sniffer.cpp" "$PROJ/host/hls_parser.cpp"
     else
         "$CXX" -std=c++20 -Wall -Wextra -O1 -g \
             -fsanitize=address,undefined -fno-omit-frame-pointer \
             -I"$PROJ/host" -I"$PROJ/protocol" -isystem "$CEF_INC" \
-            -o "$out" "$TEST_DIR/ipc-fuzz.cpp" "$PROJ/host/keys.cpp"
+            -o "$out" "$TEST_DIR/ipc-fuzz.cpp" "$PROJ/host/keys.cpp" \
+            "$PROJ/host/media_sniffer.cpp" "$PROJ/host/hls_parser.cpp"
     fi
 }
 

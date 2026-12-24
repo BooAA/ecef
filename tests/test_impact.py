@@ -141,6 +141,9 @@ def compute_impact_plan(changed_files: list[str]) -> dict:
                 "downloads-ext", "ui-prompts", "search-submit", "office", "community",
             ))
             _add_unique(extended, ("ewm-features-pwayl", "ewm-features"))
+            if "ecef-media" in f:
+                _add_unique(hermetic, ("media-download",))
+                _add_unique(extended, ("ewm-media-download-pwayl", "ewm-media-download"))
             if "ecef.el" in f or "hints" in f or "caret" in f:
                 steps["wm_matrix"] = True
         elif f.startswith("module/") or f.startswith("protocol/"):
@@ -167,6 +170,10 @@ def compute_impact_plan(changed_files: list[str]) -> dict:
                 steps["wayland_session"] = True
                 _add_unique(hermetic, ("video", "video-pixels", "hwdec-mse", "gpu-required"))
                 _add_unique(extended, ("ewm-media-pwayl", "video-pixels-matrix", "ewm-media"))
+            if any(k in f for k in ("hls_parser", "media_sniffer", "media_downloader")):
+                steps["fuzz"] = True
+                _add_unique(hermetic, ("media-download",))
+                _add_unique(extended, ("ewm-media-download-pwayl", "ewm-media-download"))
         elif f.startswith("scripts/patches/") or f.startswith("scripts/cef-args"):
             san_needed = True
             steps["ihd_contract"] = True

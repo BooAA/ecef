@@ -82,6 +82,26 @@ class TestImpactSelection(unittest.TestCase):
         self.assertIn(2, groups)
         self.assertIn(3, groups)
 
+    def test_media_downloader_change_selects_media_download_suites(self):
+        for changed in (
+            "lisp/ecef-media.el",
+            "host/hls_parser.cpp",
+            "host/media_sniffer.cpp",
+            "host/media_downloader.cpp",
+        ):
+            with self.subTest(changed=changed):
+                plan = ti.compute_impact_plan([changed])
+                self.assertIn("media-download", plan["hermetic_suites"])
+                ext = plan["extended_suites"]
+                self.assertIn("ewm-media-download-pwayl", ext)
+                self.assertIn("ewm-media-download", ext)
+                self.assertLess(
+                    ext.index("ewm-media-download-pwayl"),
+                    ext.index("ewm-media-download"),
+                )
+                if changed.startswith("host/"):
+                    self.assertTrue(plan["steps"]["fuzz"])
+
     def test_rc_script_dry_run(self):
         rc_sh = PROJ / "scripts" / "rc.sh"
         self.assertTrue(rc_sh.is_file())

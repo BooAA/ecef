@@ -297,6 +297,24 @@ ADR-019 restored clean Intel VA-API video on X11/Xwayland by forcing `LINEAR` VP
 
 ---
 
+## ADR-021: Browser-stack HLS media downloader with local-only `ffmpeg` remux via Emacs `make-process`
+
+Users often want to save videos or audio streams loaded by a page (including HLS `.m3u8` playlists with separate audio renditions or AES-128 encryption) into `~/Downloads` without reaching for external browser extensions or copying cookies manually.
+
+**Decision:**
+1. **Passive sniffing in `ecef-host`:** Override `CefResourceRequestHandler::OnResourceResponse` on `View` (`TID_IO`) to record HTTP(S) HLS playlists and direct `video/*` / `audio/*` responses (excluding `.ts`/`.m4s` segments and `blob:`/MSE URLs) into a mutex-protected, de-duplicated, capped per-view list (`host/media_sniffer.{h,cpp}`), cleared on main-frame navigation.
+2. **Browser-stack fetching (`CefURLRequest`), never passing cookies to `ffmpeg`:** `host/media_downloader.{h,cpp}` (owned by `Host`, holding `CefRefPtr<CefRequestContext>` so closing a view does not break active jobs) fetches HLS manifests, AES-128 keys, init maps, and segments via `CefURLRequest` with `UR_FLAG_ALLOW_STORED_CREDENTIALS | UR_FLAG_NO_RETRY_ON_5XX`, referrer, and User-Agent, in parallel (default 6) with bounded retries (up to 3) on transient errors. All files stream to a private `0700` temporary directory under `$TMPDIR/ecef-media-XXXXXX` (default `/tmp`), and `host/hls_parser.{h,cpp}` strictly validates attributes (including `IV` hex format and line endings) and rewrites the playlist to flat generated local filenames (`v_seg_000000.ts`, `v_key_000.key`), preventing path traversal and directive injection by construction.
+3. **Local-only `ffmpeg` remux launched from Emacs Lisp (`make-process`):** Once all segments are fetched, `ecef-host` emits `ECEF_EVT_DOWNLOAD` (`state: "fetched"`), and `lisp/ecef-media.el` spawns system `ffmpeg` asynchronously via `make-process` with `-nostdin -protocol_whitelist file,crypto -allowed_extensions ALL -i local.m3u8 [-i audio.m3u8 -map 0:v -map 1:a] -c copy -movflags +faststart <dest-dir>/.<name>.<id>.<pid>.<n>.ecef-part.mp4` and performs a same-directory atomic `rename-file` to a symlink-safe non-clobbering path in `ecef-media-download-directory` on exit 0, then deletes the temp directory. Direct media files (MP4/WebM/MP3) use CEF's existing `StartDownload` pipeline without `ffmpeg`.
+4. **Unified download tracking (`*ecef-downloads*`):** Reuse `ECEF_EVT_DOWNLOAD` (513), `ECEF_CMD_DOWNLOAD_ACTION` (132), and `ecef--downloads` for both direct and HLS downloads so mode-line progress, cancellation (`k`), file open (`RET`), and directory open (`d`) share one mechanism.
+5. **Scope & legal/technical boundary:** Only download content you have rights to. DRM-protected streams (`METHOD=SAMPLE-AES*`, Widevine/FairPlay/PlayReady `KEYFORMAT`, `skd://`), live streams (missing `#EXT-X-ENDLIST`), and byte-range HLS playlists (`#EXT-X-BYTERANGE` / `#EXT-X-MAP BYTERANGE`) are explicitly refused with clear messages.
+
+**Alternatives rejected:**
+- *Passing cookies/headers directly to `ffmpeg -headers "Cookie: ..."`:* Exposes session cookies on `ffmpeg`'s process command line (readable by any local user via `/proc/*/cmdline` or `ps`) and misses browser proxy/auth/TLS state.
+- *Spawning `ffmpeg` from `ecef-host` via `fork()`/`exec()`:* Calling `fork()` inside a multithreaded CEF/Chromium process complicates thread/sanitizer safety (especially under TSan), duplicates PATH/error-reporting logic, and forces downloading segments before discovering `ffmpeg` is absent. Launching `ffmpeg` via Emacs `make-process` keeps Emacs non-blocking, allows an upfront `executable-find` check, and integrates cleanly with process cancellation.
+- *Omitting `-protocol_whitelist file,crypto`:* Without an explicit whitelist, any missed remote URI in a playlist could cause `ffmpeg` to open network connections outside the browser's network stack; `-protocol_whitelist file,crypto` enforces local-only access as defense in depth.
+
+---
+
 ## ADR-023: Descriptive integration guide (`docs/integration-points.md`) and dependency-upgrade handbook
 
 Upgrading GNU Emacs `master`, `pwayl`/Skia, EWM, EXWM/`xelb`, CEF/Chromium, or system libraries (VA-API `iHD`, `xdg-desktop-portal-gnome`, GTK4) previously required detective work to recall why `ecef` used a particular hook, private symbol, or engine patch and where to look upstream when it changed.
