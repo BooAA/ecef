@@ -231,5 +231,49 @@
           (with-current-buffer b (setq ecef--id nil))
           (kill-buffer b))))))
 
+(ert-deftest ecef-test-ewm-keep-existing-window-on-late-map ()
+  "Test `ecef--ewm-keep-existing-window' prevents late EWM map from clobbering splits."
+  (let ((buf1 (generate-new-buffer "*ewm-split-left*"))
+        (buf2 (generate-new-buffer "*ewm-split-right*"))
+        (other (generate-new-buffer "*ewm-non-ecef*"))
+        (refreshes 0))
+    (unwind-protect
+        (cl-letf (((symbol-function 'ewm-layout--refresh)
+                   (lambda () (setq refreshes (1+ refreshes)))))
+          (with-current-buffer buf1 (setq-local ecef--id 101))
+          (with-current-buffer buf2 (setq-local ecef--id 102))
+          ;; 1. Unplaced ecef buffer (first ecef-new / popup): returns nil so EWM places it.
+          (delete-other-windows)
+          (set-window-buffer (selected-window) buf1)
+          (should-not (ecef--ewm-keep-existing-window buf2))
+          (should (= refreshes 0))
+          ;; 2. Non-ecef EWM buffer already displayed: returns nil (never interferes).
+          (let* ((w-left (selected-window))
+                 (w-right (split-window-right)))
+            (set-window-buffer w-left buf1)
+            (set-window-buffer w-right other)
+            (select-window w-left)
+            (should-not (ecef--ewm-keep-existing-window other))
+            (should (= refreshes 0))
+            ;; 3. Already-displayed ecef buffer in split: late map-surface hook claims
+            ;; placement, refreshes layout, and leaves w-left untouched.
+            (set-window-buffer w-right buf2)
+            (select-window w-left)
+            (dlet ((ewm-place-surface-functions nil)
+                   (ecef--ewm-advice-installed nil))
+              (ecef--ewm-ensure-advice)
+              (should (memq #'ecef--ewm-keep-existing-window ewm-place-surface-functions))
+              (unless (run-hook-with-args-until-success 'ewm-place-surface-functions buf2)
+                ;; Would have clobbered w-left via pop-to-buffer-same-window.
+                (set-window-buffer (selected-window) buf2)))
+            (should (= refreshes 1))
+            (should (eq (window-buffer w-left) buf1))
+            (should (eq (window-buffer w-right) buf2)))
+          (delete-other-windows))
+      (dolist (b (list buf1 buf2 other))
+        (when (buffer-live-p b)
+          (with-current-buffer b (setq-local ecef--id nil))
+          (kill-buffer b))))))
+
 (provide 'test-ecef-ewm)
 ;;; test-ecef-ewm.el ends here

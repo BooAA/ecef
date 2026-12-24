@@ -112,6 +112,7 @@
 (defvar ewm-surface-app)
 (defvar ewm-surface-title)
 (defvar ewm-surface-mode-hook)
+(defvar ewm-place-surface-functions)
 (defvar ewm-update-app-hook)
 (defvar ewm-update-title-hook)
 (defvar eww-download-directory)
@@ -5492,6 +5493,20 @@ Emacs Quail input methods (which bind `overriding-terminal-local-map') do
 not trigger surface deactivation and abort `text-input-v3' composition."
   (not (bound-and-true-p ewm-text-input--composing)))
 
+(defun ecef--ewm-keep-existing-window (buffer)
+  "Return non-nil when `ecef' BUFFER is already displayed in a visible window.
+WHY: EWM pairs a surface buffer on `create-surface', before Chromium commits
+its first Wayland frame (`map-surface').  If the user or a split already
+placed BUFFER in a visible window before `map-surface' arrives, letting
+`ewm--place-surface-buffer' run `pop-to-buffer-same-window' clobbers the
+currently selected window with a duplicate copy of BUFFER."
+  (when (and (buffer-live-p buffer)
+             (buffer-local-value 'ecef--id buffer)
+             (get-buffer-window buffer 'visible))
+    (when (fboundp 'ewm-layout--refresh)
+      (ewm-layout--refresh))
+    t))
+
 (defun ecef--ewm-ensure-advice ()
   "Install EWM advice for intercept keys and mode-line flushing once."
   (unless ecef--ewm-advice-installed
@@ -5501,6 +5516,8 @@ not trigger surface deactivation and abort `text-input-v3' composition."
     (when (fboundp 'ewm--place-surface-buffer)
       (advice-add 'ewm--place-surface-buffer :after
                   #'ecef--ewm-after-place))
+    (when (boundp 'ewm-place-surface-functions)
+      (add-hook 'ewm-place-surface-functions #'ecef--ewm-keep-existing-window))
     (when (fboundp 'ewm-input--sync-keyboard-capture)
       (advice-add 'ewm-input--sync-keyboard-capture :before-until
                   #'ecef--ewm-keep-redirect-capture))

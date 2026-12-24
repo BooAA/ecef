@@ -41,6 +41,15 @@ For the step-by-step pin-bump workflow and batch probing recipe, see [docs/agent
 - **Covered by (existing tests):** `ewm-real-pwayl`, `ewm-features-pwayl`, `ewm-real`, `ewm-features`.
 - **Where to look for new or better ways after upgrades:** EWM `lisp/ewm.el` and `lisp/ewm-layout.el` (for public surface-pairing hooks that could replace advising `ewm--place-surface-buffer`), `pwayl`'s `wayland-32` git log, and CEF `include/views/`.
 
+<a id="cap-embed-ewm-keep-existing-window"></a>
+### Keep EWM from re-placing an already-visible `ecef` buffer (`cap-embed-ewm-keep-existing-window`)
+
+- **Why ecef needs it:** Under EWM, `ecef` pairs a newly created surface buffer on `create-surface` before Chromium commits its first Wayland frame (`map-surface`). If the user or a window split has already placed that `ecef` buffer into a visible window before `map-surface` arrives, EWM's default placement calls `pop-to-buffer-same-window` in the currently selected window, duplicating the buffer and clobbering the other window.
+- **How ecef does it today:**
+  - **EWM:** Registers `ecef--ewm-keep-existing-window` on `ewm-place-surface-functions` (feature-detected with `boundp` so older EWM releases are unchanged); when the mapped buffer is an `ecef` buffer already shown in a visible window (`get-buffer-window ... 'visible`), calls `ewm-layout--refresh` (feature-detected with `fboundp`) and returns non-nil so EWM preserves the existing window layout.
+- **Covered by (existing tests):** `ewm-real-pwayl` (`ewm-split-two-views`), `ewm-real` (`ewm-split-two-views`), `ecef-lisp-tests` (`ecef-test-ewm-keep-existing-window-on-late-map`).
+- **Where to look for new or better ways after upgrades:** EWM `lisp/ewm.el` (`ewm--place-surface-buffer` and `ewm-place-surface-functions`).
+
 <a id="cap-embed-exwm-toplevel"></a>
 ### Run Chromium as a top-level X11 window managed by EXWM (`cap-embed-exwm-toplevel`)
 
