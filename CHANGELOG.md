@@ -20,6 +20,7 @@ All notable changes to `ecef` are documented in this file.
 - Added [docs/integration-points.md](docs/integration-points.md), a capability-by-capability description of how `ecef` integrates with GNU Emacs, `pwayl`/PGTK, EWM, EXWM/`xelb`, CEF/Chromium (including every engine patch) and system packages: what each mechanism is for, which existing tests cover it, and where to look for better upstream ways after an upgrade.
 - Added the dependency-upgrade handbook in [docs/agents/dependency-upgrade.md](docs/agents/dependency-upgrade.md) with a copy-pasteable isolated batch-Emacs symbol probe (ADR-023).
 - Gave `tests/run-suite.py` and test-impact selection one shared, deterministic suite scheduling order (`tests/suite_order.py`).
+- Hardened `tests/release-gate.py`'s artifact pruner to never delete the `--prev`/resolved baseline directory or any directory prefixed with a release git tag (e.g. `v1.2.0-c961fd6-soak`), logging both kept and pruned directories.
 
 ---
 

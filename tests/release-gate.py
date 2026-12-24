@@ -465,15 +465,63 @@ def find_prev_artifact(subpath: str, prev_ver: str | None,
     return None
 
 
-def prune_artifacts(artifacts_root: Path, keep_names: set[str] | None = None) -> list[str]:
+def list_release_git_tags(git_dir: Path | None = None) -> list[str]:
+    """Return release git tags (vX.Y.Z...) from git_dir (or GIT_DIR)."""
+    gdir = git_dir or GIT_DIR
+    if not gdir.is_dir():
+        return []
+    env = os.environ.copy()
+    if any(s in env.get("LD_PRELOAD", "") for s in ("libtsan", "libasan")):
+        env.pop("LD_PRELOAD", None)
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(gdir), "tag", "-l", "v[0-9]*"],
+            env=env, capture_output=True, text=True, check=False, timeout=10,
+        )
+    except OSError:
+        return []
+    if res.returncode != 0:
+        return []
+    return sorted({line.strip() for line in res.stdout.splitlines() if line.strip()})
+
+
+def _matches_tag_prefix(name: str, tag: str) -> bool:
+    if name == tag:
+        return True
+    if name.startswith(tag):
+        nxt = name[len(tag):len(tag) + 1]
+        return not nxt.isdigit()
+    return False
+
+
+def prune_artifacts(
+    artifacts_root: Path,
+    keep_names: set[str] | None = None,
+    protected_prefixes: list[str] | set[str] | None = None,
+    git_dir: Path | None = None,
+) -> list[str]:
+    """Prune stale gate artifact dirs while preserving baselines and git-tagged releases.
+
+    Never deletes:
+      - any dir listed in keep_names (current run, --prev, resolved baseline dir)
+      - any dir whose name starts with a release git tag of this repo (e.g. v1.2.0,
+        v1.2.0-c961fd6-soak)
+    """
     if not artifacts_root.is_dir():
         return []
     keep = set(keep_names or ())
+    tags = sorted(protected_prefixes) if protected_prefixes is not None else list_release_git_tags(git_dir)
+    kept: list[str] = []
     pruned: list[str] = []
     for entry in sorted(artifacts_root.iterdir()):
         if entry.is_symlink() or not entry.is_dir():
             continue
         if entry.name in keep:
+            kept.append(f"{entry.name} (explicit)")
+            continue
+        matched_tag = next((t for t in tags if _matches_tag_prefix(entry.name, t)), None)
+        if matched_tag is not None:
+            kept.append(f"{entry.name} (tag:{matched_tag})")
             continue
         try:
             shutil.rmtree(entry)
@@ -481,6 +529,9 @@ def prune_artifacts(artifacts_root: Path, keep_names: set[str] | None = None) ->
         except OSError as exc:
             print(f"[release-gate] Warning: failed to prune {entry}: {exc}",
                   file=sys.stderr, flush=True)
+    if kept:
+        print(f"[release-gate] Kept {len(kept)} artifact dir(s) in {artifacts_root}: "
+              f"{', '.join(kept)}", flush=True)
     if pruned:
         print(f"[release-gate] Pruned {len(pruned)} artifact dir(s) from {artifacts_root}: "
               f"{', '.join(pruned)}", flush=True)
@@ -4316,6 +4367,10 @@ def main() -> int:
         keep_runs = {version}
         if prev_ver:
             keep_runs.add(prev_ver)
+        if args.prev.strip():
+            keep_runs.add(Path(args.prev.strip()).name)
+        if prev_rel_dir is not None:
+            keep_runs.add(prev_rel_dir.name)
         prune_artifacts(artifacts_root, keep_names=keep_runs)
 
     rel_dir.mkdir(parents=True, exist_ok=True)

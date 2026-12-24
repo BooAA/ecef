@@ -1763,6 +1763,69 @@ class AbFsSymmetryTest(unittest.TestCase):
             self.assertEqual(fake_fs(picked), "ext4")
 
 
+class PruneArtifactsTest(unittest.TestCase):
+    def test_preserves_prev_baseline_and_git_tagged_dirs_and_logs(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            repo = root / "repo"
+            repo.mkdir()
+            # Hermetic git env: ignore user global/system configs and hooks
+            # (e.g. git-secrets) and strip sanitizer preloads under TSan ctest.
+            git_env = _san_clean_env({
+                "GIT_CONFIG_GLOBAL": "/dev/null",
+                "GIT_CONFIG_SYSTEM": "/dev/null",
+            })
+            git_base = ["git", "-C", str(repo), "-c", "core.hooksPath=/dev/null"]
+            subprocess.run(["git", "-C", str(repo), "init", "-q", "--template="], env=git_env, check=True)
+            subprocess.run([*git_base, "config", "user.name", "Test"], env=git_env, check=True)
+            subprocess.run([*git_base, "config", "user.email", "test@example.com"], env=git_env, check=True)
+            (repo / "README").write_text("x\n", encoding="utf-8")
+            subprocess.run([*git_base, "add", "README"], env=git_env, check=True)
+            subprocess.run([*git_base, "commit", "-q", "-m", "init"], env=git_env, check=True)
+            subprocess.run([*git_base, "tag", "v1.1.0"], env=git_env, check=True)
+            subprocess.run([*git_base, "tag", "v1.2.0"], env=git_env, check=True)
+
+            rel = root / "releases"
+            rel.mkdir()
+            for name in (
+                "v1.3.0-rc1",
+                "custom-prev-baseline",
+                "v1.2.0",
+                "v1.2.0-c961fd6-soak",
+                "v1.1.0-rc2",
+                "smoke-20261220",
+                "dev-abcdef1",
+            ):
+                (rel / name).mkdir()
+
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                pruned = rg.prune_artifacts(
+                    rel,
+                    keep_names={"v1.3.0-rc1", "custom-prev-baseline"},
+                    git_dir=repo,
+                )
+
+            self.assertEqual(sorted(pruned), ["dev-abcdef1", "smoke-20261220"])
+            remaining = sorted(p.name for p in rel.iterdir())
+            self.assertEqual(
+                remaining,
+                [
+                    "custom-prev-baseline",
+                    "v1.1.0-rc2",
+                    "v1.2.0",
+                    "v1.2.0-c961fd6-soak",
+                    "v1.3.0-rc1",
+                ],
+            )
+            out = buf.getvalue()
+            self.assertIn("Kept 5 artifact dir(s)", out)
+            self.assertIn("v1.2.0-c961fd6-soak (tag:v1.2.0)", out)
+            self.assertIn("custom-prev-baseline (explicit)", out)
+            self.assertIn("Pruned 2 artifact dir(s)", out)
+            self.assertIn("smoke-20261220", out)
+
+
 def _san_clean_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     """Return os.environ stripped of sanitizer preloads/options for child shells and git."""
     env = {
