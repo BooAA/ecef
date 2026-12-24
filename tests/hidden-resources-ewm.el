@@ -12,7 +12,6 @@
 (require 'cl-lib)
 (require 'seq)
 (require 'json)
-(require 'url-http)
 (require 'ecef)
 
 (defvar ecef-hr-ewm--result nil)
@@ -84,20 +83,36 @@
 
 (defun ecef-hr-ewm--get-count (base-url tag)
   "Fetch HTTP /ping count for TAG from server at BASE-URL."
-  (let ((buf (url-retrieve-synchronously (concat base-url "/counts") t t 3.0)))
-    (if (not (buffer-live-p buf))
-        0
-      (unwind-protect
+  ;; WHY: Avoid Emacs `url-retrieve-synchronously' HTTP/1.0 EOF race (which can
+  ;; return nil under parallel load and silently coerce to 0); read directly
+  ;; over a dedicated `make-network-process' socket and signal on failure.
+  (unless (string-match "\\`http://\\([^:/]+\\):\\([0-9]+\\)" base-url)
+    (error "ecef-hr-ewm--get-count: invalid base-url %S" base-url))
+  (let* ((host (match-string 1 base-url))
+         (port (string-to-number (match-string 2 base-url)))
+         (buf (generate-new-buffer " *hr-ewm-count*"))
+         (proc (make-network-process
+                :name "hr-ewm-count" :buffer buf
+                :host host :service port
+                :coding 'binary :noquery t :sentinel #'ignore))
+         (deadline (+ (float-time) 5.0)))
+    (unwind-protect
+        (progn
+          (process-send-string
+           proc (format "GET /counts HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n\r\n" host))
+          (while (and (process-live-p proc) (< (float-time) deadline))
+            (accept-process-output proc 0.05))
+          (while (accept-process-output proc 0 1))
           (with-current-buffer buf
             (goto-char (point-min))
-            (if (not (re-search-forward "\r?\n\r?\n" nil t))
-                0
-              (let ((tbl (ignore-errors
-                           (json-parse-string
-                            (buffer-substring-no-properties (point) (point-max))
-                            :object-type 'alist))))
-                (or (alist-get (intern tag) tbl) 0))))
-        (kill-buffer buf)))))
+            (unless (re-search-forward "\r?\n\r?\n" nil t)
+              (error "ecef-hr-ewm--get-count: missing headers (url=%s tag=%s raw=%S)"
+                     base-url tag (buffer-string)))
+            (let* ((body (buffer-substring-no-properties (point) (point-max)))
+                   (tbl (json-parse-string body :object-type 'alist)))
+              (or (alist-get (intern tag) tbl) 0))))
+      (when (process-live-p proc) (delete-process proc))
+      (when (buffer-live-p buf) (kill-buffer buf)))))
 
 (defun ecef-hr-ewm--probe-cpu (out host-pid dur)
   "Sample total/GPU/renderer CPU% for HOST-PID over DUR seconds."

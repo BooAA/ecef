@@ -75,6 +75,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 COUNTS[tag] = COUNTS.get(tag, 0) + 1
             self.send_response(200)
             self.send_header('Content-Type', 'text/plain')
+            self.send_header('Content-Length', '2')
             self.send_header('Cache-Control', 'no-store')
             self.end_headers()
             self.wfile.write(b'ok')
@@ -84,6 +85,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 body = json.dumps(COUNTS).encode()
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
             self.send_header('Cache-Control', 'no-store')
             self.end_headers()
             self.wfile.write(body)

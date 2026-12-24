@@ -19,7 +19,6 @@
 
 (require 'ecef-test-lib)
 (require 'json)
-(require 'url-http)
 
 (defvar exwm--id)
 (declare-function exwm-wm-mode "exwm" (&optional arg))
@@ -50,6 +49,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 COUNTS[tag] = COUNTS.get(tag, 0) + 1
             self.send_response(200)
             self.send_header('Content-Type', 'text/plain')
+            self.send_header('Content-Length', '2')
             self.send_header('Cache-Control', 'no-store')
             self.end_headers()
             self.wfile.write(b'ok')
@@ -59,6 +59,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 body = json.dumps(COUNTS).encode()
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
             self.send_header('Cache-Control', 'no-store')
             self.end_headers()
             self.wfile.write(body)
@@ -272,25 +273,35 @@ window.pauseVideo = function() {
 
 (defun ecef-test-hr--get-count (port tag)
   "Fetch HTTP /ping count for TAG from server on PORT."
-  ;; WHY: Python's SimpleHTTPRequestHandler speaks HTTP/1.0 and closes after
-  ;; each response; disabling url-http keep-alives avoids reusing a half-closed
-  ;; socket (which returned an empty buffer -> count 0 under parallel load).
-  (let* ((url-http-attempt-keepalives nil)
-         (url (format "http://127.0.0.1:%d/counts" port))
-         (buf (url-retrieve-synchronously url t t 5.0)))
-    (if (not (buffer-live-p buf))
-        0
-      (unwind-protect
+  ;; WHY: Emacs `url-retrieve-synchronously' runs `accept-process-output nil'
+  ;; and races HTTP/1.0 EOF (`url.el' throws `'exception' -> nil when the
+  ;; socket closes before the sentinel fires under parallel load), which
+  ;; previously coerced silently to 0 (causing bogus negative rates).  Read
+  ;; directly over a dedicated `make-network-process' socket (sub-ms, no
+  ;; subprocess spawn, no `url-http' sentinel race) and signal on failure.
+  (let* ((buf (generate-new-buffer " *hr-count*"))
+         (proc (make-network-process
+                :name "hr-count" :buffer buf
+                :host "127.0.0.1" :service port
+                :coding 'binary :noquery t :sentinel #'ignore))
+         (deadline (+ (float-time) 5.0)))
+    (unwind-protect
+        (progn
+          (process-send-string
+           proc "GET /counts HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+          (while (and (process-live-p proc) (< (float-time) deadline))
+            (accept-process-output proc 0.05))
+          (while (accept-process-output proc 0 1))
           (with-current-buffer buf
             (goto-char (point-min))
-            (if (not (re-search-forward "\r?\n\r?\n" nil t))
-                0
-              (let ((tbl (ignore-errors
-                           (json-parse-string
-                            (buffer-substring-no-properties (point) (point-max))
-                            :object-type 'alist))))
-                (or (alist-get (intern tag) tbl) 0))))
-        (when (buffer-live-p buf) (kill-buffer buf))))))
+            (unless (re-search-forward "\r?\n\r?\n" nil t)
+              (error "ecef-test-hr--get-count: missing headers (port=%d tag=%s raw=%S)"
+                     port tag (buffer-string)))
+            (let* ((body (buffer-substring-no-properties (point) (point-max)))
+                   (tbl (json-parse-string body :object-type 'alist)))
+              (or (alist-get (intern tag) tbl) 0))))
+      (when (process-live-p proc) (delete-process proc))
+      (when (buffer-live-p buf) (kill-buffer buf)))))
 
 (defun ecef-test-hr--paired-buf (vid)
   "Return the paired `exwm-mode' buffer for view VID, or nil."
