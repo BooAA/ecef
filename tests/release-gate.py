@@ -2184,6 +2184,98 @@ def build_prev_release(tarball: Path, scratch_dir: Path, log_path: Path,
     }
 
 
+def get_path_fstype(path: Path) -> str:
+    """Return the Linux filesystem type (e.g. 'ext4', 'tmpfs') for path."""
+    resolved = path.resolve()
+    try:
+        res = subprocess.run(
+            ["stat", "-f", "-c", "%T", str(resolved)],
+            capture_output=True, text=True, check=False, timeout=5,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            return res.stdout.strip()
+    except OSError:
+        pass
+    return "unknown"
+
+
+def check_ab_fs_symmetry(cur_path: Path, prev_path: Path) -> dict:
+    """Verify A/B comparison builds reside on the same filesystem type.
+
+    WHY: Mixing ext4 and tmpfs across A/B builds skewed PSS deltas by 13.6x
+    during the CEF 158->160 upgrade (-46.2 MB vs true -3.4 MB). Recording both
+    resolved paths and filesystem types catches asymmetric setups automatically.
+    """
+    cur_res = cur_path.resolve()
+    prev_res = prev_path.resolve()
+    cur_fs = get_path_fstype(cur_res)
+    prev_fs = get_path_fstype(prev_res)
+    symmetric = (cur_fs == prev_fs) and (cur_fs != "unknown")
+    return {
+        "cur_path": str(cur_res),
+        "cur_fstype": cur_fs,
+        "prev_path": str(prev_res),
+        "prev_fstype": prev_fs,
+        "symmetric": symmetric,
+    }
+
+
+def pick_prev_build_root(cur_path: Path, scratch_dir: Path) -> Path:
+    """Choose an extraction root for build_prev_release on the same filesystem as cur_path.
+
+    WHY: scratch_dir defaults to /tmp (tmpfs) while PROJ_DIR normally lives on
+    ext4. Extracting prev into scratch_dir by default would always trigger an
+    asymmetric ext4-vs-tmpfs A/B comparison. Placing prev on cur_path's own
+    filesystem makes A/B runs symmetric by construction.
+    """
+    cur_res = cur_path.resolve()
+    cur_fs = get_path_fstype(cur_res)
+    if cur_fs == "unknown":
+        return scratch_dir
+
+    # 1. scratch_dir already shares cur_path's filesystem.
+    scratch_probe = scratch_dir if scratch_dir.exists() else scratch_dir.parent
+    if scratch_probe.exists() and get_path_fstype(scratch_probe) == cur_fs:
+        return scratch_dir
+
+    # 2. User cache dir (~/.cache/ecef/...) when on the same filesystem as cur_path.
+    cache_base = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache"))
+    cache_probe = cache_base if cache_base.exists() else Path.home()
+    if cache_probe.exists() and get_path_fstype(cache_probe) == cur_fs and os.access(cache_probe, os.W_OK):
+        return cache_base / "ecef" / f"release-gate-prev-{os.getpid()}"
+
+    # 3. Sibling directory next to cur_path (same mount by construction).
+    if cur_res.parent.exists() and os.access(cur_res.parent, os.W_OK):
+        return cur_res.parent / f".ecef-prev-release-{os.getpid()}"
+
+    return scratch_dir
+
+
+def evaluate_ab_fs_symmetry(cur_path: Path, prev_path: Path, profile: str) -> tuple[dict, dict | None]:
+    """Evaluate A/B filesystem symmetry; return (fs_sym, fail_suite_or_none).
+
+    Any profile that reports an A/B verdict (all profiles except 'smoke') MUST
+    fail when cur_path and prev_path reside on different filesystem types, with
+    no environment-variable bypass. 'smoke' still records fs_symmetry in
+    summary.json without failing the phase.
+    """
+    fs_sym = check_ab_fs_symmetry(cur_path, prev_path)
+    if not fs_sym["symmetric"] and profile != "smoke":
+        detail = (
+            f"asymmetric A/B filesystems: cur={fs_sym['cur_path']} ({fs_sym['cur_fstype']}) "
+            f"vs prev={fs_sym['prev_path']} ({fs_sym['prev_fstype']}); "
+            "both A/B builds must reside on the same filesystem type"
+        )
+        return fs_sym, {
+            "name": "ab-fs-symmetry",
+            "status": "FAIL",
+            "rc": 1,
+            "duration_s": 0.0,
+            "detail": detail,
+        }
+    return fs_sym, None
+
+
 def _load_json_if_exists(path: Path) -> dict | None:
     if not path.is_file():
         return None
@@ -2629,17 +2721,45 @@ def run_performance(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
         prev_tarball = Path(prev_src)
 
     prev_dir: Path | None = None
+    prev_build_root: Path | None = None
     prev_build_info: dict = {
         "source": prev_src,
         "tarball": str(prev_tarball) if prev_tarball else None,
         "status": "SKIP", "duration_s": 0.0, "log": None, "error": None,
     }
-    if prev_tarball is not None:
-        print(f"  [performance] building prev release from {prev_src}...", flush=True)
-        prev_dir, prev_build_info = build_prev_release(
-            prev_tarball, scratch_dir, logs_dir / "prev-build.log", art_dir=art_dir,
+    try:
+        if prev_tarball is not None:
+            prev_build_root = pick_prev_build_root(PROJ_DIR, scratch_dir)
+            prev_build_root.mkdir(parents=True, exist_ok=True)
+            print(f"  [performance] building prev release from {prev_src} (root={prev_build_root})...", flush=True)
+            prev_dir, prev_build_info = build_prev_release(
+                prev_tarball, prev_build_root, logs_dir / "prev-build.log", art_dir=art_dir,
+            )
+            prev_build_info["source"] = prev_src
+
+        return _run_performance_body(
+            args, rel_dir, scratch_dir, displays, prev_summary, t0,
+            art_dir, prev_rel_dir, dm, logs_dir, perf_dir, base_env,
+            disp0, disp1, prev_dir, prev_build_info,
         )
-        prev_build_info["source"] = prev_src
+    finally:
+        if prev_build_root is not None and prev_build_root != scratch_dir:
+            shutil.rmtree(prev_build_root, ignore_errors=True)
+
+
+def _run_performance_body(
+    args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
+    displays: list[str], prev_summary: dict | None, t0: float,
+    art_dir: Path, prev_rel_dir: Path | None, dm: DisplayManager | None,
+    logs_dir: Path, perf_dir: Path, base_env: dict[str, str],
+    disp0: str, disp1: str, prev_dir: Path | None, prev_build_info: dict,
+) -> dict:
+    bench_script = PROJ_DIR / "bench" / "bench.py"
+    chrome_script = PROJ_DIR / "bench" / "bench-chrome.py"
+    std_script = PROJ_DIR / "bench" / "bench-std.py"
+    power_script = PROJ_DIR / "bench" / "bench-power.py"
+    perf_run = PROJ_DIR / "scripts" / "perf-run.sh"
+    lock_prefix = [] if getattr(args, "no_perf_lock", False) else ["sh", str(perf_run)]
 
     suites_status: list[dict] = []
     bench_doc = chrome_doc = std_doc = power_doc = None
@@ -2649,7 +2769,39 @@ def run_performance(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
     iter_dir.mkdir(parents=True, exist_ok=True)
     h2h_enabled = bool(getattr(args, "head_to_head", False))
 
+    fs_sym: dict | None = None
     if prev_dir is not None:
+        fs_sym, fs_fail = evaluate_ab_fs_symmetry(PROJ_DIR, prev_dir, args.profile)
+        prev_build_info["fs_symmetry"] = fs_sym
+        print(
+            f"  [performance] A/B paths: cur={fs_sym['cur_path']} ({fs_sym['cur_fstype']}) "
+            f"vs prev={fs_sym['prev_path']} ({fs_sym['prev_fstype']}) "
+            f"symmetric={fs_sym['symmetric']}",
+            flush=True,
+        )
+        if fs_fail is not None:
+            print(f"  [performance] FAIL: {fs_fail['detail']}", flush=True)
+            suites_status.append(fs_fail)
+            return {
+                "verdict": "FAIL",
+                "duration_s": round(time.monotonic() - t0, 2),
+                "comparison_mode": "interleaved",
+                "prev_build": prev_build_info,
+                "fs_symmetry": fs_sym,
+                "interleaving": None,
+                "suites": suites_status,
+                "metrics": {},
+                "prev_interleaved_metrics": None,
+                "deltas": [],
+                "interleaved_deltas": None,
+                "stored_deltas": [],
+                "regressions": ["ab-fs-symmetry"],
+                "informational_worse": [],
+                "head_to_head": None,
+                "chrome_comparison": None,
+                "std_medians": None,
+                "power_medians": None,
+            }
         prev_bench_script = prev_dir / "bench" / "bench.py"
         if not prev_bench_script.is_file():
             shutil.copytree(PROJ_DIR / "bench", prev_dir / "bench", dirs_exist_ok=True)
@@ -2993,6 +3145,7 @@ def run_performance(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
         "duration_s": round(time.monotonic() - t0, 2),
         "comparison_mode": comparison_mode,
         "prev_build": prev_build_info,
+        "fs_symmetry": fs_sym,
         "interleaving": interleaving_orders if interleaving_orders else None,
         "suites": suites_status,
         "metrics": cur_metrics,

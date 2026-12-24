@@ -16,6 +16,15 @@ set -euo pipefail
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJ="$(dirname "$TEST_DIR")"
 OUT="${ECEF_TEST_OUT_DIR:-/tmp/ecef-ewm-real-$$}"
+RUN_DIR="$OUT/run"
+SOCK="ecef-ewm-real-$$"
+EMACS_SOCK="$RUN_DIR/emacs/$SOCK"
+# WHY: Linux AF_UNIX sun_path is capped at 108 bytes (107 + NUL); fail fast
+# only when the actual Emacs daemon socket path exceeds that limit.
+if [ "${#EMACS_SOCK}" -gt 107 ]; then
+  echo "error: Emacs daemon socket path '$EMACS_SOCK' exceeds Linux AF_UNIX sun_path limit (${#EMACS_SOCK} > 107 bytes); use a shorter ECEF_TEST_OUT_DIR" >&2
+  exit 2
+fi
 RESULT="$OUT/ewm-real.result"
 LOG="$OUT/ewm-real.log"
 EWM_CACHE="${ECEF_EWM_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/ecef-test-elpa/ewm}"
@@ -75,10 +84,8 @@ if [ ! -f "$PROJ/build/host/ecef-host" ] && [ ! -f "$PROJ/host/build/ecef-host" 
 fi
 
 # 3. Launch headless EWM inside the Wayland Emacs in an isolated runtime dir.
-RUN_DIR="$OUT/run"
 mkdir -p "$RUN_DIR" "$OUT/home" "$OUT/xdg/data" "$OUT/xdg/cache" "$OUT/xdg/config" "$OUT/xdg/state" "$OUT/www"
 chmod 700 "$RUN_DIR"
-SOCK="ecef-ewm-real-$$"
 TAG="ecef-ewm-real-$$-$(date +%s)"
 
 cat > "$OUT/www/index.html" <<'HTML'

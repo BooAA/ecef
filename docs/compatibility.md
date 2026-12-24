@@ -24,6 +24,7 @@ Platform, hardware, and Web API support for `ecef` (Linux `x86_64` with a hardwa
 | Process isolation | Strict `--site-per-process` (separate renderer, GPU, network, audio/utility) | Strict `--site-per-process` |
 | OS sandbox | Enabled by default (`no_sandbox = false`): Linux user + PID namespaces + `Seccomp: 2` | Identical |
 | Ubuntu 24.04+ `userns` restriction | Falls back to SUID `chrome-sandbox` (`4755`); otherwise refuses to start unless `ecef-allow-no-sandbox` is explicitly set | Same |
+| Very long `TMPDIR` | Aborts at startup when the Chromium `ProcessSingleton` socket path under `TMPDIR` exceeds the 108-byte `AF_UNIX` limit; use a short `TMPDIR` (for example `/tmp`) | Same |
 | Emacs main-thread isolation | Pure C11 `ecef-module.so` + non-blocking `epoll` + `pidfd_open` + `timerfd` watchdog | N/A |
 
 ## 3. Media, video, and hardware acceleration

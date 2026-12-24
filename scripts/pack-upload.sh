@@ -211,15 +211,16 @@ if [ -n "$CEF_MANIFEST" ] && [ -f "$CEF_MANIFEST" ]; then
     [ -n "$_psha" ] && CEF_PATCH_ID="p${_psha}"
 fi
 
+PATCH_COUNT="$(find "$ECEF_SRC/scripts/patches" -maxdepth 1 -type f -name '*.patch' 2>/dev/null | wc -l | tr -d '[:space:]')"
 BUNDLE_CHANNEL="${CHANNEL}"
 case "$VERSION" in
     *dev*|*rc*)
         PREBUILT_TITLE="# ecef Prebuilt Dev Snapshot (${BUNDLE_TAG})"
-        PREBUILT_STATUS="- **Pre-release snapshot (${BUNDLE_TAG})**: built against self-built CEF \`${CEF_PATCH_ID}\` with 9 minimal CEF/Chromium patches (see \`scripts/patches/\` and [docs/patches.md](docs/patches.md))."
+        PREBUILT_STATUS="- **Pre-release snapshot (${BUNDLE_TAG})**: built against self-built CEF \`${CEF_PATCH_ID}\` with ${PATCH_COUNT} minimal CEF/Chromium patches (see \`scripts/patches/\` and [docs/patches.md](docs/patches.md))."
         ;;
     *)
         PREBUILT_TITLE="# ecef ${VERSION} Prebuilt Bundle (${BUNDLE_TAG})"
-        PREBUILT_STATUS="- **Release \`${VERSION}\`**: built against self-built CEF \`${CEF_PATCH_ID}\` with 9 minimal CEF/Chromium patches (see \`scripts/patches/\` and [docs/patches.md](docs/patches.md))."
+        PREBUILT_STATUS="- **Release \`${VERSION}\`**: built against self-built CEF \`${CEF_PATCH_ID}\` with ${PATCH_COUNT} minimal CEF/Chromium patches (see \`scripts/patches/\` and [docs/patches.md](docs/patches.md))."
         ;;
 esac
 

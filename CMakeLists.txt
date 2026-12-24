@@ -244,3 +244,7 @@ add_test(
     NAME ecef-test-impact-test
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_impact_test.py"
 )
+add_test(
+    NAME ecef-version-consistency-test
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/version-consistency-test.py"
+)

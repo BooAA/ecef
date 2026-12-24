@@ -685,6 +685,7 @@ class PerformanceInterleavedBaseline(unittest.TestCase):
             fake_run = self._make_fake_runner(prev_built, prev_pl=125.0, cur_pl=125.0, calls=calls)
             args = argparse.Namespace(profile="full", emacs="emacs", no_perf_lock=True)
             with mock.patch.object(rg, "build_prev_release", side_effect=fake_build), \
+                 mock.patch.object(rg, "get_path_fstype", return_value="ext4"), \
                  mock.patch.object(rg, "run_cmd_logged", side_effect=fake_run), \
                  contextlib.redirect_stdout(io.StringIO()):
                 perf = rg.run_performance(
@@ -711,6 +712,7 @@ class PerformanceInterleavedBaseline(unittest.TestCase):
             calls.clear()
             fake_bad = self._make_fake_runner(prev_built, prev_pl=100.0, cur_pl=160.0, calls=calls)
             with mock.patch.object(rg, "build_prev_release", side_effect=fake_build), \
+                 mock.patch.object(rg, "get_path_fstype", return_value="ext4"), \
                  mock.patch.object(rg, "run_cmd_logged", side_effect=fake_bad), \
                  contextlib.redirect_stdout(io.StringIO()):
                 perf_bad = rg.run_performance(
@@ -763,6 +765,7 @@ class PerformanceInterleavedBaseline(unittest.TestCase):
             fake_run = self._make_fake_runner(prev_built, prev_pl=100.0, cur_pl=100.0, calls=[], power=power)
             args = argparse.Namespace(profile="full", emacs="emacs", no_perf_lock=True)
             with mock.patch.object(rg, "build_prev_release", side_effect=fake_build), \
+                 mock.patch.object(rg, "get_path_fstype", return_value="ext4"), \
                  mock.patch.object(rg, "run_cmd_logged", side_effect=fake_run), \
                  contextlib.redirect_stdout(io.StringIO()):
                 perf = rg.run_performance(args, rel, root / "scratch", [":189"], None,
@@ -1100,6 +1103,7 @@ class ProfileSelectionAndDedup(unittest.TestCase):
                 with mock.patch.object(rg, "build_prev_release", return_value=(prev_built, {
                     "tarball": "tb", "status": "PASS", "duration_s": 0.1, "log": None, "error": None,
                 })), \
+                     mock.patch.object(rg, "get_path_fstype", return_value="ext4"), \
                      mock.patch.object(rg, "run_cmd_logged", side_effect=fake_run), \
                      contextlib.redirect_stdout(io.StringIO()):
                     perf = rg.run_performance(
@@ -1682,6 +1686,127 @@ class SuiteScheduleOrderTests(unittest.TestCase):
         self.assertLess(scheduled.index("ewm-media-pwayl"), scheduled.index("stress"))
         self.assertLess(scheduled.index("stress"), scheduled.index("exwm-full"))
         self.assertLess(scheduled.index("stress"), scheduled.index("ewm-real"))
+
+
+class AbFsSymmetryTest(unittest.TestCase):
+    def test_symmetric_passes_all_profiles(self):
+        with mock.patch.object(rg, "get_path_fstype", return_value="tmpfs"):
+            for prof in ("release", "nightly", "fast", "smoke"):
+                fs_sym, fail = rg.evaluate_ab_fs_symmetry(Path("/tmp/a"), Path("/tmp/b"), prof)
+                self.assertTrue(fs_sym["symmetric"])
+                self.assertEqual(fs_sym["cur_fstype"], "tmpfs")
+                self.assertEqual(fs_sym["prev_fstype"], "tmpfs")
+                self.assertIsNone(fail)
+
+    def test_asymmetric_fails_non_smoke_with_no_env_bypass(self):
+        def fake_fs(p: Path) -> str:
+            return "ext4" if "cur" in str(p) else "tmpfs"
+
+        with mock.patch.object(rg, "get_path_fstype", side_effect=fake_fs):
+            for prof in ("release", "nightly", "fast"):
+                fs_sym, fail = rg.evaluate_ab_fs_symmetry(Path("/cur"), Path("/prev"), prof)
+                self.assertFalse(fs_sym["symmetric"])
+                self.assertEqual(fs_sym["cur_fstype"], "ext4")
+                self.assertEqual(fs_sym["prev_fstype"], "tmpfs")
+                self.assertIsNotNone(fail)
+                self.assertEqual(fail["name"], "ab-fs-symmetry")
+                self.assertEqual(fail["status"], "FAIL")
+
+            # smoke records fs_symmetry without failing the phase
+            fs_sym, fail = rg.evaluate_ab_fs_symmetry(Path("/cur"), Path("/prev"), "smoke")
+            self.assertFalse(fs_sym["symmetric"])
+            self.assertIsNone(fail)
+
+    def test_run_performance_fails_on_asymmetric_fs(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            rel = root / "releases" / "v1.3.0"
+            prev_rel = root / "releases" / "v1.2.0"
+            prev_rel.mkdir(parents=True)
+            (prev_rel / "ecef-1.2.0.tar.gz").write_bytes(b"fake")
+            prev_built = root / "prev-built"
+            (prev_built / "bench").mkdir(parents=True)
+
+            def fake_fs(p: Path) -> str:
+                return "tmpfs" if str(p).startswith(str(prev_built)) else "ext4"
+
+            args = argparse.Namespace(profile="release", emacs="emacs", no_perf_lock=True)
+            with mock.patch.object(rg, "build_prev_release", return_value=(prev_built, {
+                "tarball": "tb", "status": "PASS", "duration_s": 0.1, "log": None, "error": None,
+            })), \
+                 mock.patch.object(rg, "get_path_fstype", side_effect=fake_fs), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                perf = rg.run_performance(
+                    args, rel, root / "scratch", [":189"], None,
+                    art_dir=rel, prev_rel_dir=prev_rel, dm=None,
+                )
+            self.assertEqual(perf["verdict"], "FAIL")
+            self.assertEqual(perf["regressions"], ["ab-fs-symmetry"])
+            self.assertFalse(perf["fs_symmetry"]["symmetric"])
+            self.assertEqual(perf["fs_symmetry"]["cur_fstype"], "ext4")
+            self.assertEqual(perf["fs_symmetry"]["prev_fstype"], "tmpfs")
+
+    def test_pick_prev_build_root_matches_cur_fs(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            cur = root / "repo"
+            cur.mkdir()
+            scratch = root / "tmp-scratch"
+            scratch.mkdir()
+
+            def fake_fs(p: Path) -> str:
+                return "tmpfs" if "tmp-scratch" in str(p) else "ext4"
+
+            with mock.patch.object(rg, "get_path_fstype", side_effect=fake_fs):
+                picked = rg.pick_prev_build_root(cur, scratch)
+            self.assertNotEqual(picked, scratch)
+            self.assertEqual(fake_fs(picked), "ext4")
+
+
+def _san_clean_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Return os.environ stripped of sanitizer preloads/options for child shells and git."""
+    env = {
+        k: v for k, v in os.environ.items()
+        if k not in ("LD_PRELOAD", "ASAN_OPTIONS", "TSAN_OPTIONS", "UBSAN_OPTIONS")
+    }
+    if extra:
+        env.update(extra)
+    return env
+
+
+class SunPathGuardTest(unittest.TestCase):
+    def test_run_test_allows_real_gate_long_out_dirs(self):
+        long_gate_out = "/tmp/ecef-release-gate-1234567/functional-extended/video-pixels-matrix/mode-vaapi"
+        # WHY: Debian /bin/bash SIGSEGVs under LD_PRELOAD=libtsan.so from SAN=thread ctest.
+        env = _san_clean_env({
+            "ECEF_TEST_OUT_DIR": long_gate_out,
+            "ECEF_TEST_DISPLAY": ":0",  # rejected by display check after OUT parsing (no GPU)
+        })
+        res = subprocess.run(
+            ["bash", str(HERE / "run-test.sh"), "nonexistent-suite"],
+            env=env, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("refusing display :0", res.stderr)
+        self.assertNotIn("too long", res.stderr)
+        self.assertNotIn("sun_path", res.stderr)
+
+    def test_ewm_scripts_reject_actual_overlong_emacs_socket(self):
+        with tempfile.TemporaryDirectory() as d:
+            too_long_out = os.path.join(d, "x" * 90)
+            # WHY: Debian /bin/bash SIGSEGVs under LD_PRELOAD=libtsan.so from SAN=thread ctest.
+            env = _san_clean_env({
+                "ECEF_TEST_OUT_DIR": too_long_out,
+                "ECEF_EWM_IME_IN_BUS": "1",
+            })
+            for script in ("ewm-real.sh", "ewm-ime.sh"):
+                with self.subTest(script=script):
+                    res = subprocess.run(
+                        ["bash", str(HERE / script)],
+                        env=env, capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(res.returncode, 2, f"{script} stderr={res.stderr!r}")
+                    self.assertIn("AF_UNIX sun_path", res.stderr)
 
 
 if __name__ == "__main__":

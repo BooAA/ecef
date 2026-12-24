@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Verify CEF/Chromium pin and patch-count consistency across build scripts, Makefile, and docs.
+
+Exempts scripts/patches/*.patch headers intentionally: editing existing patch
+headers would change patch_set_sha256_16 and invalidate the pinned CEF build
+and prebuilt tarballs (ADR-022). Stale target comments inside patch headers are
+refreshed only during an actual CEF upgrade rebase (stage S1).
+"""
+
+from __future__ import annotations
+
+import re
+import unittest
+from pathlib import Path
+
+PROJ_DIR = Path(__file__).resolve().parent.parent
+BUILD_CEF = PROJ_DIR / "scripts" / "build-cef.sh"
+PACK_UPLOAD = PROJ_DIR / "scripts" / "pack-upload.sh"
+MAKEFILE = PROJ_DIR / "Makefile"
+PATCHES_DIR = PROJ_DIR / "scripts" / "patches"
+
+
+def parse_build_cef_pin() -> tuple[str, str, str, str]:
+    """Return (cef_branch, cef_commit, chromium_full, chromium_major) from scripts/build-cef.sh."""
+    text = BUILD_CEF.read_text(encoding="utf-8")
+    m_br = re.search(r'^CEF_BRANCH="([^"]+)"', text, re.MULTILINE)
+    m_co = re.search(r'^CEF_COMMIT="([^"]+)"', text, re.MULTILINE)
+    m_cr = re.search(r"Chromium\s+(\d+\.\d+\.\d+\.\d+)", text)
+    assert m_br and m_co and m_cr, "Failed to parse CEF pin from scripts/build-cef.sh"
+    cr_full = m_cr.group(1)
+    cr_major = cr_full.split(".", 1)[0]
+    return m_br.group(1), m_co.group(1), cr_full, cr_major
+
+
+class VersionConsistencyTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.branch, cls.commit, cls.cr_full, cls.cr_major = parse_build_cef_pin()
+
+    def test_makefile_help_matches_cef_pin(self) -> None:
+        text = MAKEFILE.read_text(encoding="utf-8")
+        self.assertIn(
+            f"CEF {self.branch} + Chromium {self.cr_major}",
+            text,
+            f"Makefile help should mention 'CEF {self.branch} + Chromium {self.cr_major}'",
+        )
+
+    def test_pack_upload_computes_patch_count_dynamically(self) -> None:
+        text = PACK_UPLOAD.read_text(encoding="utf-8")
+        self.assertNotRegex(
+            text,
+            r"with \d+ minimal CEF/Chromium patches",
+            "scripts/pack-upload.sh must compute patch count dynamically, not hardcode a number",
+        )
+        self.assertIn("${PATCH_COUNT}", text)
+
+    def test_docs_reference_pinned_chromium_version(self) -> None:
+        readme = (PROJ_DIR / "README.md").read_text(encoding="utf-8")
+        self.assertIn(
+            self.cr_full,
+            readme,
+            f"README.md does not mention pinned Chromium version {self.cr_full}",
+        )
+        building = (PROJ_DIR / "docs/building.md").read_text(encoding="utf-8")
+        for token in (self.branch, self.commit, self.cr_full):
+            self.assertIn(
+                token,
+                building,
+                f"docs/building.md does not mention pinned token {token!r}",
+            )
+        for rel in ("docs/patches.md", "docs/compatibility.md"):
+            p = PROJ_DIR / rel
+            text = p.read_text(encoding="utf-8")
+            with self.subTest(doc=rel):
+                self.assertTrue(
+                    (f"CEF {self.cr_major}" in text) or (f"Chromium {self.cr_major}" in text),
+                    f"{rel} does not mention pinned CEF/Chromium {self.cr_major}",
+                )
+
+    def test_docs_patch_count_matches_patches_dir(self) -> None:
+        # WHY: docs/building.md said "nine" patches for a whole release after
+        # Patch #10 landed; spell-out counts drift unless they are checked.
+        words = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six",
+                 7: "seven", 8: "eight", 9: "nine", 10: "ten", 11: "eleven",
+                 12: "twelve", 13: "thirteen", 14: "fourteen", 15: "fifteen"}
+        count = len(list(PATCHES_DIR.glob("*.patch")))
+        text = (PROJ_DIR / "docs/building.md").read_text(encoding="utf-8")
+        stated = re.findall(r"\b(" + "|".join(words.values()) + r") (?:audited )?patches\b", text)
+        self.assertTrue(stated, "docs/building.md should state the engine patch count")
+        for w in stated:
+            self.assertEqual(w, words.get(count, str(count)),
+                             f"docs/building.md says '{w} patches' but scripts/patches/ has {count}")
+
+    def test_readme_tarball_examples_match_release_version(self) -> None:
+        mk = MAKEFILE.read_text(encoding="utf-8")
+        m = re.search(r"^ECEF_VERSION \?= (v\d+\.\d+\.\d+)$", mk, re.MULTILINE)
+        self.assertIsNotNone(m, "Makefile must define ECEF_VERSION ?= vX.Y.Z")
+        readme = (PROJ_DIR / "README.md").read_text(encoding="utf-8")
+        versions = set(re.findall(r"ecef-(v\d+\.\d+\.\d+)-linux-x86_64", readme))
+        self.assertTrue(versions, "README.md should show the release tarball name")
+        self.assertEqual(versions, {m.group(1)},
+                         "README.md tarball/load-path examples must use the Makefile ECEF_VERSION")
+
+    def test_changelog_latest_engine_matches_pin(self) -> None:
+        text = (PROJ_DIR / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn(
+            self.cr_full,
+            text,
+            f"CHANGELOG.md should record pinned Chromium version {self.cr_full}",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -12,6 +12,15 @@ set -euo pipefail
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJ="$(dirname "$TEST_DIR")"
 OUT="${ECEF_TEST_OUT_DIR:-/tmp/ecef-ewm-ime-$$}"
+RUN_DIR="$OUT/run"
+SOCK="ecef-ewm-ime-$$"
+EMACS_SOCK="$RUN_DIR/emacs/$SOCK"
+# WHY: Linux AF_UNIX sun_path is capped at 108 bytes (107 + NUL); fail fast
+# only when the actual Emacs daemon socket path exceeds that limit.
+if [ "${#EMACS_SOCK}" -gt 107 ]; then
+  echo "error: Emacs daemon socket path '$EMACS_SOCK' exceeds Linux AF_UNIX sun_path limit (${#EMACS_SOCK} > 107 bytes); use a shorter ECEF_TEST_OUT_DIR" >&2
+  exit 2
+fi
 RESULT="$OUT/ewm-ime.result"
 LOG="$OUT/ewm-ime.log"
 EWM_CACHE="${ECEF_EWM_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/ecef-test-elpa/ewm}"
@@ -106,10 +115,8 @@ EOF
   exec dbus-run-session --config-file="$IME_HOME/session.conf" -- "$0" "$@"
 fi
 
-RUN_DIR="$OUT/run"
 mkdir -p "$RUN_DIR" "$OUT/home" "$OUT/xdg/data" "$OUT/xdg/cache" "$OUT/xdg/config" "$OUT/xdg/state" "$OUT/www"
 chmod 700 "$RUN_DIR"
-SOCK="ecef-ewm-ime-$$"
 TAG="ecef-ewm-ime-$$-$(date +%s)"
 
 cat > "$OUT/www/index.html" <<'HTML'
