@@ -248,3 +248,7 @@ add_test(
     NAME ecef-version-consistency-test
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/version-consistency-test.py"
 )
+add_test(
+    NAME ecef-ua-client-hints-test
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/ua_client_hints_test.py" --self-test
+)

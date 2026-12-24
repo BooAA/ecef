@@ -104,6 +104,7 @@ TIER1 = [
     "community",
     "office",
     "wpt-smoke",
+    "ua-client-hints",
 ]
 
 TIER2 = [
@@ -674,6 +675,13 @@ def run_one(
             "--out", str(out_dir),
             "--result-file", str(out_dir / "wpt-smoke.result"),
         ]
+    elif suite == "ua-client-hints":
+        cmd = [
+            "python3", str(test_dir / "ua_client_hints_test.py"),
+            "--display", disp,
+            "--out", str(out_dir),
+        ]
+        exit_code_only = True
     elif suite == "screencast":
         cmd = [
             "python3", str(test_dir / "screencast" / "screencast_test.py"),

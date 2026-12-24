@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>ecef Web-Platform Feature Matrix Probe</title>
+  <style>
+    @layer base {
+      :root { --probe-color: oklch(0.7 0.2 150); }
+    }
+    body {
+      font-family: sans-serif;
+      background: #ffffff;
+      color: #111111;
+    }
+  </style>
+</head>
+<body>
+  <h1 id="status">Probing...</h1>
+  <div id="shadow-host"></div>
+  <dialog id="probe-dialog"></dialog>
+  <div id="probe-popover" popover></div>
+  <script>
+    (async () => {
+      const features = {};
+      const checkSync = (name, fn) => {
+        try {
+          features[name] = Boolean(fn());
+        } catch (_e) {
+          features[name] = false;
+        }
+      };
+      const checkAsync = async (name, fn) => {
+        try {
+          features[name] = Boolean(await fn());
+        } catch (_e) {
+          features[name] = false;
+        }
+      };
+
+      // ================================================================
+      // 1. DOM & Core JS
+      // ================================================================
+      checkSync("dom.ResizeObserver", () => typeof ResizeObserver === "function" && Boolean(new ResizeObserver(() => {})));
+      checkSync("dom.IntersectionObserver", () => typeof IntersectionObserver === "function" && Boolean(new IntersectionObserver(() => {})));
+      checkSync("dom.MutationObserver", () => typeof MutationObserver === "function" && Boolean(new MutationObserver(() => {})));
+      checkSync("dom.PerformanceObserver", () => typeof PerformanceObserver === "function");
+      checkSync("dom.ReportingObserver", () => typeof ReportingObserver === "function");
+      checkSync("dom.ShadowDOM", () => {
+        const el = document.getElementById("shadow-host");
+        const sr = el.attachShadow({ mode: "open" });
+        sr.innerHTML = "<span>ok</span>";
+        return Boolean(sr.querySelector("span"));
+      });
+      checkSync("dom.CustomElements", () => {
+        class ProbeEl extends HTMLElement {}
+        if (!customElements.get("ecef-probe-el")) {
+          customElements.define("ecef-probe-el", ProbeEl);
+        }
+        return document.createElement("ecef-probe-el") instanceof ProbeEl;
+      });
+      checkSync("dom.AbortController", () => {
+        const ac = new AbortController();
+        ac.abort();
+        return ac.signal.aborted === true;
+      });
+      checkSync("dom.AbortSignal_timeout", () => typeof AbortSignal.timeout === "function");
+      checkSync("dom.AbortSignal_any", () => typeof AbortSignal.any === "function");
+      checkSync("js.structuredClone", () => {
+        const src = { a: 1, b: new Uint8Array([2, 3]) };
+        const dst = structuredClone(src);
+        return dst.a === 1 && dst.b[1] === 3 && dst !== src;
+      });
+      checkSync("dom.URLPattern", () => {
+        const p = new URLPattern({ pathname: "/items/:id" });
+        return p.test("https://example.invalid/items/42");
+      });
+      checkSync("dom.URL", () => new URL("https://example.invalid/a?x=1").searchParams.get("x") === "1");
+      checkSync("dom.URLSearchParams", () => new URLSearchParams("k=v").get("k") === "v");
+      checkSync("dom.CompressionStream", () => typeof CompressionStream === "function" && Boolean(new CompressionStream("gzip")));
+      checkSync("dom.DecompressionStream", () => typeof DecompressionStream === "function" && Boolean(new DecompressionStream("gzip")));
+      checkSync("dom.TextEncoder", () => new TextEncoder().encode("abc").length === 3);
+      checkSync("dom.TextDecoder", () => new TextDecoder().decode(new Uint8Array([97, 98])) === "ab");
+      checkSync("dom.BroadcastChannel", () => {
+        const bc = new BroadcastChannel("ecef-probe");
+        bc.close();
+        return true;
+      });
+      checkSync("dom.MessageChannel", () => {
+        const mc = new MessageChannel();
+        mc.port1.close();
+        mc.port2.close();
+        return Boolean(mc.port1 && mc.port2);
+      });
+      checkSync("dom.queueMicrotask", () => typeof queueMicrotask === "function");
+      checkSync("js.Intl_DateTimeFormat", () => typeof Intl.DateTimeFormat === "function");
+      checkSync("js.Intl_Segmenter", () => Array.from(new Intl.Segmenter("en", { granularity: "word" }).segment("a b")).length >= 2);
+      checkSync("js.Intl_NumberFormat", () => typeof Intl.NumberFormat === "function");
+      checkSync("js.WeakRef", () => typeof WeakRef === "function" && new WeakRef({}).deref() !== undefined);
+      checkSync("js.FinalizationRegistry", () => typeof FinalizationRegistry === "function");
+      checkSync("js.Promise_withResolvers", () => typeof Promise.withResolvers === "function");
+      checkSync("js.Object_groupBy", () => typeof Object.groupBy === "function");
+      checkSync("js.Array_toSorted", () => [3, 1, 2].toSorted().join(",") === "1,2,3");
+      checkSync("js.Set_union", () => new Set([1]).union(new Set([2])).size === 2);
+      checkSync("dom.requestAnimationFrame", () => typeof requestAnimationFrame === "function");
+      checkSync("dom.requestIdleCallback", () => typeof requestIdleCallback === "function");
+      checkSync("dom.NavigationAPI", () => "navigation" in window && typeof window.navigation?.addEventListener === "function");
+      checkSync("dom.PopoverAPI", () => typeof HTMLElement.prototype.showPopover === "function");
+      checkSync("dom.HTMLDialogElement", () => typeof HTMLDialogElement === "function" && typeof document.getElementById("probe-dialog").showModal === "function");
+      checkSync("dom.CustomEvent", () => new CustomEvent("x", { detail: 7 }).detail === 7);
+
+      // ================================================================
+      // 2. Storage & Network
+      // ================================================================
+      checkSync("net.fetch", () => typeof fetch === "function");
+      checkSync("net.Request", () => typeof Request === "function");
+      checkSync("net.Response", () => typeof Response === "function");
+      checkSync("net.Headers", () => new Headers({ "x-a": "1" }).get("x-a") === "1");
+      checkSync("net.WebSocket", () => typeof WebSocket === "function");
+      checkSync("net.EventSource", () => typeof EventSource === "function");
+      await checkAsync("storage.IndexedDB", () => new Promise((resolve) => {
+        if (!("indexedDB" in window)) return resolve(false);
+        const req = indexedDB.open("ecef-probe-db", 1);
+        req.onupgradeneeded = () => {
+          if (!req.result.objectStoreNames.contains("kv")) req.result.createObjectStore("kv");
+        };
+        req.onsuccess = () => {
+          const db = req.result;
+          db.close();
+          indexedDB.deleteDatabase("ecef-probe-db");
+          resolve(true);
+        };
+        req.onerror = () => resolve(false);
+        req.onblocked = () => resolve(false);
+      }));
+      await checkAsync("storage.CacheStorage", async () => {
+        if (!("caches" in window)) return false;
+        const c = await caches.open("ecef-probe-cache");
+        await caches.delete("ecef-probe-cache");
+        return Boolean(c);
+      });
+      checkSync("storage.localStorage", () => {
+        localStorage.setItem("ecef-probe", "1");
+        const ok = localStorage.getItem("ecef-probe") === "1";
+        localStorage.removeItem("ecef-probe");
+        return ok;
+      });
+      checkSync("storage.sessionStorage", () => {
+        sessionStorage.setItem("ecef-probe", "1");
+        const ok = sessionStorage.getItem("ecef-probe") === "1";
+        sessionStorage.removeItem("ecef-probe");
+        return ok;
+      });
+      await checkAsync("storage.StorageManager_estimate", async () => {
+        if (!navigator.storage?.estimate) return false;
+        const est = await navigator.storage.estimate();
+        return typeof est.quota === "number" && est.quota > 0;
+      });
+      await checkAsync("storage.OPFS_getDirectory", async () => {
+        if (!navigator.storage?.getDirectory) return false;
+        const root = await navigator.storage.getDirectory();
+        return Boolean(root && typeof root.getFileHandle === "function");
+      });
+      checkSync("net.WebTransport", () => typeof WebTransport === "function");
+      checkSync("streams.ReadableStream", () => typeof ReadableStream === "function");
+      checkSync("streams.WritableStream", () => typeof WritableStream === "function");
+      checkSync("streams.TransformStream", () => typeof TransformStream === "function");
+      checkSync("streams.ByteLengthQueuingStrategy", () => typeof ByteLengthQueuingStrategy === "function");
+      checkSync("streams.CountQueuingStrategy", () => typeof CountQueuingStrategy === "function");
+      checkSync("net.sendBeacon", () => typeof navigator.sendBeacon === "function");
+      checkSync("net.FormData", () => {
+        const fd = new FormData();
+        fd.append("k", "v");
+        return fd.get("k") === "v";
+      });
+      checkSync("net.Blob", () => new Blob(["hi"]).size === 2);
+      checkSync("net.FileReader", () => typeof FileReader === "function");
+      checkSync("storage.CookieStore", () => "cookieStore" in window);
+      checkSync("storage.LockManager", () => Boolean(navigator.locks && typeof navigator.locks.request === "function"));
+
+      // ================================================================
+      // 3. Graphics & Media
+      // ================================================================
+      checkSync("gfx.Canvas2D", () => {
+        const c = document.createElement("canvas");
+        c.width = 4; c.height = 4;
+        const ctx = c.getContext("2d");
+        ctx.fillStyle = "#ff0000";
+        ctx.fillRect(0, 0, 4, 4);
+        return ctx.getImageData(0, 0, 1, 1).data[0] === 255;
+      });
+      checkSync("gfx.OffscreenCanvas", () => {
+        const oc = new OffscreenCanvas(4, 4);
+        return Boolean(oc.getContext("2d"));
+      });
+      await checkAsync("gfx.createImageBitmap", async () => {
+        const c = document.createElement("canvas");
+        c.width = 4; c.height = 4;
+        const bmp = await createImageBitmap(c);
+        const ok = bmp.width === 4;
+        bmp.close();
+        return ok;
+      });
+      checkSync("gfx.Path2D", () => typeof Path2D === "function" && Boolean(new Path2D()));
+      checkSync("gfx.WebGL", () => {
+        const c = document.createElement("canvas");
+        const gl = c.getContext("webgl");
+        return Boolean(gl && gl.getParameter(gl.VERSION));
+      });
+      checkSync("gfx.WebGL2", () => {
+        const c = document.createElement("canvas");
+        const gl = c.getContext("webgl2");
+        return Boolean(gl && gl.getParameter(gl.VERSION));
+      });
+      checkSync("gfx.WebGPU_API", () => "gpu" in navigator);
+      await checkAsync("gfx.WebGPU_Adapter", async () => {
+        if (!navigator.gpu?.requestAdapter) return false;
+        const adapter = await navigator.gpu.requestAdapter();
+        return Boolean(adapter);
+      });
+      checkSync("media.AudioContext", () => {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return false;
+        const ctx = new AC();
+        const ok = typeof ctx.sampleRate === "number" && ctx.sampleRate > 0;
+        ctx.close().catch(() => {});
+        return ok;
+      });
+      checkSync("media.OfflineAudioContext", () => typeof OfflineAudioContext === "function");
+      checkSync("media.AudioWorklet", () => typeof AudioWorkletNode === "function");
+      checkSync("media.MediaSource", () => "MediaSource" in window);
+      checkSync("media.MSE_mp4_h264", () => typeof MediaSource !== "undefined" && MediaSource.isTypeSupported('video/mp4; codecs="avc1.42E01E, mp4a.40.2"'));
+      checkSync("media.MSE_webm_vp9", () => typeof MediaSource !== "undefined" && MediaSource.isTypeSupported('video/webm; codecs="vp9, opus"'));
+      checkSync("media.MSE_mp4_av1", () => typeof MediaSource !== "undefined" && MediaSource.isTypeSupported('video/mp4; codecs="av01.0.04M.08"'));
+      checkSync("media.MediaRecorder", () => typeof MediaRecorder === "function");
+      const v = document.createElement("video");
+      const a = document.createElement("audio");
+      checkSync("media.canPlayType_h264", () => v.canPlayType('video/mp4; codecs="avc1.42E01E"') !== "");
+      checkSync("media.canPlayType_vp9", () => v.canPlayType('video/webm; codecs="vp9"') !== "");
+      checkSync("media.canPlayType_av1", () => v.canPlayType('video/mp4; codecs="av01.0.04M.08"') !== "");
+      checkSync("media.canPlayType_aac", () => a.canPlayType('audio/mp4; codecs="mp4a.40.2"') !== "");
+      checkSync("media.canPlayType_opus", () => a.canPlayType('audio/webm; codecs="opus"') !== "");
+      checkSync("media.canPlayType_mp3", () => a.canPlayType("audio/mpeg") !== "");
+      checkSync("media.WebCodecs_VideoDecoder", () => typeof VideoDecoder === "function");
+      checkSync("media.WebCodecs_AudioDecoder", () => typeof AudioDecoder === "function");
+      checkSync("media.WebCodecs_VideoEncoder", () => typeof VideoEncoder === "function");
+      checkSync("media.WebCodecs_AudioEncoder", () => typeof AudioEncoder === "function");
+      checkSync("media.WebCodecs_ImageDecoder", () => typeof ImageDecoder === "function");
+      checkSync("media.PictureInPicture", () => document.pictureInPictureEnabled === true);
+      checkSync("media.Fullscreen", () => document.fullscreenEnabled === true);
+      checkSync("gfx.WebAnimations", () => typeof Element.prototype.animate === "function");
+      checkSync("gfx.SVG", () => document.createElementNS("http://www.w3.org/2000/svg", "svg") instanceof SVGSVGElement);
+
+      // ================================================================
+      // 4. WebRTC & Devices
+      // ================================================================
+      checkSync("webrtc.RTCPeerConnection", () => {
+        const pc = new RTCPeerConnection();
+        const dc = pc.createDataChannel("probe");
+        const ok = dc.label === "probe";
+        dc.close();
+        pc.close();
+        return ok;
+      });
+      checkSync("webrtc.RTCDataChannel", () => typeof RTCDataChannel === "function");
+      checkSync("webrtc.RTCRtpSender", () => typeof RTCRtpSender === "function");
+      checkSync("webrtc.RTCRtpReceiver", () => typeof RTCRtpReceiver === "function");
+      checkSync("devices.MediaDevices", () => Boolean(navigator.mediaDevices));
+      checkSync("devices.getUserMedia", () => typeof navigator.mediaDevices?.getUserMedia === "function");
+      checkSync("devices.getDisplayMedia", () => typeof navigator.mediaDevices?.getDisplayMedia === "function");
+      checkSync("devices.enumerateDevices", () => typeof navigator.mediaDevices?.enumerateDevices === "function");
+      checkSync("devices.ClipboardAPI", () => Boolean(navigator.clipboard && typeof navigator.clipboard.readText === "function"));
+      checkSync("devices.ClipboardItem", () => typeof ClipboardItem === "function");
+      checkSync("devices.Notification", () => "Notification" in window);
+      checkSync("devices.Permissions", () => Boolean(navigator.permissions && typeof navigator.permissions.query === "function"));
+      await checkAsync("devices.Permissions_query_notifications", async () => {
+        const st = await navigator.permissions.query({ name: "notifications" });
+        return typeof st.state === "string";
+      });
+      checkSync("devices.Gamepad", () => typeof navigator.getGamepads === "function");
+      checkSync("devices.PointerLock", () => "requestPointerLock" in document.documentElement);
+      checkSync("devices.PointerEvent", () => typeof PointerEvent === "function");
+      checkSync("devices.Geolocation", () => "geolocation" in navigator);
+      checkSync("devices.WebAuthn_PublicKeyCredential", () => typeof PublicKeyCredential === "function");
+      checkSync("devices.SpeechSynthesis", () => "speechSynthesis" in window);
+      checkSync("devices.WakeLock", () => "wakeLock" in navigator);
+      checkSync("devices.MediaSession", () => "mediaSession" in navigator);
+      checkSync("media.EME_requestMediaKeySystemAccess", () => typeof navigator.requestMediaKeySystemAccess === "function");
+
+      // ================================================================
+      // 5. Workers & WASM
+      // ================================================================
+      await checkAsync("workers.Worker", () => new Promise((resolve) => {
+        if (typeof Worker !== "function") return resolve(false);
+        const blob = new Blob(["self.onmessage = (e) => self.postMessage(e.data + 1);"], { type: "application/javascript" });
+        const url = URL.createObjectURL(blob);
+        const w = new Worker(url);
+        const t = setTimeout(() => { w.terminate(); URL.revokeObjectURL(url); resolve(false); }, 2000);
+        w.onmessage = (ev) => {
+          clearTimeout(t);
+          w.terminate();
+          URL.revokeObjectURL(url);
+          resolve(ev.data === 42);
+        };
+        w.onerror = () => { clearTimeout(t); w.terminate(); URL.revokeObjectURL(url); resolve(false); };
+        w.postMessage(41);
+      }));
+      checkSync("workers.SharedWorker", () => typeof SharedWorker === "function");
+      checkSync("workers.ServiceWorker", () => "serviceWorker" in navigator);
+      checkSync("wasm.WebAssembly", () => typeof WebAssembly === "object" && typeof WebAssembly.instantiate === "function");
+      await checkAsync("wasm.instantiate_minimal", async () => {
+        const bytes = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+        const res = await WebAssembly.instantiate(bytes);
+        return Boolean(res && res.instance);
+      });
+      checkSync("wasm.BigInt", () => {
+        const g = new WebAssembly.Global({ value: "i64", mutable: false }, 123n);
+        return g.value === 123n;
+      });
+      await checkAsync("wasm.SIMD", async () => {
+        // Minimal module with 1 function executing v128.const (0xFD 0x0C) + drop + end.
+        const bytes = new Uint8Array([
+          0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+          0x01, 0x04, 0x01, 0x60, 0x00, 0x00,             // type 0: () -> ()
+          0x03, 0x02, 0x01, 0x00,                         // func 0: type 0
+          0x0a, 0x17, 0x01, 0x15, 0x00,                   // code section (23B), 1 body (21B), 0 locals
+          0xfd, 0x0c,                                     // v128.const
+          0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+          0x1a,                                           // drop
+          0x0b                                            // end
+        ]);
+        const res = await WebAssembly.instantiate(bytes);
+        return Boolean(res && res.instance);
+      });
+      checkSync("workers.crossOriginIsolated", () => window.crossOriginIsolated === true);
+      checkSync("workers.SharedArrayBuffer", () => typeof SharedArrayBuffer === "function" && new SharedArrayBuffer(16).byteLength === 16);
+      checkSync("workers.Atomics", () => typeof Atomics === "object" && typeof Atomics.add === "function");
+
+      // ================================================================
+      // 6. Security & Crypto
+      // ================================================================
+      checkSync("sec.isSecureContext", () => window.isSecureContext === true);
+      await checkAsync("sec.SubtleCrypto_sha256", async () => {
+        if (!crypto?.subtle?.digest) return false;
+        const buf = await crypto.subtle.digest("SHA-256", new Uint8Array([1, 2, 3]));
+        return buf.byteLength === 32;
+      });
+      await checkAsync("sec.WebCrypto_AES_GCM", async () => {
+        if (!crypto?.subtle?.generateKey) return false;
+        const k = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+        return k.type === "secret";
+      });
+      await checkAsync("sec.WebCrypto_ECDSA", async () => {
+        if (!crypto?.subtle?.generateKey) return false;
+        const kp = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+        return Boolean(kp.privateKey && kp.publicKey);
+      });
+      await checkAsync("sec.WebCrypto_Ed25519", async () => {
+        if (!crypto?.subtle?.generateKey) return false;
+        const kp = await crypto.subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"]);
+        return Boolean(kp.privateKey && kp.publicKey);
+      });
+      checkSync("sec.crypto_randomUUID", () => typeof crypto?.randomUUID === "function" && crypto.randomUUID().length === 36);
+      checkSync("sec.crypto_getRandomValues", () => crypto.getRandomValues(new Uint8Array(8)).length === 8);
+      checkSync("sec.TrustedTypes", () => "trustedTypes" in window && typeof trustedTypes.createPolicy === "function");
+      checkSync("sec.SecurityPolicyViolationEvent", () => typeof SecurityPolicyViolationEvent === "function");
+      checkSync("sec.CredentialManagement", () => "credentials" in navigator && typeof navigator.credentials.get === "function");
+
+      // ================================================================
+      // 7. CSS
+      // ================================================================
+      const cssProp = (name, prop, val) => checkSync(name, () => CSS.supports(prop, val));
+      const cssSel = (name, sel) => checkSync(name, () => CSS.supports(`selector(${sel})`));
+
+      cssProp("css.grid", "display", "grid");
+      cssProp("css.subgrid", "grid-template-columns", "subgrid");
+      cssProp("css.flexbox", "display", "flex");
+      cssProp("css.container_queries", "container-type", "inline-size");
+      cssSel("css.selector_has", ":has(*)");
+      cssSel("css.selector_is", ":is(*)");
+      cssSel("css.selector_where", ":where(*)");
+      cssSel("css.nesting", "&");
+      cssProp("css.color_mix", "color", "color-mix(in srgb, red, blue)");
+      cssProp("css.oklch", "color", "oklch(0.7 0.2 150)");
+      cssProp("css.oklab", "color", "oklab(0.7 0.1 -0.1)");
+      cssProp("css.light_dark", "color", "light-dark(black, white)");
+      cssProp("css.backdrop_filter", "backdrop-filter", "blur(4px)");
+      cssProp("css.scroll_snap", "scroll-snap-type", "x mandatory");
+      cssProp("css.aspect_ratio", "aspect-ratio", "16 / 9");
+      cssProp("css.clamp", "width", "clamp(10px, 5vw, 100px)");
+      cssProp("css.custom_properties", "--ecef-var", "1px");
+      checkSync("css.at_layer", () => {
+        const sheet = document.styleSheets[0];
+        return Boolean(sheet && typeof CSSLayerBlockRule === "function" && sheet.cssRules[0] instanceof CSSLayerBlockRule);
+      });
+      checkSync("css.at_property", () => typeof CSS.registerProperty === "function");
+      cssProp("css.dvh", "height", "100dvh");
+      cssProp("css.svh", "height", "100svh");
+      cssProp("css.lvh", "height", "100lvh");
+      cssProp("css.text_wrap_balance", "text-wrap", "balance");
+      cssProp("css.text_wrap_pretty", "text-wrap", "pretty");
+      cssProp("css.anchor_positioning", "anchor-name", "--ecef-a");
+      checkSync("css.view_transitions", () => typeof document.startViewTransition === "function");
+      cssProp("css.scroll_timeline", "animation-timeline", "scroll()");
+      cssProp("css.overscroll_behavior", "overscroll-behavior", "contain");
+      cssProp("css.content_visibility", "content-visibility", "auto");
+      cssProp("css.accent_color", "accent-color", "red");
+      cssProp("css.color_scheme", "color-scheme", "light dark");
+      cssProp("css.transform_3d", "transform", "translate3d(0, 0, 0)");
+      cssProp("css.filter", "filter", "blur(2px)");
+      cssProp("css.clip_path", "clip-path", "circle(50%)");
+      cssProp("css.position_sticky", "position", "sticky");
+      cssProp("css.scrollbar_gutter", "scrollbar-gutter", "stable");
+      cssProp("css.interpolate_size", "interpolate-size", "allow-keywords");
+      checkSync("css.typed_om", () => "attributeStyleMap" in document.body && typeof CSSUnitValue === "function");
+
+      // Sort deterministically
+      const sorted = {};
+      for (const k of Object.keys(features).sort()) {
+        sorted[k] = features[k];
+      }
+
+      let webglRenderer = "";
+      let webglVendor = "";
+      try {
+        const glCanvas = document.createElement("canvas");
+        const gl = glCanvas.getContext("webgl2") || glCanvas.getContext("webgl");
+        if (gl) {
+          const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+          webglRenderer = String(
+            (dbg && gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) ||
+            gl.getParameter(gl.RENDERER) ||
+            ""
+          );
+          webglVendor = String(
+            (dbg && gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL)) ||
+            gl.getParameter(gl.VENDOR) ||
+            ""
+          );
+        }
+      } catch (_e) {}
+
+      const payload = {
+        features: sorted,
+        total: Object.keys(sorted).length,
+        supported: Object.values(sorted).filter(Boolean).length,
+        userAgent: navigator.userAgent,
+        webglRenderer,
+        webglVendor,
+      };
+      window.__featureMatrixResult = payload;
+
+      try {
+        await fetch("/report", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        document.getElementById("status").textContent =
+          `DONE (${payload.supported}/${payload.total})`;
+        document.title = "MATRIX_DONE";
+      } catch (err) {
+        document.getElementById("status").textContent = `REPORT_ERR: ${err}`;
+        document.title = "MATRIX_ERROR";
+      }
+    })();
+  </script>
+</body>
+</html>
