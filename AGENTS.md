@@ -68,7 +68,8 @@ host/                     C++20 ecef-host + ecef-helper (CEF 160 Alloy/Views)
   hls_parser.{h,cpp}      HLS playlist parser, DRM/live refusal, local rewrite
   media_downloader.{h,cpp} Browser-stack (CefURLRequest) HLS segment downloader
 lisp/                     Emacs Lisp UI (ecef.el, ecef-hints.el, ecef-caret.el,
-                          ecef-scroll.el, ecef-report.el, ecef-selftest.el, hints.js)
+                          ecef-scroll.el, ecef-report.el, ecef-selftest.el,
+                          ecef-media.el, hints.js)
 scripts/                  build-cef.sh, cef-args.gn, apply-cef-patches.sh,
                           pack-upload.sh, perf-run.sh, check-runtime.sh,
                           fetch-widevine.sh, patches/*.patch

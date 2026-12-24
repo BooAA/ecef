@@ -709,8 +709,46 @@ and open the file in Emacs via @code{find-file} once complete.
 @end itemize
 
 Active downloads appear in the mode line as @samp{[dl @var{N}%]} (or
-@samp{[dl @var{count}]}).  To cancel an active download, run @kbd{M-x
-ecef-download-cancel @key{RET}} and select the download from completion.
+@samp{[dl @var{count}]}).  To inspect and manage active and recent
+downloads, open the @code{*ecef-downloads*} buffer with @kbd{M-x
+ecef-downloads @key{RET}} (@kbd{k} cancels, @kbd{RET} opens the file,
+@kbd{d} opens its directory in Dired).  To cancel an active download
+directly from the minibuffer, run @kbd{M-x ecef-download-cancel
+@key{RET}} and select the download from completion.
+
+@subsection Media Sniffer and HLS Downloads
+@cindex media sniffer
+@cindex HLS download
+@cindex m3u8 download
+
+@code{ecef-host} passively records downloadable media resources loaded by
+each page (HLS @file{.m3u8} playlists and direct @code{video/*} /
+@code{audio/*} files, excluding individual @file{.ts}/@file{.m4s}
+segments and @code{blob:} URLs).  Run @kbd{M-x ecef-media-download
+@key{RET}} in any @code{ecef} buffer to pick a detected media item via
+@code{completing-read} (showing title, type, HLS variant resolution and
+bitrate, and size when known) and save it to
+@code{ecef-media-download-directory} (default @file{~/Downloads}) without
+clobbering existing files.
+
+For HLS master playlists, @code{ecef-media-download} prompts for a
+quality variant and automatically fetches and merges any associated
+separate audio rendition.  All playlist, key, and segment requests run
+through CEF's own network stack (@code{CefURLRequest}) in the page's
+request context, inheriting cookies, referrer, User-Agent, and proxy
+settings without ever placing cookies on any child-process command line
+or environment.  Segments are written to a private @code{0700} temporary
+directory, the playlist is rewritten to flat local filenames, and system
+@command{ffmpeg} remuxes local files only (with
+@option{-protocol_whitelist file,crypto -allowed_extensions ALL -c copy}).
+@command{ffmpeg} is optional: direct MP4/WebM/audio downloads use CEF's
+native download pipeline and do not require @command{ffmpeg}.
+
+Only download content you have rights to.  DRM-protected streams
+(@code{METHOD=SAMPLE-AES*}, Widevine/FairPlay @code{KEYFORMAT},
+@code{skd://}) and live streams (playlists without
+@code{#EXT-X-ENDLIST}) are not supported and are refused with a clear
+message.
 
 @node Viewing PDFs
 @section Viewing PDFs
@@ -1146,6 +1184,22 @@ open them.  Takes effect when @command{ecef-host} (re)starts.
 Whether printing to PDF via @code{ecef-print-to-pdf} or
 @code{window.print()} includes CSS background colors and images.  The
 default is @code{t}.
+@end defopt
+
+@defopt ecef-media-download-directory
+Directory where @code{ecef-media-download} saves downloaded media files.
+The default is @file{~/Downloads}.
+@end defopt
+
+@defopt ecef-media-ffmpeg-program
+Executable name or path of @command{ffmpeg} used to remux downloaded HLS
+segments into @file{.mp4}.  The default is @code{"ffmpeg"}.  Only needed
+for HLS streams; direct media downloads do not require @command{ffmpeg}.
+@end defopt
+
+@defopt ecef-media-concurrency
+Maximum number of concurrent HLS segment requests performed by
+@command{ecef-host}.  The default is @code{6}.
 @end defopt
 
 @node Media and DRM Options
@@ -1885,6 +1939,41 @@ activates only while fullscreen is active.
 
 @deffn Command ecef-download-cancel id
 Prompt for and cancel the active download with numeric @var{id}.
+@end deffn
+
+@deffn Command ecef-media-download
+List media resources loaded by the current @code{ecef} page using
+@code{completing-read} and download the selected stream or file in the
+background to @code{ecef-media-download-directory}.  For HLS master
+playlists, prompts for a quality variant and merges separate audio
+renditions automatically.
+@end deffn
+
+@deffn Command ecef-downloads
+Display the @code{*ecef-downloads*} buffer listing active and recent
+downloads with progress (segments, bytes, and speed).
+@end deffn
+
+@deffn Command ecef-downloads-mode
+Major mode for the @code{*ecef-downloads*} buffer (derived from
+@code{tabulated-list-mode}).  Binds @kbd{k} to
+@code{ecef-downloads-cancel}, @kbd{RET} to
+@code{ecef-downloads-open-file}, and @kbd{d} to
+@code{ecef-downloads-open-directory}.
+@end deffn
+
+@deffn Command ecef-downloads-cancel
+Cancel the active download at point in @code{*ecef-downloads*}, stopping
+in-flight requests or @command{ffmpeg} remuxing and removing any
+temporary directory.
+@end deffn
+
+@deffn Command ecef-downloads-open-file
+Open the completed download file at point in @code{*ecef-downloads*}.
+@end deffn
+
+@deffn Command ecef-downloads-open-directory
+Open the directory containing the download at point in Dired.
 @end deffn
 
 @deffn Command ecef-print-to-pdf &optional file callback

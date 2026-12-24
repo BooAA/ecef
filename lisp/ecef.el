@@ -119,6 +119,12 @@
 (declare-function dbus-get-name-owner "dbus" (bus service))
 (declare-function notifications-notify "notifications" (&rest params))
 (declare-function browse-url-interactive-arg "browse-url" (prompt))
+(declare-function ecef--handle-media-list "ecef-media" (serial data))
+(declare-function ecef--media-start-ffmpeg-merge "ecef-media" (entry data))
+(declare-function ecef--media-remove-temp-dir "ecef-media" (temp-dir))
+(declare-function ecef--media-remove-staged-file "ecef-media" (path))
+(declare-function ecef--media-handle-host-down "ecef-media" (err))
+(declare-function ecef--downloads-refresh "ecef-media" ())
 (declare-function browse-url-xdg-open "browse-url" (url &optional ignored))
 (defvar ecef-remote-debugging-port)
 (defvar ecef-persist-session-cookies)
@@ -184,6 +190,8 @@
 (defconst ecef--cmd-wheel             141)
 (defconst ecef--cmd-print-to-pdf      142)
 (defconst ecef--cmd-devtools          143)
+(defconst ecef--cmd-media-list        144)
+(defconst ecef--cmd-media-download    145)
 
 ;; Host -> Module events (500..899)
 (defconst ecef--evt-title           500)
@@ -209,6 +217,7 @@
 (defconst ecef--evt-diag            520)
 (defconst ecef--evt-print-result    521)
 (defconst ecef--evt-console           522)
+(defconst ecef--evt-media-list        523)
 
 ;; Module-synthesized lifecycle events (900..999)
 (defconst ecef--evt-host-ready      900)
@@ -1468,15 +1477,22 @@ the current buffer's view."
 (defun ecef--active-download-indicator ()
   "Return a short mode-line indicator for active downloads, or nil."
   (let ((active (seq-filter (lambda (cell)
-                              (eq (plist-get (cdr cell) :state) 'downloading))
+                              (memq (plist-get (cdr cell) :state)
+                                    '(downloading merging)))
                             ecef--downloads)))
     (when active
       (let* ((d (cdar active))
              (rec (or (plist-get d :received) 0))
-             (tot (or (plist-get d :total) 0)))
-        (if (> tot 0)
-            (format "[dl %d%%]" (min 100 (/ (* 100 rec) tot)))
-          (format "[dl %d]" (length active)))))))
+             (tot (or (plist-get d :total) 0))
+             (sd (or (plist-get d :segments-done) 0))
+             (st (or (plist-get d :segments-total) 0)))
+        (cond
+         ((> tot 0)
+          (format "[dl %d%%]" (min 100 (/ (* 100 rec) tot))))
+         ((> st 0)
+          (format "[dl %d%%]" (min 100 (/ (* 100 sd) st))))
+         (t
+          (format "[dl %d]" (length active))))))))
 
 (defun ecef--localhost-p (host)
   "Return non-nil if lowercased HOST refers to a local loopback address."
@@ -2344,7 +2360,7 @@ See docs/DECISIONS.md; can be dropped if Emacs fixes the XIM `XDestroyIC' /
   (interactive
    (let* ((active (seq-filter (lambda (cell)
                                 (memq (plist-get (cdr cell) :state)
-                                      '(prompt downloading)))
+                                      '(prompt downloading merging)))
                               ecef--downloads))
           (choices (mapcar (lambda (cell)
                              (cons (format "%d: %s" (car cell)
@@ -2356,8 +2372,18 @@ See docs/DECISIONS.md; can be dropped if Emacs fixes the XIM `XDestroyIC' /
      (list (cdr (assoc (completing-read "Cancel download: " choices nil t)
                        choices)))))
   (when-let* ((d (alist-get id ecef--downloads))
-              ((memq (plist-get d :state) '(prompt downloading))))
+              ((memq (plist-get d :state) '(prompt downloading merging))))
     (plist-put d :state 'cancelled)
+    (when-let* ((proc (plist-get d :ffmpeg-proc)))
+      (when (process-live-p proc)
+        (delete-process proc))
+      (plist-put d :ffmpeg-proc nil))
+    (when-let* ((tdir (plist-get d :temp-dir)))
+      (ecef--media-remove-temp-dir tdir)
+      (plist-put d :temp-dir nil))
+    (when-let* ((staged (plist-get d :staged-path)))
+      (ecef--media-remove-staged-file staged)
+      (plist-put d :staged-path nil))
     (ecef--prune-downloads)
     (ecef--download-action (plist-get d :view) id "cancel")
     (force-mode-line-update t)))
@@ -2366,7 +2392,7 @@ See docs/DECISIONS.md; can be dropped if Emacs fixes the XIM `XDestroyIC' /
   "Return non-nil if an active download is already targeting PATH."
   (seq-some (lambda (cell)
               (let ((d (cdr cell)))
-                (and (memq (plist-get d :state) '(prompt downloading))
+                (and (memq (plist-get d :state) '(prompt downloading merging))
                      (equal (plist-get d :path) path))))
             ecef--downloads))
 
@@ -2382,6 +2408,7 @@ DIRECTORY defaults to `ecef--download-directory'."
          (cand (expand-file-name name dir))
          (n 1))
     (while (or (file-exists-p cand)
+               (file-symlink-p cand)
                (ecef--download-path-in-use-p cand))
       (setq cand (expand-file-name (format "%s-%d%s" base n (or ext "")) dir)
             n (1+ n)))
@@ -2496,7 +2523,7 @@ Returns the chosen destination path."
        (seq-some (lambda (cell)
                    (let ((d (cdr cell)))
                      (and (eql (plist-get d :view) view-id)
-                          (memq (plist-get d :state) '(prompt downloading)))))
+                          (memq (plist-get d :state) '(prompt downloading merging)))))
                  ecef--downloads)))
 
 (defun ecef--maybe-finish-pending-close (view-id)
@@ -2508,15 +2535,17 @@ Returns the chosen destination path."
       (run-at-time 0 nil #'ecef--handle-close-requested vbuf))))
 
 (defun ecef--downloads-touch ()
-  "Bump `ecef--downloads-gen' so cached mode-line strings refresh."
-  (setq ecef--downloads-gen (1+ ecef--downloads-gen)))
+  "Bump `ecef--downloads-gen' so cached mode-line strings and UI refresh."
+  (setq ecef--downloads-gen (1+ ecef--downloads-gen))
+  (when (fboundp 'ecef--downloads-refresh)
+    (ecef--downloads-refresh)))
 
 (defun ecef--prune-downloads ()
   "Keep active downloads and at most `ecef--downloads-max-completed' terminal ones."
   (let ((term-count 0)
         (kept nil))
     (dolist (cell ecef--downloads)
-      (if (memq (plist-get (cdr cell) :state) '(prompt downloading))
+      (if (memq (plist-get (cdr cell) :state) '(prompt downloading merging))
           (push cell kept)
         (when (< term-count ecef--downloads-max-completed)
           (setq term-count (1+ term-count))
@@ -2574,12 +2603,59 @@ Returns the chosen destination path."
             (message "ecef: download action error: %s"
                      (error-message-string err))))))
       ("progress"
+       (unless entry
+         (let* ((path (plist-get data :path))
+                (raw (or (plist-get data :filename)
+                         (and (stringp path) (file-name-nondirectory path))
+                         "download"))
+                (name (if (string-empty-p raw) "download" raw)))
+           (setq entry (list :id dl-id :view view-id
+                             :url (or (plist-get data :url) "")
+                             :filename name
+                             :path path
+                             :kind (plist-get data :kind)
+                             :state 'downloading
+                             :received 0
+                             :total (or (plist-get data :total) 0)))
+           (push (cons dl-id entry) ecef--downloads)))
        (when entry
          (plist-put entry :state 'downloading)
+         (when-let* ((k (plist-get data :kind)))
+           (plist-put entry :kind k))
+         (when-let* ((p (plist-get data :path)))
+           (unless (string-empty-p p) (plist-put entry :path p)))
+         (when-let* ((td (plist-get data :temp_dir)))
+           (unless (string-empty-p td) (plist-put entry :temp-dir td)))
+         (when-let* ((sd (plist-get data :segments_done)))
+           (plist-put entry :segments-done sd))
+         (when-let* ((st (plist-get data :segments_total)))
+           (plist-put entry :segments-total st))
+         (when-let* ((sp (plist-get data :speed)))
+           (plist-put entry :speed sp))
          (plist-put entry :received (or (plist-get data :received) 0))
          (plist-put entry :total (or (plist-get data :total) 0))
          (ecef--downloads-touch)
          (force-mode-line-update t)))
+      ("fetched"
+       (unless entry
+         (let* ((path (plist-get data :path))
+                (name (or (plist-get data :filename)
+                          (and (stringp path) (file-name-nondirectory path))
+                          "download")))
+           (setq entry (list :id dl-id :view view-id
+                             :url (or (plist-get data :url) "")
+                             :filename name :path path
+                             :kind (plist-get data :kind)
+                             :state 'downloading))
+           (push (cons dl-id entry) ecef--downloads)))
+       (when entry
+         (when-let* ((sd (plist-get data :segments_done)))
+           (plist-put entry :segments-done sd))
+         (when-let* ((st (plist-get data :segments_total)))
+           (plist-put entry :segments-total st))
+         (when-let* ((rec (plist-get data :received)))
+           (plist-put entry :received rec))
+         (ecef--media-start-ffmpeg-merge entry data)))
       ("completed"
        (let ((path (or (plist-get data :path) (and entry (plist-get entry :path))))
              (on-complete (and entry (plist-get entry :on-complete))))
@@ -2598,14 +2674,32 @@ Returns the chosen destination path."
               (funcall on-complete path))))
          (ecef--maybe-finish-pending-close view-id)))
       ((or "cancelled" "interrupted" "failed")
-       (when entry
-         (plist-put entry :state (intern state))
-         (plist-put entry :on-complete nil))
-       (ecef--prune-downloads)
-       (force-mode-line-update t)
-       (message "ecef: download %s (%s)"
-                state (or (and entry (plist-get entry :filename)) dl-id))
-       (ecef--maybe-finish-pending-close view-id)))))
+       (unless entry
+         (when (equal state "failed")
+           (let* ((path (plist-get data :path))
+                  (name (or (plist-get data :filename)
+                            (and (stringp path) (file-name-nondirectory path))
+                            "download")))
+             (setq entry (list :id dl-id :view view-id
+                               :url (or (plist-get data :url) "")
+                               :filename name :path path
+                               :kind (plist-get data :kind)
+                               :state 'failed))
+             (push (cons dl-id entry) ecef--downloads))))
+       (let ((err-msg (plist-get data :error)))
+         (when entry
+           (plist-put entry :state (intern state))
+           (plist-put entry :on-complete nil)
+           (when (and (stringp err-msg) (not (string-empty-p err-msg)))
+             (plist-put entry :error err-msg)))
+         (ecef--prune-downloads)
+         (force-mode-line-update t)
+         (if (and (stringp err-msg) (not (string-empty-p err-msg)))
+             (message "ecef: download %s (%s): %s"
+                      state (or (and entry (plist-get entry :filename)) dl-id) err-msg)
+           (message "ecef: download %s (%s)"
+                    state (or (and entry (plist-get entry :filename)) dl-id)))
+         (ecef--maybe-finish-pending-close view-id))))))
 
 ;;;; UI Request Handling (Permissions, JS Dialogs, File Chooser, Auth, Cert, Screen Share, Context Menu)
 
@@ -3756,7 +3850,9 @@ When TARGET-BUF is non-nil, fail only callbacks belonging to TARGET-BUF."
         ecef--last-diag nil)
   (clrhash ecef--diag-callbacks)
   (ecef--fail-js-callbacks err)
-  (ecef--fail-print-callbacks))
+  (ecef--fail-print-callbacks)
+  (when (fboundp 'ecef--media-handle-host-down)
+    (ecef--media-handle-host-down err)))
 
 (defun ecef--recreate-views ()
   "Recreate all live views on a freshly restarted host."
@@ -3952,6 +4048,10 @@ Strips HTML tags and uninterpolated `$1'-style placeholders."
    ;; DOWNLOAD
    ((= type ecef--evt-download)
     (ecef--handle-download view-id data))
+
+   ;; MEDIA_LIST
+   ((= type ecef--evt-media-list)
+    (ecef--handle-media-list serial data))
 
    ;; NOTIFICATION
    ((= type ecef--evt-notification)
@@ -5585,6 +5685,7 @@ always open a new buffer."
       (ecef-new expanded))))
 
 (require 'ecef-scroll)
+(require 'ecef-media)
 
 (provide 'ecef)
 ;;; ecef.el ends here
