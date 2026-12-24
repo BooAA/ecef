@@ -12,6 +12,7 @@ productivity-checklist.md | Productivity Checklist | chapter | Productivity Chec
 performance.md | Performance | chapter | Performance
 patches.md | Engine Patches | chapter | Engine Patches
 compatibility.md | Compatibility | chapter | Compatibility Matrix
+integration-points.md | Integration Points | chapter | Integration Points
 DECISIONS.md | Architecture Decision Records | chapter | Architecture Decision Records
 glossary.md | Glossary | chapter | Glossary
 agents/cef-upgrade.md | CEF Upgrade Procedure | appendix | CEF Upgrade & Engine Patch Procedure

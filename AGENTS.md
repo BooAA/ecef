@@ -3,6 +3,7 @@
 Entry point for coding agents. Read this file first, then load only the procedure doc needed for your task.
 
 - Architecture & reference manual: [docs/DESIGN.md](docs/DESIGN.md)
+- Integration guide: [docs/integration-points.md](docs/integration-points.md)
 - Decision records (accepted + rejected): [docs/DECISIONS.md](docs/DECISIONS.md)
 - Procedures:
   - [docs/agents/maintenance.md](docs/agents/maintenance.md) — maintenance quality bar, dual-review gate, regression policy, and bug-triage flow
