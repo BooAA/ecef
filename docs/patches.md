@@ -14,7 +14,9 @@
 
 **Chrome comparison and verification:** Chrome natively tracks both audible state (tab speaker icon) and active media playback to exempt playing tabs from background freezing. Verified by `tests/hidden-resources.el` across `xfwm4`, `exwm`, and EWM (`pwayl` and PGTK).
 
-**Drop condition:** Upstream CEF exposes passive audible and playing-media callbacks on `CefDisplayHandler` (see CEF Issue #4333 / PR #4335, which was not in CEF `160.1.0+g2ac1e63+chromium-160.0.8195.19` and did not cover muted video).
+**Covered by (existing tests):** `hidden-resources`, `hidden-resources-ewm-pwayl`, `ceftests` (`AudioOutputTest.*`, `DisplayTest.*`).
+
+**Drop condition:** Upstream CEF exposes passive audible and playing-media callbacks on `CefDisplayHandler` (check `include/cef_display_handler.h` for both `OnAudioStateChanged` and `OnMediaPlayingChanged`; see CEF Issue #4333 / PR #4335, which was not in CEF `160.1.0+g2ac1e63+chromium-160.0.8195.19` and did not cover muted video).
 
 ---
 
@@ -28,7 +30,9 @@
 
 **Chrome comparison and verification:** Chrome manages per-site autoplay in `WebPreferences::autoplay_policy` inside `OverrideWebPreferences`. This patch wires `CefBrowserSettings::playback_requires_gesture` and `CefBrowserHost::SetPlaybackRequiresGesture(bool)` into `ChromeContentBrowserClientCef::OverrideWebPreferences`. Verified by `tests/video.el` and `tests/yt-nav.el`.
 
-**Drop condition:** Upstream CEF exposes per-browser autoplay policy control.
+**Covered by (existing tests):** `video`, `ceftests` (`BrowserSettingsTest.*`, `PreferenceTest.*`).
+
+**Drop condition:** Upstream CEF exposes per-browser autoplay policy control on `CefBrowserHost` (check `include/cef_browser.h` for `SetPlaybackRequiresGesture` or `SetAutoplayPolicy`).
 
 ---
 
@@ -45,7 +49,9 @@
 
 **Chrome comparison and verification:** Chrome supports all four natively (including in-process permission bubbles that do not blur the page). Verified by `tests/webrtc.el`, `tests/permissions.el`, `tests/perm-edge.el`, `tests/perm-edge-exwm.el`, `tests/ewm-perm-edge.el` (`blurs=0` on prompt, `blurs=1` on buffer switch), and `tests/mouse-ext.el`.
 
-**Drop condition:** Upstream CEF exposes these four callbacks on `CefDisplayHandler`, `CefBrowserHost`, and `CefWindowDelegate`.
+**Covered by (existing tests):** `webrtc`, `permissions`, `perm-edge`, `ewm-perm-edge-pwayl`, `mouse-ext`, `ceftests` (`PermissionPromptTest.*`, `LifeSpanTest.*`).
+
+**Drop condition:** Upstream CEF exposes these four callbacks on `CefDisplayHandler`, `CefBrowserHost`, and `CefWindowDelegate` (check `include/cef_display_handler.h` for `OnWebRtcStateChanged`, `OnWebNotification`, and `OnPointerLockChanged`).
 
 ---
 
@@ -59,7 +65,9 @@
 
 **Chrome comparison and verification:** Google Chrome (`--ozone-platform=x11`) does not leak `GLXServerIDRes` because it tears down the compositor and GLX surface before `XDestroyWindow`. Verified with a standalone X11/GLX C reproducer (`glxfirst` leaks 0, `winfirst` leaks 10/10) and `soak-x-resources` (`+10 -> +0` on 10-view churn, 0% growth in 60-minute soak).
 
-**Drop condition:** Upstream CEF calls `WindowDestroyed()` before `connection_->DestroyWindow()` in `CefWindowX11::ProcessXEvent`.
+**Covered by (existing tests):** `lifecycle`, `ceftests` (`OwnedWidgetShutdownTest.*`, `BrowserReuseTest.*`).
+
+**Drop condition:** Upstream CEF tears down the compositor / calls `WindowDestroyed()` before `connection_->DestroyWindow()` in `CefWindowX11::ProcessXEvent` (check `libcef/browser/native/window_x11.cc` for `host->CloseNow()` or compositor teardown before `DestroyWindow`).
 
 ---
 
@@ -73,7 +81,9 @@
 
 **Chrome comparison and verification:** Confirmed upstream bug in Chromium 160's ANGLE (`getWindowDimensions()` 25 lines below in the same file already checks `XGetWindowAttributes`'s return status). This 5-line guard returns `egl::Error(EGL_BAD_NATIVE_WINDOW, ...)` cleanly. Verified by `popups@xfwm4` and `qa` teardown stress.
 
-**Drop condition:** Upstream ANGLE checks `XGetWindowAttributes` status and non-null `visual` in `WindowSurfaceGLX::initialize`.
+**Covered by (existing tests):** `popups`, `ceftests` (`OwnedWidgetShutdownTest.*`, `BrowserReuseTest.*`).
+
+**Drop condition:** Upstream ANGLE checks `XGetWindowAttributes` status and non-null `visual` in `WindowSurfaceGLX::initialize` (check `third_party/angle/src/libANGLE/renderer/gl/glx/WindowSurfaceGLX.cpp` for `if (!XGetWindowAttributes(mDisplay, mParent, &windowAttributes)`).
 
 ---
 
@@ -87,7 +97,9 @@
 
 **Chrome comparison and verification:** Google Chrome on X11 exhibits the same upstream bug when clicking matching local coordinates across two side-by-side windows within 500 ms. In `ui::CreateMouseEvent` (`ui/events/x/x11_event_translation.cc`), this patch resets `last_click_event_` whenever `kMousePressed` targets a different `x11::Window`, leaving timestamps, modifiers, and coordinates untouched. Verified by `tests/mouse-ext.el`, `tests/focus.el`, `tests/youtube-ui.el`, and `tests/yt-nav.el`.
 
-**Drop condition:** Upstream Chromium scopes `ui::MouseEvent::last_click_event_` by `x11::Window`.
+**Covered by (existing tests):** `mouse-ext`, `focus`, `ceftests` (`MouseGestureInputTest.*`).
+
+**Drop condition:** Upstream Chromium scopes `ui::MouseEvent::last_click_event_` by `x11::Window` (check `ui/events/x/x11_event_translation.cc` for window-scoped click tracking such as `last_press_window` / `last_click_window`).
 
 ---
 
@@ -101,7 +113,9 @@
 
 **Chrome comparison and verification:** Matches `chrome/BUILD.gn` directly. A quiet interleaved 7+5 round A/B/C study showed Speedometer 3.1 +19.8% (`16.84 -> 20.18`, 7/7 wins), MotionMark 1.3.2 +31.8% (`2,710.9 -> 3,573.0`, 7/7 wins, ahead of Chrome 159's `3,491`), JetStream 3.0 +2.6% (`606.95 -> 622.48`, 5/7 wins, matching Chrome 159's `625`), warm first paint -16.4% (`43.57 -> 36.44 ms`, ahead of Chrome 159's `37.4 ms`), scroll/animation/720p-video CPU -13.9% / -16.1% / -10.1%, and 1-view/5-view PSS -9.7 / -9.2 MB.
 
-**Drop condition:** Upstream `cef/BUILD.gn` adds `thinlto_optimize_max` to `libcef` when `is_official_build && use_thin_lto`.
+**Covered by (existing tests):** `perf`, `lifecycle`.
+
+**Drop condition:** Upstream `cef/BUILD.gn` adds `thinlto_optimize_max` to `libcef` when `is_official_build && use_thin_lto` (check `cef/BUILD.gn` for `thinlto_optimize_max`).
 
 ---
 
@@ -115,7 +129,9 @@
 
 **Chrome comparison and verification:** Google Chrome natively supports per-request monitor and window selection in `getDisplayMedia()` and populates `MediaStreamDevice::display_media_info` so `MediaStreamTrack.getSettings().displaySurface` matches the chosen source. This patch adds `CefMediaAccessCallback::ContinueWithDesktopSource(allowed_permissions, desktop_media_id)` and sets `display_media_info`. Verified by `tests/screen-share-source.el` (`screen-share-source@xfwm4` and `screen-share-source@exwm`) and Wayland/Xwayland portal capture tests.
 
-**Drop condition:** Upstream CEF exposes per-request `DesktopMediaID` selection on `CefMediaAccessCallback` (or an equivalent `getDisplayMedia` source selector).
+**Covered by (existing tests):** `screen-share-source`, `ceftests` (`MediaAccessTest.*`).
+
+**Drop condition:** Upstream CEF exposes per-request `DesktopMediaID` selection on `CefMediaAccessCallback` or an equivalent `getDisplayMedia` source selector (check `include/cef_permission_handler.h` for `ContinueWithDesktopSource` or `DesktopMediaID`).
 
 ---
 
@@ -129,7 +145,9 @@
 
 **Chrome comparison and verification:** Chrome on Linux X11 with default ANGLE/GLX hits the same `kX11Pixmap` + `VaapiImageProcessor` + DRI3 1.0 `PixmapFromBuffer()` path on Chromium 160. This patch (1) restores Chromium 158's `{SurfaceUsageHint::kGeneric}` (omitting `kVideoProcessWrite`) for `PIXEL_FORMAT_ARGB` strictly when `ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY=1` (X11 mode) while keeping `ClearVASurfaceWithVpp` intact, (2) requests `DRM_FORMAT_MOD_LINEAR` via `VASurfaceAttribDRMFormatModifiers` for `VA_RT_FORMAT_RGB32` strictly when `ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY=1` as defense in depth (zero LINEAR forcing on native Wayland or NV12/P010 decoder reference surfaces), and (3) logs the actual post-export `GetFormatModifier()` factually on both X11 and native Wayland, with an X11 runtime safety net (`ECEF_VAAPI_IMPLICIT_LAYOUT_ONLY=1`) that falls back cleanly to software decode if a driver ever exports a non-linear explicit modifier. Verified by `tests/vaapi/vaapi_modifier_test.py` (both live exported `LINEAR`/implicit modifier and forced `ECEF_VAAPI_TEST_FAKE_MODIFIER=0x0100000000000009` software fallback).
 
-**Drop condition:** Upstream Chromium's X11 Ozone/ANGLE path imports DMA-bufs with explicit DRM format modifiers (`EGL_EXT_image_dma_buf_import_modifiers` or DRI3 1.2 `PixmapFromBuffers`).
+**Covered by (existing tests):** `vaapi-modifier`, `video-pixels`, `hwdec-mse`, `tests/vaapi/vaapi_modifier_test.py`, `tests/vaapi/ihd_contract_test.py`.
+
+**Drop condition:** Upstream Chromium's X11 Ozone/ANGLE path imports DMA-bufs with explicit DRM format modifiers (`EGL_EXT_image_dma_buf_import_modifiers` or DRI3 1.2 `PixmapFromBuffers` in `ui/ozone/platform/x11/native_pixmap_egl_x11_binding.cc`).
 
 ---
 
@@ -146,4 +164,6 @@
 
 **Verification:** `tests/vaapi/ihd_contract_test.py`, `tests/vaapi/dri3_pixmap_test.cpp` (real GBM BO with explicit `DRM_FORMAT_MOD_LINEAR` -> `xcb_dri3_pixmap_from_buffers` -> 4-quadrant RGB pixel readback), `tests/vaapi/vaapi_modifier_test.py` (DRI3 1.2 default, forced DRI3 1.0 fallback, forced `PixmapFromBuffers` failure fallback, and forced Tile4 software fallback), `tests/wayland-xwayland-session.sh`, and real-hardware Intel verification.
 
-**Drop condition:** Upstream Chromium Ozone/X11 imports explicit DRM format modifiers by default (via DRI3 1.2 `PixmapFromBuffers` or EGL DMA-BUF import).
+**Covered by (existing tests):** `vaapi-modifier`, `video-pixels`, `tests/vaapi/vaapi_modifier_test.py`, `tests/vaapi/ihd_contract_test.py`, `tests/vaapi/dri3_pixmap_test.cpp`.
+
+**Drop condition:** Upstream Chromium Ozone/X11 imports explicit DRM format modifiers by default via DRI3 1.2 `PixmapFromBuffers` + `GetSupportedModifiers` (check `ui/ozone/platform/x11/native_pixmap_egl_x11_binding.cc`) or EGL DMA-BUF import.
