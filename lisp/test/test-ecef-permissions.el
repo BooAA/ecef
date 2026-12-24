@@ -642,5 +642,67 @@
           (should (string-match-p "systemctl --user restart xdg-desktop-portal-gnome" (car msgs)))
           (should (null replied)))))))
 
+(ert-deftest ecef-test-pointer-lock-accept-enters-insert-mode ()
+  "Accepting pointer-lock from page mode focuses the view before replying.
+Covers the race where `UI_REQUEST' for pointer-lock beats `__ecef_focus_click'
+so `ecef--insert' is nil when the prompt opens, both interactively and cached.
+Denial and non-pointer-lock permissions leave focus unchanged."
+  (let ((ecef-permission-memory nil)
+        (ecef-permission-file nil)
+        (ecef--permissions-loaded t)
+        (ecef--ui-queue nil)
+        (ecef--ui-asking nil)
+        (ecef--ui-refocus nil)
+        (events nil))
+    (with-temp-buffer
+      (let ((buf (current-buffer)))
+        (setq-local ecef--insert nil)
+        (cl-letf (((symbol-function 'window-buffer) (lambda (&optional _w) buf))
+                  ((symbol-function 'ecef--ewm-p) (lambda () nil))
+                  ((symbol-function 'run-at-time) #'ignore)
+                  ((symbol-function 'ecef--set-buffer-focus)
+                   (lambda (b foc)
+                     (push (list 'focus (eq b buf) foc) events)
+                     (with-current-buffer b (setq ecef--insert foc))))
+                  ((symbol-function 'ecef--ui-reply)
+                   (lambda (vid ser acc &optional _val)
+                     (push (list 'reply vid ser acc) events)))
+                  ((symbol-function 'y-or-n-p) (lambda (_p) t)))
+          ;; 1. Interactive accept while `ecef--insert' is nil: focus BEFORE reply.
+          (ecef--handle-permission
+           5 10 buf '(:origin "http://localhost:8080" :permission "pointer-lock"))
+          (ecef-permissions-test--drain-ui)
+          (should (equal (nreverse events)
+                         '((focus t t) (reply 5 10 t))))
+          (should (eq ecef--insert t))
+          (should-not ecef--ui-refocus)
+          ;; 2. Cached allow while `ecef--insert' is nil: focus BEFORE reply.
+          (setq events nil
+                ecef--insert nil)
+          (ecef--handle-permission
+           5 11 buf '(:origin "http://localhost:8080" :permission "pointer-lock"))
+          (should (equal (nreverse events)
+                         '((focus t t) (reply 5 11 t))))
+          (should (eq ecef--insert t))
+          ;; 3. Interactive deny while `ecef--insert' is nil: does NOT focus.
+          (setq events nil
+                ecef--insert nil)
+          (cl-letf (((symbol-function 'y-or-n-p) (lambda (_p) nil)))
+            (ecef--handle-permission
+             5 12 buf '(:origin "http://127.0.0.1:8080" :permission "pointer-lock"))
+            (ecef-permissions-test--drain-ui))
+          (should (equal (nreverse events)
+                         '((reply 5 12 nil))))
+          (should-not ecef--insert)
+          ;; 4. Non-pointer-lock accept while `ecef--insert' is nil: does NOT focus.
+          (setq events nil
+                ecef--insert nil)
+          (ecef--handle-permission
+           5 13 buf '(:origin "http://localhost:8080" :permission "clipboard"))
+          (ecef-permissions-test--drain-ui)
+          (should (equal (nreverse events)
+                         '((reply 5 13 t))))
+          (should-not ecef--insert))))))
+
 (provide 'test-ecef-permissions)
 ;;; test-ecef-permissions.el ends here

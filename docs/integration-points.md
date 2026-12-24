@@ -127,9 +127,10 @@ For the step-by-step pin-bump workflow and batch probing recipe, see [docs/agent
 
 - **Why ecef needs it:** Mouse clicks enter insert mode on editable fields without cross-frame double-click coalescing, mouse buttons 8/9 navigate history, and `requestPointerLock()` locks the cursor natively and unlocks on `<escape>`/`C-g`/`M-x`.
 - **How ecef does it today:**
+  - **Emacs Lisp (`lisp/ecef.el`):** `ecef--handle-permission` and `ecef--with-ui-focus` enter insert mode (`ecef--set-buffer-focus`) before sending `ECEF_CMD_UI_REPLY` whenever a `pointer-lock` request is accepted (interactively or via cached allow), preventing a page-mode click race where `UI_REQUEST` beats `__ecef_focus_click` and locks the pointer while `View::focused_` is `false`.
   - **X11:** XInput2 event inspection in `host/xcb_filter.cpp`.
   - **CEF / Chromium:** `scripts/patches/chromium-x11-window-click-isolation.patch` and `scripts/patches/cef-native-browser-apis.patch`.
-- **Covered by (existing tests):** `mouse`, `mouse-ext`, `click-blur`, `ceftests`.
+- **Covered by (existing tests):** `mouse`, `mouse-ext`, `click-blur`, `perm-edge`, `perm-edge-exwm@exwm`, `ewm-perm-edge-pwayl`, `ecef-test-pointer-lock-accept-enters-insert-mode`, `ceftests`.
 - **Where to look for new or better ways after upgrades:** Chromium `ui/events/platform/x11/x11_event_source.cc` and `components/input/` (to check if upstream fixed cross-window click coalescing or exposed Pointer Lock in Alloy).
 
 ---

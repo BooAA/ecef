@@ -17,6 +17,7 @@ All notable changes to `ecef` are documented in this file.
 
 ### Bug Fixes
 - Prevented a late EWM `map-surface` event from clobbering the selected window when a newly paired `ecef` surface buffer is already displayed in a split or another visible window, by registering a feature-detected `ewm-place-surface-functions` handler (`ecef--ewm-keep-existing-window`).
+- Entered insert mode (`ecef--set-buffer-focus`) before replying `accept` to `pointer-lock` permission requests (interactive and cached) in `lisp/ecef.el`, fixing a race where `UI_REQUEST` from a page-mode click could beat `__ecef_focus_click` so pointer lock activated while `ecef--insert` was `nil`, causing `<escape>` to leak `ESC` to Emacs instead of unlocking cleanly inside insert mode.
 
 ### Documentation
 - Documented that EWM screen sharing needs GTK >= 4.19: Debian 13's GTK 4.18 binds EWM's advertised `zwp_linux_dmabuf_v1` v6 unclamped and crashes in `gtk_init()`, so `xdg-desktop-portal-gnome` never starts under EWM (`README.md`, `docs/compatibility.md`).

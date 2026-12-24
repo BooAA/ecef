@@ -2815,11 +2815,18 @@ document focus (e.g. clipboard, pointer lock) see focus immediately."
           (ewm-layout--on-post-command))
         (when (fboundp 'ewm-input--sync-keyboard-capture)
           (ewm-input--sync-keyboard-capture)))
-      (when (and was-insert (not quitted) (buffer-live-p buf)
-                 (eq (window-buffer (selected-window)) buf))
-        (if ecef--ui-queue
-            (setq ecef--ui-refocus buf)
-          (ecef--set-buffer-focus buf t)))
+      ;; WHY: Re-check `ecef--ui-refocus' after `prompt-fn' returns so prompts
+      ;; that require insert focus upon acceptance (e.g. pointer-lock requested
+      ;; from page mode when UI_REQUEST beats __ecef_focus_click) enter insert
+      ;; mode before `reply-fn' sends `ECEF_CMD_UI_REPLY'.
+      (let ((want-refocus (or was-insert (eq ecef--ui-refocus buf))))
+        (when (eq ecef--ui-refocus buf)
+          (setq ecef--ui-refocus nil))
+        (when (and want-refocus (not quitted) (buffer-live-p buf)
+                   (eq (window-buffer (selected-window)) buf))
+          (if ecef--ui-queue
+              (setq ecef--ui-refocus buf)
+            (ecef--set-buffer-focus buf t))))
       (unless replied
         (setq replied t)
         (let ((ecef--ui-dismissed aborted))
@@ -3110,17 +3117,34 @@ Return the number of revoked entries."
      ((and (equal perm "geolocation") (not ecef-enable-geolocation))
       (ecef--ui-reply view-id serial nil))
      (cached
+      ;; WHY: Cached pointer-lock allow from page mode can also beat
+      ;; `__ecef_focus_click' over IPC; enter insert mode before replying so
+      ;; Chromium never locks the pointer while `View::focused_' is false.
+      (when (and (eq cached 'allow)
+                 (equal perm "pointer-lock")
+                 (buffer-live-p buf)
+                 (eq (window-buffer (selected-window)) buf)
+                 (not (buffer-local-value 'ecef--insert buf)))
+        (ecef--set-buffer-focus buf t))
       (ecef--ui-reply view-id serial (eq cached 'allow)))
      (t
       (ecef--ui-ask
        view-id serial buf
        (lambda ()
-         (let ((again (ecef--permission-lookup origin perm)))
-           (if again
-               (cons (eq again 'allow) nil)
-             (let ((ok (y-or-n-p (ecef--permission-prompt buf origin perm))))
-               (ecef--permission-remember origin perm (if ok 'allow 'deny))
-               (cons ok nil))))))))))
+         (let* ((again (ecef--permission-lookup origin perm))
+                (ok (if again
+                        (eq again 'allow)
+                      (let ((ans (y-or-n-p (ecef--permission-prompt buf origin perm))))
+                        (ecef--permission-remember origin perm (if ans 'allow 'deny))
+                        ans))))
+           ;; WHY: Clicking a page button from page mode sends `pointerdown'
+           ;; (`__ecef_focus_click') and `click' (`requestPointerLock') over
+           ;; separate IPC channels; under load `UI_REQUEST' can beat
+           ;; `FOCUS_CHANGED' so `was-insert' is nil.  Granting pointer-lock
+           ;; requires insert focus so Escape unlocks without leaking ESC to Emacs.
+           (when (and ok (equal perm "pointer-lock"))
+             (setq ecef--ui-refocus buf))
+           (cons ok nil))))))))
 
 (defun ecef--handle-js-dialog (view-id serial buf data)
   "Handle a `js_dialog' `UI_REQUEST' DATA for VIEW-ID and SERIAL in BUF."
