@@ -43,7 +43,7 @@ html,body{margin:0;padding:0;background:#f8f9fa;font-family:'DejaVu Sans',sans-s
 </svg>
 <div id='dpr'>DPR=?</div>
 <div id='txt'>Crisp subpixel text rendering check: The quick brown fox jumps over the lazy dog 0123456789.</div>
-<script>document.getElementById('dpr').textContent='DPR='+window.devicePixelRatio;</script>
+<script>function __updDpr(){document.getElementById('dpr').textContent='DPR='+window.devicePixelRatio;}__updDpr();window.addEventListener('resize',__updDpr);</script>
 </body></html>")
 
 (defconst ecef-golden--cjk-rtl-html
@@ -158,6 +158,12 @@ html,body{margin:0;height:100%;background:#ecfdf5;font-family:'DejaVu Sans',sans
       (iter-yield-from (ecef-golden--wait-stable id))
 
       ;; 1. HiDPI golden (1x / 1.5x / 2x)
+      (ecef-test-await
+       (let ((d (ecef-test-js id "window.devicePixelRatio" 0)))
+         (and (numberp d) (< (abs (- d scale-num)) 0.05)))
+       5)
+      (ecef-test-js id "if(typeof __updDpr==='function')__updDpr();true" 0)
+      (iter-yield-from (ecef-golden--wait-stable id))
       (let* ((dpr (ecef-test-js id "window.devicePixelRatio" 0))
              (gname (format "hidpi-%sx" scale-str))
              (actual (expand-file-name (concat gname "-actual.png") ecef-test-out-dir)))

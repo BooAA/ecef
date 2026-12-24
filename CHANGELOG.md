@@ -32,6 +32,7 @@ All notable changes to `ecef` are documented in this file.
 - Gave `tests/run-suite.py` and test-impact selection one shared, deterministic suite scheduling order (`tests/suite_order.py`).
 - Hardened `tests/release-gate.py`'s artifact pruner to never delete the `--prev`/resolved baseline directory or any directory prefixed with a release git tag (e.g. `v1.2.0-c961fd6-soak`), logging both kept and pruned directories.
 - Preserved diagnostic logs and diff artifacts of failed functional suites under `artifacts/failed-suites/` in `tests/release-gate.py` before temporary scratch directories are removed, so gate failures always retain post-mortem evidence.
+- Fixed a race in `tests/goldens.el` where the HiDPI page's device-pixel-ratio badge could be captured before the requested scale applied, and refreshed five golden images that still showed pre-rename header and mode-line text (text-only differences; SSIM threshold unchanged).
 - Isolated reference Google Chrome runs in `bench/bench-chrome.py` (shared by `bench/bench-std.py`) and `bench/bench.py` with private `HOME`/`XDG_*_HOME` directories and `GTK_IM_MODULE=gtk-im-context-simple` (clearing inherited `IBUS_ADDRESS`, `XMODIFIERS`, and `QT_IM_MODULE`), preventing stale host IBus bus files from dropping synthetic key events during keyboard-latency benchmarks (with offline CTest coverage in `tests/bench_chrome_isolation_test.py`).
 
 ---
