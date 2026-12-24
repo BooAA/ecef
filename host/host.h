@@ -3,6 +3,7 @@
 
 #include "ipc.h"
 #include "keys.h"
+#include "media_downloader.h"
 #include "view.h"
 #include "wayland_clipboard.h"
 #include "x11_embed.h"
@@ -100,6 +101,7 @@ private:
     std::unique_ptr<Ipc> ipc_;
     std::unique_ptr<X11Embed> x11_;
     std::unique_ptr<WaylandClipboard> waylandClip_;
+    std::unique_ptr<MediaDownloader> mediaDownloader_;
     KeyMatcher keyMatcher_;
     std::unordered_map<uint32_t, CefRefPtr<View>> views_;
     std::unordered_set<Window> nonBrowserWindows_;

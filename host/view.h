@@ -2,6 +2,7 @@
 #pragma once
 
 #include "desktop_portal.h"
+#include "media_sniffer.h"
 #include "include/cef_client.h"
 #include "include/cef_context_menu_handler.h"
 #include "include/cef_dialog_handler.h"
@@ -196,6 +197,11 @@ public:
                                              ecef::PortalProbeResult probe);
     bool handleDownloadAction(uint32_t dlId, const std::string &action, const std::string &path);
     void captureScreenshot(const std::string &path, std::function<void(bool)> done);
+    std::vector<SniffedMedia> sniffedMediaSnapshot() const { return mediaList_.snapshot(); }
+    const std::string &lastTitle() const { return lastTitle_; }
+    CefRefPtr<CefRequestContext> requestContext() const;
+    std::string effectiveUserAgentForUrl(const std::string &url) const;
+    void startDirectMediaDownload(const std::string &url, const std::string &outputPath);
 
     // X11 / Wayland events forwarded from Host / WindowDelegate
     void onX11Configure(int w, int h);
@@ -340,6 +346,10 @@ public:
                                      CefRefPtr<CefFrame> frame,
                                      CefRefPtr<CefRequest> request,
                                      CefRefPtr<CefCallback> callback) override;
+    bool OnResourceResponse(CefRefPtr<CefBrowser> browser,
+                            CefRefPtr<CefFrame> frame,
+                            CefRefPtr<CefRequest> request,
+                            CefRefPtr<CefResponse> response) override;
     void OnProtocolExecution(CefRefPtr<CefBrowser> browser,
                              CefRefPtr<CefFrame> frame,
                              CefRefPtr<CefRequest> request,
@@ -662,6 +672,10 @@ private:
     // Downloads keyed by our dlId, plus cef download ID -> dlId
     std::unordered_map<uint32_t, PendingDownload> downloads_;
     std::unordered_map<uint32_t, uint32_t> cefToDlId_;
+    std::unordered_map<std::string, std::string> pendingDirectMediaPaths_;
+
+    // Thread-safe sniffed media list (written on TID_IO, read/cleared on TID_UI)
+    MediaSnifferList mediaList_;
 
     IMPLEMENT_REFCOUNTING(View);
 };

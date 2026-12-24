@@ -64,6 +64,9 @@ host/                     C++20 ecef-host + ecef-helper (CEF 160 Alloy/Views)
   ipc.{h,cpp}             Dedicated epoll IPC thread + coalescing
   keys.{h,cpp}            Key interception & Escape precedence
   widevine.h              Opt-in Widevine CDM path discovery
+  media_sniffer.{h,cpp}   Per-view HLS/direct media response sniffer
+  hls_parser.{h,cpp}      HLS playlist parser, DRM/live refusal, local rewrite
+  media_downloader.{h,cpp} Browser-stack (CefURLRequest) HLS segment downloader
 lisp/                     Emacs Lisp UI (ecef.el, ecef-hints.el, ecef-caret.el,
                           ecef-scroll.el, ecef-report.el, ecef-selftest.el, hints.js)
 scripts/                  build-cef.sh, cef-args.gn, apply-cef-patches.sh,

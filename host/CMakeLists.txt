@@ -33,6 +33,9 @@ add_executable(ecef-host
     main.cpp
     host.cpp
     view.cpp
+    media_sniffer.cpp
+    hls_parser.cpp
+    media_downloader.cpp
     diag.cpp
     vaapi_runtime_state.cpp
     ipc.cpp
@@ -157,3 +160,9 @@ add_executable(ecef-diag-test test/test_diag.cpp vaapi_runtime_state.cpp)
 target_include_directories(ecef-diag-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_options(ecef-diag-test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 add_test(NAME ecef-diag-test COMMAND ecef-diag-test)
+
+add_executable(ecef-media-test test/test_media.cpp media_sniffer.cpp hls_parser.cpp)
+target_include_directories(ecef-media-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_options(ecef-media-test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+target_link_libraries(ecef-media-test PRIVATE Threads::Threads)
+add_test(NAME ecef-media-test COMMAND ecef-media-test)

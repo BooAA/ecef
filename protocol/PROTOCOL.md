@@ -113,7 +113,7 @@ Message type IDs are partitioned into ranges:
 | `121` | `ECEF_CMD_USER_SCRIPT` | Yes | `{"op":"add"\|"clear","source":"...","world":1,"point":"document_ready","subframes":false}` |
 | `130` | `ECEF_CMD_SET_KEYS` | Yes | `{"unfocus":[...],"forward":[...]}` |
 | `131` | `ECEF_CMD_UI_REPLY` | Yes | `{"accepted":true,"value":...}` (`serial` matches `ECEF_EVT_UI_REQUEST`) |
-| `132` | `ECEF_CMD_DOWNLOAD_ACTION` | Yes | `{"id":1,"action":"accept"\|"cancel"\|"pause"\|"resume","path":"..."}` |
+| `132` | `ECEF_CMD_DOWNLOAD_ACTION` | Yes | `{"id":1,"action":"accept"\|"cancel"\|"pause"\|"resume"\|"cleanup","path":"..."}` |
 | `133` | `ECEF_CMD_CLIPBOARD` | No | `{"text":"...","paste":false}` |
 | `134` | `ECEF_CMD_POINTER_MOVE` | No | `{"x":100.0,"y":200.0}` |
 | `135` | `ECEF_CMD_SET_USER_AGENT` | Yes | `{"user_agent":"...","scope":"profile"\|"view"}` (empty string restores the default) |
@@ -125,6 +125,8 @@ Message type IDs are partitioned into ranges:
 | `141` | `ECEF_CMD_WHEEL` | No | `{"x":100.0,"y":200.0,"dx":0,"dy":-120}` (mouse wheel event in CSS viewport pixels; `dx`/`dy` optional `angleDelta` units clamped to `[-12000, 12000]`; negative `dy` scrolls down) |
 | `142` | `ECEF_CMD_PRINT_TO_PDF` | Yes | `{"path":"/path/to/out.pdf","print_background":true,"prefer_css_page_size":true}` (optional `"landscape"`, `"scale"`, `"paper_width"`, `"paper_height"`; `serial` correlates with `ECEF_EVT_PRINT_RESULT`) |
 | `143` | `ECEF_CMD_DEVTOOLS` | Yes | `{"action":"toggle"\|"open"\|"close","x":0,"y":0}` (all fields optional; defaults `"toggle"`, `0`, `0`) |
+| `144` | `ECEF_CMD_MEDIA_LIST` | Yes | `{}` (`serial` correlates with `ECEF_EVT_MEDIA_LIST`; host probes sniffed HLS manifests via `CefURLRequest` in the view's request context) |
+| `145` | `ECEF_CMD_MEDIA_DOWNLOAD` | Yes | `{"kind":"hls"\|"direct","url":"...","audio_url":"...","referrer":"...","path":"/path/to/out.mp4","filename":"out.mp4","concurrency":6}` |
 
 ### Host → Module Events (`500..899`)
 
@@ -143,7 +145,7 @@ Message type IDs are partitioned into ranges:
 | `510` | `ECEF_EVT_SCRIPT_MSG` | No | No | `{"name":"...","data":...}` |
 | `511` | `ECEF_EVT_UI_REQUEST` | No | Yes | `{"kind":"permission"\|"js_dialog"\|"file_dialog"\|"auth"\|"cert"\|"desktop_media"\|"context_menu"\|"print"\|"external_scheme", ...}` (`serial` != 0) |
 | `512` | `ECEF_EVT_NEW_VIEW` | No | Yes | `{"opener":1,"url":"...","disposition":"new_tab"}` (`view_id` = host-allocated ID) |
-| `513` | `ECEF_EVT_DOWNLOAD` | No | Yes | `{"id":1,"state":"requested"\|"progress"\|"completed"\|"cancelled","path":"...","received":0,"total":0}` |
+| `513` | `ECEF_EVT_DOWNLOAD` | No | Yes | `{"id":1,"state":"requested"\|"progress"\|"fetched"\|"completed"\|"cancelled"\|"failed","kind":"direct"\|"hls","path":"...","received":0,"total":0,"segments_done":0,"segments_total":0,"speed":0,"temp_dir":"...","playlist_path":"...","audio_playlist_path":"...","error":"..."}` (progress frames are coalesced per `id`; HLS/optional fields omitted for standard downloads) |
 | `514` | `ECEF_EVT_FULLSCREEN` | No | Yes | `{"enter":true}` |
 | `515` | `ECEF_EVT_RENDER_CRASH` | No | Yes | `{"status":"crashed","exit_code":11}` |
 | `516` | `ECEF_EVT_GPU_FAILED` | No | Yes | `{"reason":"..."}` |
@@ -153,6 +155,7 @@ Message type IDs are partitioned into ranges:
 | `520` | `ECEF_EVT_DIAG` | No | No | `{"gl":{"vendor","renderer","version"},"drm":[{"node","vendor","device","driver",...}],"x11":{"vendor","release","DRI3","XWAYLAND",...},"chromium":{"cef","chromium","patch_set","build_id","flags"},"vaapi":{"status","api","vendor","decode_profiles","decode_path","vpp_modifier","hw_decode_disabled_reason"},"widevine":{...}}` (`serial` matches `ECEF_CMD_DIAG`; `vaapi.decode_path`, `vaapi.vpp_modifier`, and `vaapi.hw_decode_disabled_reason` are omitted when absent) |
 | `521` | `ECEF_EVT_PRINT_RESULT` | No | Yes | `{"path":"/path/to/out.pdf","ok":true}` (`serial` matches `ECEF_CMD_PRINT_TO_PDF` or `window.print()` reply) |
 | `522` | `ECEF_EVT_CONSOLE` | No | No | `{"level":"debug"\|"info"\|"warning"\|"error","message":"...","source":"...","line":1}` |
+| `523` | `ECEF_EVT_MEDIA_LIST` | No | Yes | `{"items":[{"url":"...","type":"HLS"\|"MP4"\|...,"kind":"hls"\|"video"\|"audio","mime_type":"...","size":-1,"referrer":"...","title":"...","hls_status":"master"\|"vod"\|"drm"\|"live","hls_error":"...","variants":[...]}]}` (`serial` matches `ECEF_CMD_MEDIA_LIST`) |
 
 ### Module-Synthesized Lifecycle Events (`900..999`)
 

@@ -81,6 +81,8 @@ enum {
     ECEF_CMD_WHEEL           = 141,
     ECEF_CMD_PRINT_TO_PDF    = 142,
     ECEF_CMD_DEVTOOLS        = 143,
+    ECEF_CMD_MEDIA_LIST      = 144,
+    ECEF_CMD_MEDIA_DOWNLOAD  = 145,
 
     /* Host -> Module events (500..899) */
     ECEF_EVT_TITLE           = 500,
@@ -106,6 +108,7 @@ enum {
     ECEF_EVT_DIAG            = 520,
     ECEF_EVT_PRINT_RESULT    = 521,
     ECEF_EVT_CONSOLE         = 522,
+    ECEF_EVT_MEDIA_LIST      = 523,
 
     /* Module-synthesized lifecycle events (900..999, pipe only) */
     ECEF_EVT_HOST_READY      = 900,
@@ -192,6 +195,8 @@ static inline bool ecef_msg_is_essential(uint16_t type, uint16_t flags) {
     case ECEF_CMD_SET_SETTINGS:
     case ECEF_CMD_PRINT_TO_PDF:
     case ECEF_CMD_DEVTOOLS:
+    case ECEF_CMD_MEDIA_LIST:
+    case ECEF_CMD_MEDIA_DOWNLOAD:
     case ECEF_EVT_XWINDOW:
     case ECEF_EVT_KEY:
     case ECEF_EVT_UI_REQUEST:
@@ -203,6 +208,7 @@ static inline bool ecef_msg_is_essential(uint16_t type, uint16_t flags) {
     case ECEF_EVT_NOTIFICATION:
     case ECEF_EVT_CLOSE_REQUESTED:
     case ECEF_EVT_PRINT_RESULT:
+    case ECEF_EVT_MEDIA_LIST:
     case ECEF_EVT_HOST_READY:
     case ECEF_EVT_HOST_DIED:
     case ECEF_EVT_HOST_RESTARTED:

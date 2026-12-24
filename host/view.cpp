@@ -4,6 +4,7 @@
 #include "cef_task_util.h"
 #include "desktop_portal.h"
 #include "ecef_proto.h"
+#include "hls_parser.h"
 #include "host.h"
 #include "ipc.h"
 #include "x11_embed.h"
@@ -2703,6 +2704,7 @@ void View::OnLoadStart(CefRefPtr<CefBrowser> /*browser*/,
                        TransitionType /*transition_type*/)
 {
     if (!alive() || !frame || !frame->IsMain()) return;
+    mediaList_.clear();
     isLoading_ = true;
     lastProgress_ = -1;
     ++freezeGen_;
@@ -3730,6 +3732,73 @@ CefResourceRequestHandler::ReturnValue View::OnBeforeResourceLoad(
     return RV_CONTINUE;
 }
 
+bool View::OnResourceResponse(CefRefPtr<CefBrowser> /*browser*/,
+                              CefRefPtr<CefFrame> frame,
+                              CefRefPtr<CefRequest> request,
+                              CefRefPtr<CefResponse> response)
+{
+    // Runs on TID_IO: only touch thread-safe mediaList_, never raw Host *host_.
+    if (!request || !response) return false;
+    const int status = response->GetStatus();
+    if (status < 200 || status >= 300) return false;
+
+    const std::string url = request->GetURL().ToString();
+    const std::string mime = response->GetMimeType().ToString();
+    std::string typeLabel;
+    const MediaKind kind = classifyMedia(url, mime, &typeLabel);
+    if (kind == MediaKind::Unknown) return false;
+
+    SniffedMedia entry;
+    entry.url = url;
+    entry.kind = kind;
+    entry.typeLabel = std::move(typeLabel);
+    entry.mimeType = mime;
+    entry.size = parseMediaSize(
+        response->GetHeaderByName("Content-Length").ToString(),
+        response->GetHeaderByName("Content-Range").ToString());
+    entry.referrer = request->GetReferrerURL().ToString();
+    if (entry.referrer.empty() && frame) {
+        entry.referrer = frame->GetURL().ToString();
+    }
+    mediaList_.record(entry);
+    return false;
+}
+
+CefRefPtr<CefRequestContext> View::requestContext() const
+{
+    if (browser_ && browser_->GetHost()) {
+        if (auto ctx = browser_->GetHost()->GetRequestContext()) {
+            return ctx;
+        }
+    }
+    return CefRequestContext::GetGlobalContext();
+}
+
+std::string View::effectiveUserAgentForUrl(const std::string &url) const
+{
+    std::string viewUa;
+    if (hasViewUa_.load(std::memory_order_acquire)) {
+        std::lock_guard<std::mutex> lk(viewUaMu_);
+        viewUa = viewUserAgent_;
+    }
+    std::string urlHost = (uaStore_ && uaStore_->hasSiteUserAgents())
+        ? extractLowerHost(url)
+        : std::string();
+    return uaStore_ ? uaStore_->resolveUserAgent(urlHost, viewUa) : viewUa;
+}
+
+void View::startDirectMediaDownload(const std::string &url, const std::string &outputPath)
+{
+    if (!alive() || !browser_ || !browser_->GetHost() || !isSafeHttpUrl(url)) return;
+    if (!outputPath.empty()) {
+        if (pendingDirectMediaPaths_.size() >= 32) {
+            pendingDirectMediaPaths_.clear();
+        }
+        pendingDirectMediaPaths_[url] = outputPath;
+    }
+    browser_->GetHost()->StartDownload(url);
+}
+
 bool View::OnOpenURLFromTab(CefRefPtr<CefBrowser> /*browser*/,
                             CefRefPtr<CefFrame> /*frame*/,
                             const CefString &target_url,
@@ -3989,20 +4058,53 @@ bool View::OnBeforeDownload(CefRefPtr<CefBrowser> browser,
     if (!alive() || !host_->ipc() || !download_item) return false;
     uint32_t dlId = host_->allocDownloadId();
     uint32_t cefId = download_item->GetId();
+    const std::string dlUrl = download_item->GetURL().ToString();
+    const std::string origUrl = download_item->GetOriginalUrl().ToString();
+    int64_t tot = download_item->GetTotalBytes();
+
+    // Direct media downloads initiated by ECEF_CMD_MEDIA_DOWNLOAD carry a
+    // pre-validated destination path and skip the interactive save prompt.
+    auto directIt = pendingDirectMediaPaths_.find(dlUrl);
+    if (directIt == pendingDirectMediaPaths_.end() && !origUrl.empty()) {
+        directIt = pendingDirectMediaPaths_.find(origUrl);
+    }
+    if (directIt != pendingDirectMediaPaths_.end()) {
+        std::string targetPath = std::move(directIt->second);
+        pendingDirectMediaPaths_.erase(directIt);
+        downloads_[dlId] = PendingDownload{dlId, cefId, nullptr, nullptr, targetPath, targetPath, false, true, 0, tot};
+        cefToDlId_[cefId] = dlId;
+
+        size_t slash = targetPath.rfind('/');
+        std::string fname = (slash == std::string::npos) ? targetPath : targetPath.substr(slash + 1);
+
+        auto d = CefDictionaryValue::Create();
+        d->SetInt("id", static_cast<int>(dlId));
+        d->SetString("kind", "direct");
+        d->SetString("state", "progress");
+        d->SetString("url", dlUrl);
+        d->SetString("filename", fname);
+        d->SetString("path", targetPath);
+        d->SetString("mime_type", download_item->GetMimeType().ToString());
+        d->SetDouble("total", static_cast<double>(tot));
+        d->SetDouble("received", 0.0);
+        host_->ipc()->sendDict(ECEF_EVT_DOWNLOAD, id_, dlId, d, ECEF_FLAG_ESSENTIAL);
+        if (callback) callback->Continue(targetPath, false);
+        return true;
+    }
+
     downloads_[dlId] = PendingDownload{dlId, cefId, callback, nullptr, "", "", false, false, 0, 0};
     cefToDlId_[cefId] = dlId;
 
     auto d = CefDictionaryValue::Create();
     d->SetInt("id", static_cast<int>(dlId));
     d->SetString("state", "requested");
-    d->SetString("url", download_item->GetURL().ToString());
+    d->SetString("url", dlUrl);
     if (browser && browser->GetMainFrame()) {
         d->SetString("page_url", browser->GetMainFrame()->GetURL().ToString());
     }
     d->SetString("filename", suggested_name.ToString());
     d->SetString("suggested_name", suggested_name.ToString());
     d->SetString("mime_type", download_item->GetMimeType().ToString());
-    int64_t tot = download_item->GetTotalBytes();
     d->SetDouble("total", static_cast<double>(tot));
     d->SetDouble("received", 0.0);
     host_->ipc()->sendDict(ECEF_EVT_DOWNLOAD, id_, 0, d, ECEF_FLAG_ESSENTIAL);

@@ -187,6 +187,7 @@ bool Host::start()
     }
 
     ipc_->start();
+    mediaDownloader_ = std::make_unique<MediaDownloader>(this);
 
     // Allow concurrent/automatic downloads; render inline PDFs with Chromium's
     // built-in PDFium viewer by default (matching Chrome) unless disabled via
@@ -242,6 +243,9 @@ void Host::shutdown()
 {
     if (shuttingDown_) return;
     shuttingDown_ = true;
+    if (mediaDownloader_) {
+        mediaDownloader_->shutdown();
+    }
     if (views_.empty()) {
         flushCookiesAndQuit();
         return;
@@ -761,6 +765,14 @@ void Host::handleFrame(const IpcFrame &f)
         uint32_t dlId = obj->HasKey("id") ? static_cast<uint32_t>(obj->GetInt("id")) : 0;
         std::string action = obj->HasKey("action") ? obj->GetString("action").ToString() : "";
         std::string path = obj->HasKey("path") ? obj->GetString("path").ToString() : "";
+        if (mediaDownloader_) {
+            if (action == "cancel" && mediaDownloader_->cancelDownload(dlId)) {
+                return;
+            }
+            if (action == "cleanup" && mediaDownloader_->cleanupDownload(dlId)) {
+                return;
+            }
+        }
         for (auto &kv : views_) {
             if (kv.second && kv.second->handleDownloadAction(dlId, action, path)) {
                 break;
@@ -1042,6 +1054,34 @@ void Host::handleFrame(const IpcFrame &f)
         std::string point = obj->HasKey("point") ? obj->GetString("point").ToString() : "document_ready";
         bool subframes = obj->HasKey("subframes") && obj->GetBool("subframes");
         v->userScript(op, source, world, point, subframes);
+        break;
+    }
+    case ECEF_CMD_MEDIA_LIST: {
+        if (mediaDownloader_) {
+            auto items = v->sniffedMediaSnapshot();
+            std::string ua = v->effectiveUserAgentForUrl(
+                items.empty() ? std::string() : items.front().url);
+            mediaDownloader_->probeAndEmitMediaList(
+                f.viewId, f.serial, v->lastTitle(), std::move(items),
+                v->requestContext(), ua);
+        }
+        break;
+    }
+    case ECEF_CMD_MEDIA_DOWNLOAD: {
+        std::string kind = obj->HasKey("kind") ? obj->GetString("kind").ToString() : "hls";
+        std::string url = obj->HasKey("url") ? obj->GetString("url").ToString() : "";
+        std::string audioUrl = obj->HasKey("audio_url") ? obj->GetString("audio_url").ToString() : "";
+        std::string referrer = obj->HasKey("referrer") ? obj->GetString("referrer").ToString() : "";
+        std::string outputPath = obj->HasKey("path") ? obj->GetString("path").ToString() : "";
+        std::string filename = obj->HasKey("filename") ? obj->GetString("filename").ToString() : "";
+        int concurrency = obj->HasKey("concurrency") ? obj->GetInt("concurrency") : MediaDownloader::kDefaultConcurrency;
+        if (kind == "direct") {
+            v->startDirectMediaDownload(url, outputPath);
+        } else if (mediaDownloader_) {
+            mediaDownloader_->startHlsDownload(
+                f.viewId, url, audioUrl, referrer, outputPath, filename,
+                concurrency, v->requestContext(), v->effectiveUserAgentForUrl(url));
+        }
         break;
     }
     default:
