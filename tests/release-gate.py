@@ -696,6 +696,72 @@ def harvest_artifacts(src_dir: Path, dst_dir: Path, rel_root: Path) -> dict[str,
     return {"pngs": pngs, "backtraces": backtraces}
 
 
+_FAILED_LOG_SKIP_DIRS = {
+    "mesa_shader_cache",
+    "GPUCache",
+    "ShaderCache",
+    "Code Cache",
+    "DawnGraphiteCache",
+    "DawnWebGPUCache",
+    "GrShaderCache",
+    "Service Worker",
+    "IndexedDB",
+    "Cache_Data",
+    "Cache",
+}
+_FAILED_LOG_MAX_FILE_BYTES = 16 * 1024 * 1024
+
+
+def preserve_failed_suite_logs(
+    src_dir: Path, recs: list[dict], dst_dir: Path, rel_root: Path,
+) -> list[str]:
+    """Copy diagnostic logs/artifacts of FAILED suites out of scratch before cleanup.
+
+    Preserves each failed suite's subdirectory under `dst_dir/<suite>/` while
+    skipping symlinks, special files, huge Chromium cache directories, and
+    files larger than 16 MiB so post-mortem evidence survives scratch deletion.
+    """
+    preserved: list[str] = []
+    if not src_dir.is_dir():
+        return preserved
+    seen: set[str] = set()
+    for rec in recs:
+        if rec.get("status") != "FAIL" and not rec.get("fails"):
+            continue
+        suite = str(rec.get("suite") or "").strip()
+        if not suite or suite in seen or "/" in suite or ".." in suite:
+            continue
+        seen.add(suite)
+        suite_src = src_dir / suite
+        if not suite_src.is_dir():
+            continue
+        suite_dst = dst_dir / suite
+        copied_any = False
+        for root, dirs, files in os.walk(suite_src, followlinks=False):
+            dirs[:] = [d for d in sorted(dirs) if d not in _FAILED_LOG_SKIP_DIRS]
+            root_p = Path(root)
+            rel_sub = root_p.relative_to(suite_src)
+            for fname in sorted(files):
+                fp = root_p / fname
+                try:
+                    if fp.is_symlink() or not fp.is_file():
+                        continue
+                    if fp.stat().st_size > _FAILED_LOG_MAX_FILE_BYTES:
+                        continue
+                except OSError:
+                    continue
+                target = suite_dst / rel_sub / fname
+                try:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(fp, target)
+                    copied_any = True
+                except OSError:
+                    continue
+        if copied_any:
+            preserved.append(str(suite_dst.relative_to(rel_root)))
+    return preserved
+
+
 def parse_result_counts(out_dir: Path, result_name: str) -> tuple[int, int, list[str], list[str]]:
     # qa-run.sh stores per-part results under out_dir/results/*.result (while
     # leaving only the final part in qa.result); prefer results/*.result when present.
@@ -1211,14 +1277,20 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
         art = harvest_artifacts(herm_out, art_dir / "artifacts" / "functional-hermetic", art_dir)
         all_backtraces.extend(art["backtraces"])
         herm_recs = _read_flake_jsonl(herm_fh)
+        herm_failed_logs = preserve_failed_suite_logs(
+            herm_out, herm_recs, art_dir / "artifacts" / "failed-suites" / "functional-hermetic", art_dir,
+        )
         herm_skips = _collect_skips_from_flake_recs(herm_recs, "functional") + _collect_skips_from_dir(herm_out, "functional")
-        items.append(_finalize_item_skips({
+        herm_item = {
             "name": "hermetic-suites", "status": "PASS" if rc == 0 else "FAIL",
             "rc": rc, "attempts": 1, "live_net": False, "duration_s": dur,
             "suites": herm_recs,
             "log": str(log_hermetic.relative_to(art_dir)),
             "backtraces": art["backtraces"],
-        }, herm_skips))
+        }
+        if herm_failed_logs:
+            herm_item["failed_logs"] = herm_failed_logs
+        items.append(_finalize_item_skips(herm_item, herm_skips))
 
     # 4. Sanitizers (0 retries): ASan+UBSan, then TSan on module + host (CTest + hermetic E2E)
     run_san = True
@@ -1243,14 +1315,20 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
         art_san = harvest_artifacts(san_out, art_dir / "artifacts" / f"functional-{tag}", art_dir)
         all_backtraces.extend(art_san["backtraces"])
         san_recs = _read_flake_jsonl(san_fh)
+        san_failed_logs = preserve_failed_suite_logs(
+            san_out, san_recs, art_dir / "artifacts" / "failed-suites" / f"functional-{tag}", art_dir,
+        )
         san_skips = _collect_skips_from_flake_recs(san_recs, "functional") + _collect_skips_from_dir(san_out, "functional")
-        items.append(_finalize_item_skips({
+        san_item = {
             "name": item_name, "status": "PASS" if rc == 0 else "FAIL",
             "rc": rc, "attempts": 1, "live_net": False, "duration_s": dur,
             "suites": san_recs,
             "log": str(log_san.relative_to(art_dir)),
             "backtraces": art_san["backtraces"],
-        }, san_skips))
+        }
+        if san_failed_logs:
+            san_item["failed_logs"] = san_failed_logs
+        items.append(_finalize_item_skips(san_item, san_skips))
 
     cfg = profile_config(args.profile)
     phases_raw = getattr(args, "phases", "functional,journeys,performance,soak")
@@ -1489,6 +1567,9 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
                                   bool(rec.get("live_net")), "; ".join(rec.get("retry_fail_lines", [])[:3]))
             art_ext = harvest_artifacts(ext_out, art_dir / "artifacts" / "functional-extended", art_dir)
             all_backtraces.extend(art_ext["backtraces"])
+            ext_failed_logs = preserve_failed_suite_logs(
+                ext_out, ext_recs, art_dir / "artifacts" / "failed-suites" / "functional-extended", art_dir,
+            )
             ext_item = {
                 "name": "extended-suites",
                 "status": "PASS" if rc == 0 else "FAIL",
@@ -1497,6 +1578,8 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
                 "log": str(log_ext.relative_to(art_dir)),
                 "backtraces": art_ext["backtraces"],
             }
+            if ext_failed_logs:
+                ext_item["failed_logs"] = ext_failed_logs
             if excluded_ext:
                 ext_item["excluded_suites"] = excluded_ext
             ext_skips = _collect_skips_from_flake_recs(ext_recs, "functional") + _collect_skips_from_dir(ext_out, "functional")
@@ -1523,15 +1606,21 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
             art_wm = harvest_artifacts(wm_out, art_dir / "artifacts" / "functional-wm-matrix", art_dir)
             all_backtraces.extend(art_wm["backtraces"])
             wm_recs = _read_flake_jsonl(wm_fh)
+            wm_failed_logs = preserve_failed_suite_logs(
+                wm_out, wm_recs, art_dir / "artifacts" / "failed-suites" / "functional-wm-matrix", art_dir,
+            )
             wm_skips = _collect_skips_from_flake_recs(wm_recs, "functional") + _collect_skips_from_dir(wm_out, "functional")
-            items.append(_finalize_item_skips({
+            wm_item = {
                 "name": "wm-matrix",
                 "status": "PASS" if rc_wm == 0 else "FAIL",
                 "rc": rc_wm, "attempts": 1, "live_net": False,
                 "duration_s": dur_wm, "suites": wm_recs,
                 "log": str(log_wm.relative_to(art_dir)),
                 "backtraces": art_wm["backtraces"],
-            }, wm_skips))
+            }
+            if wm_failed_logs:
+                wm_item["failed_logs"] = wm_failed_logs
+            items.append(_finalize_item_skips(wm_item, wm_skips))
 
         # 8. Real Wayland-session tier (gnome-shell/mutter/weston + Xwayland with WAYLAND_DISPLAY set)
         wl_sh = SCRIPT_DIR / "wayland-xwayland-session.sh"

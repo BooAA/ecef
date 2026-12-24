@@ -1872,5 +1872,49 @@ class SunPathGuardTest(unittest.TestCase):
                     self.assertIn("AF_UNIX sun_path", res.stderr)
 
 
+class FailedSuiteLogPreservationTest(unittest.TestCase):
+    def test_preserve_failed_suite_logs_copies_only_failed_and_skips_caches(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            scratch = root / "scratch" / "functional-extended"
+            art_dir = root / "art"
+            dst_dir = art_dir / "artifacts" / "failed-suites" / "functional-extended"
+
+            # Passing suite: should NOT be copied.
+            ok_dir = scratch / "embed"
+            ok_dir.mkdir(parents=True)
+            (ok_dir / "embed.log").write_text("ok\n")
+
+            # Failing suite: logs, results, host.log, diff PNG copied; shader cache & symlink skipped.
+            fail_dir = scratch / "goldens@xfwm4"
+            (fail_dir / "xdg" / "state" / "ecef").mkdir(parents=True)
+            (fail_dir / "xdg" / "cache" / "mesa_shader_cache").mkdir(parents=True)
+            (fail_dir / "scale-1").mkdir(parents=True)
+            (fail_dir / "goldens@xfwm4.log").write_text("FAIL ssim=0.91\n")
+            (fail_dir / "goldens.result").write_text("FAIL goldens-hints\n")
+            (fail_dir / "xdg" / "state" / "ecef" / "host.log").write_text("host log\n")
+            (fail_dir / "scale-1" / "hints-diff.png").write_bytes(b"\x89PNG\r\n")
+            (fail_dir / "xdg" / "cache" / "mesa_shader_cache" / "blob").write_bytes(b"cache")
+            (fail_dir / "dangling").symlink_to("/nonexistent/path")
+
+            recs = [
+                {"suite": "embed", "status": "PASS", "fails": 0},
+                {"suite": "goldens@xfwm4", "status": "FAIL", "fails": 1},
+            ]
+            preserved = rg.preserve_failed_suite_logs(scratch, recs, dst_dir, art_dir)
+            self.assertEqual(preserved, ["artifacts/failed-suites/functional-extended/goldens@xfwm4"])
+
+            # Delete scratch dir and verify failed suite evidence survives in art_dir.
+            shutil.rmtree(scratch)
+            kept = art_dir / preserved[0]
+            self.assertFalse((dst_dir / "embed").exists())
+            self.assertTrue((kept / "goldens@xfwm4.log").is_file())
+            self.assertTrue((kept / "goldens.result").is_file())
+            self.assertTrue((kept / "xdg" / "state" / "ecef" / "host.log").is_file())
+            self.assertTrue((kept / "scale-1" / "hints-diff.png").is_file())
+            self.assertFalse((kept / "xdg" / "cache" / "mesa_shader_cache").exists())
+            self.assertFalse((kept / "dangling").exists())
+
+
 if __name__ == "__main__":
     sys.exit(unittest.main())
