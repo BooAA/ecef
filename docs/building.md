@@ -76,10 +76,11 @@ Check what is currently installed at any time via `make version`, `ecef-host --v
 | `make gate` | Run `tests/release-gate.py` (`GATE_ARGS=...`, `ECEF_TEST_DISPLAYS=...`), allowing missing test variants to skip. |
 | `make release-gate` | Full release gate that refuses to start unless every test variant matches `tests/env/versions.mk`. |
 | `make bench` | Run `scripts/perf-run.sh` + `bench/bench.py` (`BENCH_ARGS=...`). |
-| `make dist` | Package a relocatable prebuilt bundle + `.tar.gz` + `.sha256` (`DIST_OUT=...`, `DIST_VERSION=...`). |
+| `make dist` | Package a relocatable prebuilt bundle + `.tar.gz` + `.sha256` and the native bundle (`DIST_OUT=...`, `DIST_VERSION=...`). |
+| `make elpa` | Build the ELPA package tarball `ecef-<version>.tar` (`ELPA_OUT=...`). |
 | `make clean` | Remove `build/` and compiled test outputs. |
 
-Common environment knobs: `CEF_ROOT`, `CEF_WORK` (default `~/cef-build`), `BUILD_DIR` (default `build`), `CMAKE_BUILD_TYPE` (default `Release`), `EMACS`, `ECEF_EWM_EMACS_DIR` (default `${XDG_CACHE_HOME:-~/.cache}/ecef-test-emacs`), `ECEF_TEST_ELPA` (default `${XDG_CACHE_HOME:-~/.cache}/ecef-test-elpa`), `JOBS`, `FUZZ_TIME`, `GATE_ARGS`, `BENCH_ARGS`, `ECEF_TEST_DISPLAYS`, `DIST_OUT`, `DIST_VERSION`, `DIST_CHANNEL`, `ECEF_DEB13_RUN` (optional wrapper command to run `make dist` builds inside a pinned Debian 13 rootfs), `WIDEVINE`, and `WIDEVINE_ARGS`.
+Common environment knobs: `CEF_ROOT`, `CEF_WORK` (default `~/cef-build`), `BUILD_DIR` (default `build`), `CMAKE_BUILD_TYPE` (default `Release`), `EMACS`, `ECEF_EWM_EMACS_DIR` (default `${XDG_CACHE_HOME:-~/.cache}/ecef-test-emacs`), `ECEF_TEST_ELPA` (default `${XDG_CACHE_HOME:-~/.cache}/ecef-test-elpa`), `JOBS`, `FUZZ_TIME`, `GATE_ARGS`, `BENCH_ARGS`, `ECEF_TEST_DISPLAYS`, `DIST_OUT`, `DIST_VERSION`, `DIST_CHANNEL`, `ELPA_OUT`, `ECEF_DEB13_RUN` (optional wrapper command to run `make dist` builds inside a pinned Debian 13 rootfs), `WIDEVINE`, and `WIDEVINE_ARGS`.
 
 ## Release packaging (`make dist`)
 
@@ -90,3 +91,6 @@ Common environment knobs: `CEF_ROOT`, `CEF_WORK` (default `~/cef-build`), `BUILD
 - Strips runtime binaries and `libcef.so` with `strip --strip-unneeded`, cutting bundle size by ~34% (~192 MiB).
 - Refuses to package `libwidevinecdm.so` (`widevine_cdm_bundled: false` is enforced by the portability audit).
 - Generates `BUILD-MANIFEST`, `PREBUILT.md`, `SHA256SUMS`, `.tar.gz`, and `.tar.gz.sha256`.
+- Derives the binary-only native bundle `ecef-native-<version>-linux-x86_64.tar.gz` (+ `.sha256`) from the same bundle directory with `scripts/pack-native.sh`: the unchanged `build/` tree plus `build/BUILD-MANIFEST` (`bundle_name: ecef-native`) and `build/SHA256SUMS`, packed deterministically. Lisp-package installs (`package-vc`, `use-package :vc`, ELPA) download it on first use; the release recipe pins its checksum in `lisp/ecef-native.el` (see `docs/agents/release-process.md`).
+
+`make elpa` builds an ELPA package tarball `ecef-<version>.tar` (Lisp files, `hints.js`, the Info manual, and `ecef-pkg.el` generated from `lisp/ecef.el`'s headers) into `ELPA_OUT` (default `../ecef-dist`).

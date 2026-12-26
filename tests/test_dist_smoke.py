@@ -23,6 +23,7 @@ Usage:
 """
 
 import argparse
+import hashlib
 import http.server
 import json
 import os
@@ -184,7 +185,20 @@ SMOKE_HTML = """<!doctype html>
 
 
 class _QuietHandler(http.server.BaseHTTPRequestHandler):
+    # URL path -> local file served verbatim (e.g. a native bundle);
+    # every other path gets the smoke page.
+    files: dict = {}
+
     def do_GET(self):
+        path = self.files.get(self.path)
+        if path:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/gzip")
+            self.send_header("Content-Length", str(os.path.getsize(path)))
+            self.end_headers()
+            with open(path, "rb") as f:
+                shutil.copyfileobj(f, self.wfile)
+            return
         body = SMOKE_HTML.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -197,14 +211,17 @@ class _QuietHandler(http.server.BaseHTTPRequestHandler):
 
 
 class _LocalHttpServer:
-    def __init__(self):
-        self.httpd = socketserver.TCPServer(("127.0.0.1", 0), _QuietHandler)
+    def __init__(self, files=None):
+        handler = type("_Handler", (_QuietHandler,), {"files": dict(files or {})})
+        self.httpd = socketserver.ThreadingTCPServer(("127.0.0.1", 0), handler)
+        self.httpd.daemon_threads = True
         self.port = self.httpd.server_address[1]
+        self.base = f"http://127.0.0.1:{self.port}"
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
 
     def start(self) -> str:
         self.thread.start()
-        return f"http://127.0.0.1:{self.port}/smoke.html"
+        return f"{self.base}/smoke.html"
 
     def stop(self) -> None:
         self.httpd.shutdown()
@@ -315,7 +332,8 @@ ELISP_DRIVER = r""";;; smoke-driver.el --- Dist smoke driver -*- lexical-binding
        (bundle-dir (file-truename (getenv "ECEF_SMOKE_BUNDLE_DIR")))
        (done nil)
        (js-done nil)
-       (deadline (+ (float-time) 45.0)))
+       (deadline (+ (float-time)
+                    (string-to-number (or (getenv "ECEF_SMOKE_TIMEOUT") "45")))))
 
   (setq confirm-kill-processes nil
         use-dialog-box nil
@@ -407,9 +425,26 @@ ELISP_DRIVER = r""";;; smoke-driver.el --- Dist smoke driver -*- lexical-binding
 """
 
 
-def run_emacs_boot_smoke(bundle_dir: str, display: str, emacs_bin: str, work_dir: str) -> dict:
-    """Boot GUI Emacs loading BUNDLE_DIR/lisp on DISPLAY, open local page, verify paint & exit."""
-    srv = _LocalHttpServer()
+def run_emacs_boot_smoke(
+    bundle_dir: str,
+    display: str,
+    emacs_bin: str,
+    work_dir: str,
+    *,
+    prelude_el: str = "",
+    files=None,
+    extra_env=None,
+    timeout: float = 60.0,
+) -> dict:
+    """Boot GUI Emacs on DISPLAY, open a local page, verify paint & exit.
+
+    By default Emacs loads BUNDLE_DIR/lisp.  With PRELUDE_EL, Emacs loads
+    that file first instead (e.g. to activate an installed package); it
+    sees the local server's base URL in $ECEF_SMOKE_BASE, which also
+    serves FILES ({url_path: local_file}).  The binaries Emacs ends up
+    using must lie under BUNDLE_DIR.
+    """
+    srv = _LocalHttpServer(files)
     url = srv.start()
     gpux = None
     tag = f"dist-smoke-{os.getpid()}-{int(time.time())}"
@@ -441,9 +476,14 @@ def run_emacs_boot_smoke(bundle_dir: str, display: str, emacs_bin: str, work_dir
         env["ECEF_SMOKE_PROBE_DONE"] = probe_done
         env["ECEF_SMOKE_BUNDLE_DIR"] = os.path.realpath(bundle_dir)
         env["ECEF_DIST_SMOKE_TAG"] = tag
+        env["ECEF_SMOKE_BASE"] = srv.base
+        env["ECEF_SMOKE_TIMEOUT"] = str(max(10, int(timeout) - 15))
+        env.update(extra_env or {})
 
-        lisp_dir = os.path.join(bundle_dir, "lisp")
-        cmd = [emacs_bin, "-Q", "-L", lisp_dir, "-l", driver_el]
+        if prelude_el:
+            cmd = [emacs_bin, "-Q", "-l", prelude_el, "-l", driver_el]
+        else:
+            cmd = [emacs_bin, "-Q", "-L", os.path.join(bundle_dir, "lisp"), "-l", driver_el]
         with open(stderr_log, "wb") as logf:
             proc = subprocess.Popen(
                 cmd,
@@ -459,7 +499,7 @@ def run_emacs_boot_smoke(bundle_dir: str, display: str, emacs_bin: str, work_dir
         paint_checked = False
         paint_ok = False
         paint_detail = "not checked"
-        deadline = time.monotonic() + 60.0
+        deadline = time.monotonic() + timeout
         while proc.poll() is None and time.monotonic() < deadline:
             if not paint_checked and os.path.isfile(res_json):
                 try:
@@ -488,7 +528,7 @@ def run_emacs_boot_smoke(bundle_dir: str, display: str, emacs_bin: str, work_dir
                 except ProcessLookupError:
                     pass
                 proc.wait(timeout=5)
-            raise RuntimeError(f"Emacs timed out after 60s (see {stderr_log})")
+            raise RuntimeError(f"Emacs timed out after {timeout:.0f}s (see {stderr_log})")
 
         rc = proc.returncode
         if rc != 0:
@@ -542,6 +582,60 @@ def run_emacs_boot_smoke(bundle_dir: str, display: str, emacs_bin: str, work_dir
             gpux.stop()
 
 
+def _sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def assemble_native_package(native_tarball: str, lisp_src: str, root: str) -> str:
+    """Lay out a package directory: LISP_SRC's Lisp in ROOT/lisp + the native bundle.
+
+    Unpacks NATIVE_TARBALL into ROOT exactly as `ecef-install-native' does
+    (its only top-level entry is build/), checks build/SHA256SUMS and the
+    manifest, and returns ROOT.
+    """
+    lisp_dst = os.path.join(root, "lisp")
+    os.makedirs(lisp_dst)
+    for name in os.listdir(lisp_src):
+        if name.endswith((".el", ".js")):
+            shutil.copy2(os.path.join(lisp_src, name), lisp_dst)
+    tops = subprocess.run(["tar", "-tzf", native_tarball], capture_output=True,
+                          text=True, check=True).stdout.split()
+    if {t.split("/", 1)[0] for t in tops} != {"build"}:
+        raise RuntimeError(f"native bundle has top-level entries other than build/: {tops[:5]}")
+    subprocess.run(["tar", "-xzf", native_tarball, "-C", root], check=True)
+    build = os.path.join(root, "build")
+    with open(os.path.join(build, "BUILD-MANIFEST"), encoding="utf-8") as f:
+        if f.readline().strip() != "bundle_name: ecef-native":
+            raise RuntimeError("native bundle BUILD-MANIFEST lacks 'bundle_name: ecef-native'")
+    r = subprocess.run(["sha256sum", "--check", "--quiet", "--strict", "SHA256SUMS"],
+                       cwd=build, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"native bundle SHA256SUMS check failed:\n{r.stdout}{r.stderr}")
+    return root
+
+
+def verify_native_matches_full(native_root: str, full_bundle_dir: str) -> int:
+    """Every binary in the native bundle is byte-identical to the full tarball's."""
+    n = 0
+    with open(os.path.join(native_root, "build", "SHA256SUMS"), encoding="utf-8") as f:
+        for line in f:
+            digest, rel = line.rstrip("\n").split("  ", 1)
+            if rel == "BUILD-MANIFEST":
+                continue
+            full = os.path.join(full_bundle_dir, "build", rel)
+            if not os.path.isfile(full) or _sha256_file(full) != digest:
+                raise RuntimeError(f"build/{rel} differs between the native bundle and the full tarball")
+            n += 1
+    full_files = sum(len(fs) for _, _, fs in os.walk(os.path.join(full_bundle_dir, "build")))
+    if full_files != n:
+        raise RuntimeError(f"file count differs: full build/ has {full_files}, native bundle {n}")
+    return n
+
+
 def build_dist_tarball(work_dir: str) -> str:
     """Build a fresh dist tarball via `make dist DIST_OUT=...` into WORK_DIR."""
     dist_out = os.path.join(work_dir, "dist-out", "ecef-smoke")
@@ -567,6 +661,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description="Relocated ecef tarball boot smoke test")
     src = ap.add_mutually_exclusive_group()
     src.add_argument("--tarball", default="", help="Path to ecef-*.tar.gz tarball")
+    ap.add_argument(
+        "--native-tarball",
+        default="",
+        help="Path to ecef-native-*.tar.gz: unpack it into a relocated package "
+        "directory (Lisp from --tarball, else from this tree) and boot-smoke that",
+    )
     src.add_argument(
         "--make-dist",
         action="store_true",
@@ -596,6 +696,8 @@ def run_self_test() -> int:
     assert a1.tarball == "/tmp/foo.tar.gz" and a1.display == ":198" and a1.keep
     a2 = ap.parse_args(["--make-dist", "--display", ":199"])
     assert a2.make_dist and not a2.tarball and a2.display == ":199"
+    a3 = ap.parse_args(["--tarball", "/tmp/a.tar.gz", "--native-tarball", "/tmp/n.tar.gz"])
+    assert a3.native_tarball == "/tmp/n.tar.gz" and a3.tarball == "/tmp/a.tar.gz"
 
     # 2. Protected display rejection (:0, :20, $DISPLAY, out-of-range)
     for bad in (":0", ":20", ":0.0", ":20.0", ":1", ":99", "notadisp"):
@@ -682,6 +784,29 @@ def run_self_test() -> int:
     return 0
 
 
+def run_native_smoke(native_tarball: str, full_bundle_dir: str, disp: str,
+                     emacs_bin: str, work_dir: str) -> None:
+    """Relocated package layout from the native bundle: checks + boot smoke."""
+    native_tarball = os.path.abspath(native_tarball)
+    if not os.path.isfile(native_tarball):
+        raise RuntimeError(f"native tarball not found: {native_tarball}")
+    lisp_src = os.path.join(full_bundle_dir or ECEF_ROOT, "lisp")
+    root = os.path.join(work_dir, "native-reloc", "sub", "ecef")
+    print(f">> [dist-smoke] unpacking {native_tarball} -> {root}/build")
+    assemble_native_package(native_tarball, lisp_src, root)
+    print("[PASS] native bundle: only build/, ecef-native manifest, SHA256SUMS OK")
+    if full_bundle_dir:
+        n = verify_native_matches_full(root, full_bundle_dir)
+        print(f"[PASS] native bundle: {n} files byte-identical to the full tarball's build/")
+    smoke_dir = os.path.join(work_dir, "native-smoke")
+    os.makedirs(smoke_dir)
+    res = run_emacs_boot_smoke(root, disp, emacs_bin, smoke_dir)
+    print(
+        f"[PASS] native bundle boot smoke on {disp}: title={res.get('title')!r} "
+        f"raf={res.get('raf')} {res.get('paint_detail')}"
+    )
+
+
 def main(argv=None) -> int:
     ap = build_arg_parser()
     args = ap.parse_args(argv)
@@ -689,8 +814,8 @@ def main(argv=None) -> int:
     if args.self_test:
         return run_self_test()
 
-    if not args.tarball and not args.make_dist:
-        ap.error("must specify either --tarball PATH or --make-dist (or --self-test)")
+    if not args.tarball and not args.make_dist and not args.native_tarball:
+        ap.error("must specify --tarball PATH, --native-tarball PATH or --make-dist (or --self-test)")
 
     disp = validate_display_arg(args.display)
     emacs_bin = args.emacs or default_emacs()
@@ -701,9 +826,18 @@ def main(argv=None) -> int:
     work_dir = tempfile.mkdtemp(prefix=f"ecef-dist-smoke-{os.getpid()}-")
     t0 = time.monotonic()
     try:
-        tarball = build_dist_tarball(work_dir) if args.make_dist else os.path.abspath(args.tarball)
-        if not os.path.isfile(tarball):
+        if args.make_dist:
+            tarball = build_dist_tarball(work_dir)
+        elif args.tarball:
+            tarball = os.path.abspath(args.tarball)
+        else:
+            tarball = ""
+        if tarball and not os.path.isfile(tarball):
             raise RuntimeError(f"tarball not found: {tarball}")
+        if not tarball:
+            run_native_smoke(args.native_tarball, "", disp, emacs_bin, work_dir)
+            print(f"=== DIST SMOKE PASSED ({time.monotonic() - t0:.1f}s) ===")
+            return 0
 
         reloc_dir = os.path.join(work_dir, "reloc", "sub")
         print(f">> [dist-smoke] extracting {tarball} -> {reloc_dir}")
@@ -724,6 +858,8 @@ def main(argv=None) -> int:
             f"raf={res.get('raf')} {res.get('paint_detail')}, "
             f"clean exit, 0 leftover host/helper PIDs"
         )
+        if args.native_tarball:
+            run_native_smoke(args.native_tarball, bundle_dir, disp, emacs_bin, work_dir)
         print(f"=== DIST SMOKE PASSED ({time.monotonic() - t0:.1f}s) ===")
         return 0
     finally:

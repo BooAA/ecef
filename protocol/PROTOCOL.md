@@ -89,7 +89,7 @@ Message type IDs are partitioned into ranges:
 
 | ID | Name | Dir | Payload JSON |
 |---|---|---|---|
-| `1` | `ECEF_MSG_HELLO` | M→H | `{"version":1}` |
+| `1` | `ECEF_MSG_HELLO` | M→H | `{"version":1}` (`ECEF_PROTO_VERSION`; the Lisp stops a host whose `HELLO_REPLY` `version` differs from `ecef--protocol-version`) |
 | `2` | `ECEF_MSG_HELLO_REPLY` | H→M | `{"version":1,"ok":true,"backend":"cef","ecef_version":"1.1.0","cef":"...","chromium":"...","cef_build_id":"...","patch_set":"...","platform":"x11","hw_accel":true,"vaapi_requested":true,"pdf_viewer":true,"geolocation_enabled":false,"pipewire":true,"widevine_enabled":false,"widevine_cdm_path":"","widevine_cdm_version":"","remote_debugging_port":0,"persist_session_cookies":false,"nofile_soft":1048576,"nofile_hard":1048576,"error":""}` |
 | `3` | `ECEF_MSG_PING` | M→H | Empty or `{"seq":N}` (sent on high-priority lane) |
 | `4` | `ECEF_MSG_PONG` | H→M | Empty or `{"seq":N}` (sent on high-priority lane) |

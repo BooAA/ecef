@@ -181,7 +181,9 @@ def collect_tree_metadata(proj_dir: Path) -> dict:
     }
     ecef_el = proj_dir / "lisp" / "ecef.el"
     if ecef_el.is_file():
-        m = re.search(r"^;; Version:\s*(.+)$", ecef_el.read_text(errors="replace"), re.M)
+        # `ecef-version', not the `Version:' header, which changes only in
+        # the native-bundle pin commit (ADR-024).
+        m = re.search(r'^\(defconst ecef-version "([^"]+)"', ecef_el.read_text(errors="replace"), re.M)
         if m:
             meta["version"] = m.group(1).strip()
 

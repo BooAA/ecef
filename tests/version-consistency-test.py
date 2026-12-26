@@ -102,6 +102,44 @@ class VersionConsistencyTest(unittest.TestCase):
         self.assertEqual(versions, {m.group(1)},
                          "README.md tarball/load-path examples must use the Makefile ECEF_VERSION")
 
+    def test_native_bundle_pin_matches_lisp_version(self) -> None:
+        """A pinned native bundle must describe this Lisp version (or be unset)."""
+        lisp = PROJ_DIR / "lisp"
+        ver = re.search(r'^\(defconst ecef-version "([^"]+)"',
+                        (lisp / "ecef.el").read_text(encoding="utf-8"), re.MULTILINE)
+        native = (lisp / "ecef-native.el").read_text(encoding="utf-8")
+        pin = re.search(r"\(defconst ecef-native-pin\s*\(list :version (nil|\"[^\"]*\")\s+"
+                        r":sha256 (nil|\"[^\"]*\")\s+:size (nil|\d+)\s+"
+                        r":unpacked-size (nil|\d+)\)", native)
+        self.assertIsNotNone(ver, "ecef-version not found in lisp/ecef.el")
+        self.assertIsNotNone(pin, "ecef-native-pin form not found in lisp/ecef-native.el")
+        if pin.group(1) == "nil":
+            self.assertEqual(pin.groups()[1:], ("nil", "nil", "nil"),
+                             "an unpinned ecef-native-pin must be all nil")
+            return
+        self.assertEqual(pin.group(1).strip('"'), ver.group(1),
+                         "ecef-native-pin :version must equal ecef-version")
+        # The release commit changes the `Version:' header together with the
+        # pin, so package-vc's :last-release resolves to the pinned commit.
+        header = re.search(r"^;; Version: (\S+)$",
+                           (lisp / "ecef.el").read_text(encoding="utf-8"), re.MULTILINE)
+        self.assertIsNotNone(header, "lisp/ecef.el has no ';; Version:' header")
+        self.assertEqual(header.group(1), pin.group(1).strip('"'),
+                         "lisp/ecef.el 'Version:' header must equal ecef-native-pin :version")
+        self.assertRegex(pin.group(2), r'^"[0-9a-f]{64}"$', ":sha256 must be 64 hex digits")
+        self.assertNotEqual(pin.group(3), "nil", ":size must be set")
+        self.assertNotEqual(pin.group(4), "nil", ":unpacked-size must be set")
+
+    def test_lisp_protocol_version_matches_header(self) -> None:
+        proto = re.search(r"^#define ECEF_PROTO_VERSION (\d+)u", (PROJ_DIR / "protocol" / "ecef_proto.h")
+                          .read_text(encoding="utf-8"), re.MULTILINE)
+        lisp = re.search(r"^\(defconst ecef--protocol-version (\d+)",
+                         (PROJ_DIR / "lisp" / "ecef.el").read_text(encoding="utf-8"), re.MULTILINE)
+        self.assertIsNotNone(proto)
+        self.assertIsNotNone(lisp)
+        self.assertEqual(proto.group(1), lisp.group(1),
+                         "ecef--protocol-version must equal ECEF_PROTO_VERSION")
+
     def test_changelog_latest_engine_matches_pin(self) -> None:
         text = (PROJ_DIR / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertIn(

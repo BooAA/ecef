@@ -26,7 +26,9 @@
 #   make gate          run tests/release-gate.py allowing missing test variants to skip (GATE_ARGS, ECEF_TEST_DISPLAYS)
 #   make release-gate  run full release gate (refuses to start unless all test-emacs variants match pins)
 #   make bench         run scripts/perf-run.sh + bench/bench.py (BENCH_ARGS)
-#   make dist          package relocatable prebuilt bundle + .tar.gz + .sha256 (DIST_OUT)
+#   make dist          package relocatable prebuilt bundle + .tar.gz + .sha256 (DIST_OUT),
+#                      plus the binary-only native bundle ecef-native-$(DIST_VERSION)-linux-x86_64.tar.gz
+#   make elpa          build the ELPA package tarball ecef-<version>.tar (ELPA_OUT)
 #   make clean         remove build/ and compiled test outputs
 #
 # Knobs:
@@ -46,6 +48,7 @@
 #   DIST_VERSION=        bundle version label for make dist (default: $(ECEF_VERSION))
 #   DIST_CHANNEL=        bundle channel label for make dist (default: release)
 #   DIST_ARGS=           extra flags for scripts/pack-upload.sh
+#   ELPA_OUT=            output dir for make elpa (default: ../ecef-dist)
 #   WIDEVINE=0           set WIDEVINE=1 to fetch Widevine CDM during `make` (accepts Google's terms)
 #   WIDEVINE_ARGS=       extra flags forwarded to scripts/fetch-widevine.sh (e.g. --update, --remove)
 
@@ -73,10 +76,11 @@ DIST_VERSION ?= $(ECEF_VERSION)
 DIST_CHANNEL ?= release
 DIST_OUT ?= $(REAL_CURDIR)/../ecef-dist/ecef-$(DIST_VERSION)-linux-x86_64
 DIST_ARGS ?=
+ELPA_OUT ?= $(REAL_CURDIR)/../ecef-dist
 WIDEVINE ?= 0
 WIDEVINE_ARGS ?=
 
-.PHONY: all help check version clean-prebuilt fetch-widevine deps test-emacs test-emacs-check $(addprefix test-emacs-,$(TEST_EMACS_VARIANTS)) cef cef-selfbuilt cef-args test lint info docs fuzz fuzz-replay wpt-smoke ceftests dist-smoke test-office remote-check rc gate release-gate bench dist va-probe clean
+.PHONY: all help check version clean-prebuilt fetch-widevine deps test-emacs test-emacs-check $(addprefix test-emacs-,$(TEST_EMACS_VARIANTS)) cef cef-selfbuilt cef-args test lint info docs fuzz fuzz-replay wpt-smoke ceftests dist-smoke test-office remote-check rc gate release-gate bench dist elpa va-probe clean
 
 # Detect whether this tree is an up-to-date prebuilt bundle whose BUILD-MANIFEST
 # matches scripts/patches/*.patch and scripts/build-cef.sh's pinned CEF_COMMIT.
@@ -311,7 +315,22 @@ dist:
 	bash scripts/pack-upload.sh --cef-root "$$cef_root" --out "$(DIST_OUT)" --version "$(DIST_VERSION)" --channel "$(DIST_CHANNEL)" $(DIST_ARGS); \
 	tar -C "$$(dirname "$(DIST_OUT)")" -czf "$(DIST_OUT).tar.gz" "$$(basename "$(DIST_OUT)")"; \
 	(cd "$$(dirname "$(DIST_OUT)")" && sha256sum "$$(basename "$(DIST_OUT)").tar.gz" > "$$(basename "$(DIST_OUT)").tar.gz.sha256"); \
-	echo "dist ready: $(DIST_OUT).tar.gz (+ .sha256)"
+	echo "dist ready: $(DIST_OUT).tar.gz (+ .sha256)"; \
+	bash scripts/pack-native.sh "$(DIST_OUT)" "$$(dirname "$(DIST_OUT)")/ecef-native-$(DIST_VERSION)-linux-x86_64.tar.gz"
+
+# ELPA package tarball (Lisp, hints.js, Info manual; no native code).
+# Package metadata comes from lisp/ecef.el's headers.
+elpa: doc/version.texi
+	@command -v makeinfo >/dev/null 2>&1 || { echo "error: makeinfo (texinfo) is required for 'make elpa'" >&2; exit 1; }
+	@set -e; ver="$$(sed -n 's/^;; Version: *//p' lisp/ecef.el | head -n 1)"; \
+	stage="$$(mktemp -d)"; trap 'rm -rf "$$stage"' EXIT; \
+	pkg="$$stage/ecef-$$ver"; mkdir -p "$$pkg" "$(ELPA_OUT)"; \
+	cp lisp/*.el lisp/hints.js "$$pkg/"; \
+	makeinfo --no-split -I doc -I docs -o "$$pkg/ecef.info" doc/ecef.texi; \
+	install-info "$$pkg/ecef.info" "$$pkg/dir" >/dev/null; \
+	$(EMACS) -Q --batch --eval "(progn (require 'package) (with-temp-buffer (insert-file-contents \"lisp/ecef.el\") (package-generate-description-file (package-buffer-info) \"$$pkg/ecef-pkg.el\")))"; \
+	tar -C "$$stage" --sort=name --owner=0 --group=0 --numeric-owner --mode=go+rX,go-w -cf "$(ELPA_OUT)/ecef-$$ver.tar" "ecef-$$ver"; \
+	echo "elpa package ready: $(ELPA_OUT)/ecef-$$ver.tar"
 
 va-probe: $(BUILD_DIR)/tools/ecef-va-probe
 

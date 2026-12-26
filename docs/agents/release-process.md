@@ -64,6 +64,49 @@ Verify the generated tarball before publishing:
    - Zero confidential strings or internal paths in bundled docs/manifests.
 4. Discard the temporary staging directory after publishing.
 
+`make dist` also writes the binary-only native bundle `ecef-native-vX.Y.Z-linux-x86_64.tar.gz` (+ `.sha256`) next to the full tarball (`scripts/pack-native.sh`, same `build/` tree, byte-identical binaries) and prints its `sha256`, `size` and `unpacked-size`. Lisp-package installs download it on first use (ADR-024).
+
+### 2a. Native Bundle Pin and Release Order (recipe)
+
+The release commit carries the bundle's checksum, and the bundle's manifest records the commit it was built from, so the pin is its own commit after the build. That commit also bumps `lisp/ecef.el`'s `;; Version:` header: `package-vc`'s `:last-release` (the default of `use-package :vc`) installs the commit that last changed that header, so it must be the pinned one.
+
+```sh
+# 1. HEAD = "release: bump version to X.Y.Z": everything bumped EXCEPT the
+#    `;; Version:` header of lisp/ecef.el (still the previous release).
+#    All changes landed, gate green, clean tree.
+git status --short                                       # must be empty
+make dist DIST_VERSION=vX.Y.Z DIST_CHANNEL=release DIST_OUT=/tmp/ecef-stage/ecef-vX.Y.Z-linux-x86_64
+(cd /tmp/ecef-stage && sha256sum -c ecef-vX.Y.Z-linux-x86_64.tar.gz.sha256 ecef-native-vX.Y.Z-linux-x86_64.tar.gz.sha256)
+grep -x "ecef_git_commit: $(git rev-parse HEAD)" /tmp/ecef-stage/ecef-vX.Y.Z-linux-x86_64/BUILD-MANIFEST
+grep -x 'ecef_git_dirty: false' /tmp/ecef-stage/ecef-vX.Y.Z-linux-x86_64/BUILD-MANIFEST
+
+# 2. Release commit: set ";; Version: X.Y.Z" in lisp/ecef.el and fill
+#    `ecef-native-pin' in lisp/ecef-native.el with the values pack-native.sh
+#    printed (:version "X.Y.Z" :sha256 "<hex>" :size <bytes> :unpacked-size <bytes>).
+git diff --stat                                          # lisp/ecef.el 1 line, lisp/ecef-native.el 4 lines
+python3 tests/version-consistency-test.py                # header = pin version = ecef-version
+make lint
+git commit -am "release: pin native bundle for X.Y.Z"
+
+# 3. Verify the release commit against the real assets before tagging
+#    (test_native_install.py also checks the committed pin matches the bundle
+#    and that :last-release / use-package :vc resolve to the pinned commit).
+python3 tests/test_dist_smoke.py --tarball /tmp/ecef-stage/ecef-vX.Y.Z-linux-x86_64.tar.gz \
+  --native-tarball /tmp/ecef-stage/ecef-native-vX.Y.Z-linux-x86_64.tar.gz --display :19N
+python3 tests/test_native_install.py \
+  --native-tarball /tmp/ecef-stage/ecef-native-vX.Y.Z-linux-x86_64.tar.gz --display :19N
+
+# 4. Tag the release commit (annotated) and publish all four files (section 5).
+git tag -a vX.Y.Z -m "ecef X.Y.Z"
+```
+
+Notes:
+- Never rebuild after pinning: a second `make dist` writes a different manifest (build date), hence a different checksum. If anything changes after the pin, drop the release commit, rebuild from the new bump commit, and pin again.
+- The full tarball comes from the bump commit: its Lisp has no pin (tarball users are never prompted) and its `Version:` header still names the previous release; everything that reports a version uses `ecef-version`.
+- Keep `main` pin-consistent between releases: package installs may run the newest Lisp on `main` with the last release's native bundle. A commit that changes the wire protocol must bump `ECEF_PROTO_VERSION` and `ecef--protocol-version` together (`tests/version-consistency-test.py` checks they match), so such installs get a clear "needs a matching native bundle" message instead of misbehaving.
+- Push the bump and release commits together (never the bump commit alone): the newest commit on `main` must carry a valid pin, because some Emacs builds cannot resolve `:last-release` for a main file in `lisp/` and install the newest commit instead.
+- After publishing: download the assets from the release page, `sha256sum -c` both, and install from GitHub in a private `HOME` (`use-package :vc` without `:rev`, then `M-x ecef` with the default download URL) until a page opens.
+
 ---
 
 ## 3. Git History Convention
@@ -112,7 +155,7 @@ Follow this release flow before pushing or tagging:
 
 ## 6. Pre-Tag Hygiene
 
-1. Bump version in `Makefile` (`ECEF_VERSION`), `CMakeLists.txt`, `lisp/ecef.el`, and `host/`.
+1. Bump version in `Makefile` (`ECEF_VERSION`), `CMakeLists.txt`, `lisp/ecef.el` (`ecef-version` only), `host/`, and the version examples in `README.md` and `docs/building.md`; after `make dist`, the release commit bumps `lisp/ecef.el`'s `Version:` header and pins the native bundle (section 2a).
 2. Update `CHANGELOG.md` with exact `CEF <x> / Chromium <y>, patch_set <z>` and security notes.
 3. Capture and optimize 2–3 screenshots in `docs/screenshots/` (split beside code, link hints, optionally EWM/video, neutral public page, `<= 300 KB` each) and link them in `README.md`. **Fail the release check if `README.md` still has a screenshot TODO or references any missing image file.**
 4. Verify `make lint && make test` and a clean `scripts/check-public.sh --tree` / `--range` across tracked files and commit messages.
@@ -140,6 +183,17 @@ Use this template when drafting GitHub release notes:
 - CEF / Chromium version bump details (or "Unchanged from previous release").
 - Security-relevant Chromium fixes included in this milestone (link upstream Chrome Releases notes when applicable).
 - Changes to `scripts/patches/` (if `patch_set` changed).
+
+## Install
+
+As an Emacs package (the first `M-x ecef` downloads the native bundle below):
+
+```elisp
+(use-package ecef
+  :vc (:url "https://github.com/BooAA/ecef" :lisp-dir "lisp"))
+```
+
+Assets: `ecef-vX.Y.Z-linux-x86_64.tar.gz` (all-in-one) and `ecef-native-vX.Y.Z-linux-x86_64.tar.gz` (native bundle for package installs; offline: `M-x ecef-install-native-from-file`), each with a `.sha256`.
 
 ## Prebuilt Tarball
 

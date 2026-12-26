@@ -235,6 +235,12 @@ SKIP_ALLOWLIST: dict[str, str] = {
     "meet_live": (
         "Live-network Google Meet CUJ skipped when unauthenticated Meet login wall is presented"
     ),
+    "ecef-native-test-url-retrieve-fallback": (
+        "TSan CTest pass only: libtsan is preloaded into the uninstrumented Emacs to check "
+        "ecef-module.so, and Emacs itself segfaults inside the TSan runtime during url-retrieve's "
+        "asynchronous connect (reproduced with a bare url-retrieve; no ecef code involved); the "
+        "test runs in the regular and ASan CTest passes"
+    ),
     "ihd-contract": (
         "Intel iHD_drv_video.so absent locally and tests/env/cache/ihd-26.1.6/ not fetched"
     ),
@@ -401,11 +407,12 @@ def compute_ssim(img_a: np.ndarray, img_b: np.ndarray) -> float:
 
 
 def collect_tree_metadata(proj_dir: Path) -> dict:
-    """Collect version from lisp/ecef.el and git commit metadata if available."""
+    """Collect version (`ecef-version') from lisp/ecef.el and git commit metadata if available."""
     version = "0.0.0"
     ecef_el = proj_dir / "lisp" / "ecef.el"
     if ecef_el.is_file():
-        m = re.search(r"^;; Version:\s*(\S+)", ecef_el.read_text(errors="replace"), re.M)
+        # Not the `Version:' header: it changes only in the native-bundle pin commit.
+        m = re.search(r'^\(defconst ecef-version "([^"]+)"', ecef_el.read_text(errors="replace"), re.M)
         if m:
             version = m.group(1)
     git_rev = None
@@ -563,6 +570,35 @@ def probe_free_displays(count: int) -> list[str]:
         if not display_active(disp):
             found.append(disp)
     return found
+
+
+def native_tarball_for(dist_tarball: str) -> tuple[str, str]:
+    """Return (native bundle path, note) for the bundle `make dist` wrote beside DIST_TARBALL.
+
+    The path is "" when there is none, or when its bundle_version does not
+    match the tree's `ecef-version' (e.g. an RC-labelled `make rc' build):
+    the Lisp would rightly refuse such a bundle.  NOTE says why."""
+    base = os.path.basename(dist_tarball or "")
+    if not base.startswith("ecef-") or not base.endswith(".tar.gz"):
+        return "", ""
+    cand = os.path.join(os.path.dirname(dist_tarball), "ecef-native-" + base[len("ecef-"):])
+    if not os.path.isfile(cand):
+        return "", f"no native bundle beside {base} ({os.path.basename(cand)} missing)"
+    import tarfile
+    bundle_ver = ""
+    with tarfile.open(cand, "r:gz") as tf:
+        for m in tf:
+            if m.name == "build/BUILD-MANIFEST":
+                for line in tf.extractfile(m).read().decode(errors="replace").splitlines():
+                    if line.startswith("bundle_version: "):
+                        bundle_ver = line.split()[1].lstrip("v").split("+")[0]
+                break
+    lisp_ver = collect_tree_metadata(PROJ_DIR)["version"]
+    if bundle_ver != lisp_ver:
+        return "", (f"native bundle version {bundle_ver or '?'} != ecef-version {lisp_ver}; "
+                    "the full native E2E runs on the release-labelled bundle "
+                    "(docs/agents/release-process.md section 2a)")
+    return cand, ""
 
 
 def _pick_exclusive_display(displays: list[str], reserved: set[str] | None = None) -> str:
@@ -869,6 +905,24 @@ def _collect_skips_from_dir(out_dir: Path, phase: str, default_suite: str = "") 
         except ET.ParseError:
             pass
     return raw
+
+
+_ERT_SKIP_RE = re.compile(r"^\s+skipped\s+\d+/\d+\s+(\S+)")
+
+
+def _collect_ert_skips_from_log(log_path: Path, phase: str, suite: str) -> list[dict]:
+    """Return ERT tests reported as skipped in a CTest log, so they face SKIP_ALLOWLIST."""
+    out: list[dict] = []
+    try:
+        lines = log_path.read_text(errors="replace").splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        m = _ERT_SKIP_RE.match(line)
+        if m:
+            out.append({"phase": phase, "suite": suite, "check": m.group(1),
+                        "reason": "ERT skip-unless"})
+    return out
 
 
 def _collect_skips_from_flake_recs(recs: list[dict], phase: str) -> list[dict]:
@@ -1318,7 +1372,9 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
         san_failed_logs = preserve_failed_suite_logs(
             san_out, san_recs, art_dir / "artifacts" / "failed-suites" / f"functional-{tag}", art_dir,
         )
-        san_skips = _collect_skips_from_flake_recs(san_recs, "functional") + _collect_skips_from_dir(san_out, "functional")
+        san_skips = (_collect_skips_from_flake_recs(san_recs, "functional")
+                     + _collect_skips_from_dir(san_out, "functional")
+                     + _collect_ert_skips_from_log(log_san, "functional", f"ctest-{tag}"))
         san_item = {
             "name": item_name, "status": "PASS" if rc == 0 else "FAIL",
             "rc": rc, "attempts": 1, "live_net": False, "duration_s": dur,
@@ -1416,6 +1472,9 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
     if dist_smoke_py.is_file() and (not impact_active or impact_steps.get("dist_smoke", False)):
         log_ds = logs_dir / "dist-smoke.log"
         ds_disp = _pick_exclusive_display(displays, reserved=res_disps)
+        native_tarball, native_note = native_tarball_for(getattr(args, "dist_tarball", ""))
+        if native_note:
+            print(f"  [functional] NOTE: {native_note}", flush=True)
         if getattr(args, "dist_tarball", ""):
             ds_cmd = [
                 "python3", str(dist_smoke_py),
@@ -1423,6 +1482,8 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
                 "--display", ds_disp,
                 "--emacs", args.emacs,
             ]
+            if native_tarball:
+                ds_cmd += ["--native-tarball", native_tarball]
             print(f"  [functional] dist-smoke (prebuilt tarball boot on {ds_disp})...", flush=True)
         elif cfg["full_suites"]:
             ds_cmd = [
@@ -1442,6 +1503,33 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
             "display": ds_disp,
             "log": str(log_ds.relative_to(art_dir)),
         })
+
+        # 5d. Package install E2E: package-vc / ELPA / use-package :vc in
+        # private homes, then the native bundle (download prompt + offline).
+        native_py = SCRIPT_DIR / "test_native_install.py"
+        if native_py.is_file():
+            log_ni = logs_dir / "native-install.log"
+            if native_tarball:
+                ni_cmd = ["python3", str(native_py), "--native-tarball", native_tarball,
+                          "--display", ds_disp, "--emacs", args.emacs]
+                print(f"  [functional] native-install (package + native bundle on {ds_disp})...", flush=True)
+            else:
+                ni_cmd = ["python3", str(native_py), "--self-test"]
+                print("  [functional] native-install (--self-test only)...", flush=True)
+            rc_ni, dur_ni = run_cmd_logged(ni_cmd, log_ni, env=base_env)
+            # `make dist' always writes the native bundle, so a --dist-tarball
+            # without one is a stale or foreign artifact: fail loudly.
+            missing = bool(getattr(args, "dist_tarball", "")) and native_note.startswith("no native")
+            item = {
+                "name": "native-install",
+                "status": "PASS" if rc_ni == 0 and not missing else "FAIL",
+                "rc": rc_ni, "attempts": 1, "live_net": False, "duration_s": dur_ni,
+                "display": ds_disp,
+                "log": str(log_ni.relative_to(art_dir)),
+            }
+            if native_note:
+                item["note"] = native_note
+            items.append(item)
 
     # 5d. Pinned mock-i915 Intel iHD VA-API tiling contract test
     ihd_py = SCRIPT_DIR / "vaapi" / "ihd_contract_test.py"

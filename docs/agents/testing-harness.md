@@ -49,6 +49,8 @@ make fuzz FUZZ_TIME=600                                    # 0 crashes/leaks/UB
 make wpt-smoke                                             # 51 curated WPT tests (13 embedder categories)
 make ceftests                                              # 761 Alloy non-OSR ceftests
 make dist-smoke                                            # tarball extract -> no-op make -> make check -> GPU first paint
+python3 tests/test_dist_smoke.py --tarball T --native-tarball N --display :19N  # + native bundle package layout, byte-identical binaries
+python3 tests/test_native_install.py --native-tarball N --display :19N         # package-vc / ELPA / use-package :vc + bundle install, private homes
 python3 tests/run-suite.py --tier 1                        # 50 core hermetic suites (incl. wpt-smoke), 0 retries
 python3 tests/run-suite.py --tier 2                        # 84 extended suites (EXWM, EWM, matrices, QA; parallel with resource locks)
 python3 tests/run-suite.py --wm all keys focus             # none, xfwm4, mutter-like, exwm

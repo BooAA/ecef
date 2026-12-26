@@ -6,6 +6,20 @@ All notable changes to `ecef` are documented in this file.
 
 ---
 
+## [1.4.0] - Unreleased
+
+### Engine
+- Unchanged: CEF `160.1.0+g2ac1e63+chromium-160.0.8195.19` / Chromium `160.0.8195.19`, `patch_set 5c2fc8f0921381e8` (no patch files modified).
+
+### Features
+- **Install as an Emacs package:** `ecef` installs with `use-package :vc` or `package-vc-install` (`:lisp-dir "lisp"`; the default `:last-release` installs the latest release) or from an ELPA tarball (`make elpa`). The first `M-x ecef` asks before downloading the matching **native bundle** (`ecef-module.so`, `ecef-host`, `ecef-helper` and the CEF runtime, ~180 MB) in the background, verifies it against the SHA-256 recorded in the tagged Lisp and its own `SHA256SUMS`, installs it inside the package directory and opens the page. After a package update the next `M-x ecef` offers the matching bundle; `ecef` never runs a bundle built for another version. New commands `ecef-install-native`, `ecef-install-native-from-file` (offline machines) and `ecef-native-info`, and option `ecef-native-download-url` (mirrors). Source builds and full-tarball installs are detected and never prompted (ADR-024).
+- The Lisp now checks the host's protocol version at startup and, on a mismatch (for example newer Lisp with an older native bundle), stops the host with a message naming the fix instead of driving it.
+- **Native bundle release asset:** `make dist` also writes `ecef-native-vX.Y.Z-linux-x86_64.tar.gz` (+ `.sha256`) from the same build as the full tarball, which is still published.
+
+### Maintenance & Workflow
+- The release commit now bumps `lisp/ecef.el`'s `Version:` header together with the native bundle pin, after `make dist` from the version-bump commit; the CMake version fallback, the release gate's run label and `M-x ecef-bug-report` read `ecef-version` instead of that header (ADR-024).
+- Added hermetic ERT tests for the installer (`lisp/test/test-ecef-native.el`: layout detection, prompt, checksum and truncation refusals, interrupted downloads, version mismatch, offline install, `url-retrieve` fallback, byte-compiling and loading with no native code) and a GPU end-to-end test (`tests/test_native_install.py`: a local repository replaying bump, pinned release and later commits; `package-vc-install :last-release` and `use-package :vc` must install pinned Lisp; download prompt, restart, ELPA tarball with offline install; all in private homes with a home-directory guard). `tests/test_dist_smoke.py --native-tarball` boots a relocated package layout from the native bundle and checks its binaries are byte-identical to the full tarball's; the release gate runs both when the native bundle sits beside `--dist-tarball`.
+
 ## [1.3.0] - 2026-12-24
 
 ### Engine

@@ -127,7 +127,8 @@ such as @kbd{C-g}, @kbd{M-x}, and @kbd{C-x} available to return to Emacs.
 
 @menu
 * System Requirements::         Supported OS, GPU, glibc, and Emacs builds.
-* Prebuilt Tarball::            Recommended installation from a release tarball.
+* Package Installation::        Recommended: the Lisp package plus its native bundle.
+* Prebuilt Tarball::            All-in-one release tarball.
 * Building from Source::        Compiling CEF and @code{ecef} locally.
 * Info Manual Path::            Reading @code{ecef} and @code{ecef-dev} with @kbd{C-h i}.
 @end menu
@@ -178,14 +179,84 @@ client from reparenting another client's window.
 @end itemize
 @end table
 
+@node Package Installation
+@section Installing as an Emacs Package
+@cindex package installation
+@cindex native bundle
+@cindex package-vc
+
+@code{ecef} is an ordinary Emacs Lisp package plus a @dfn{native
+bundle}: @file{ecef-module.so}, @command{ecef-host}, @command{ecef-helper}
+and the CEF runtime, built for Linux @code{x86_64}.  Install the
+package with @code{use-package}, which installs the latest release:
+
+@lisp
+(use-package ecef
+  :vc (:url "https://github.com/BooAA/ecef" :lisp-dir "lisp")
+  :commands (ecef ecef-browse-url)
+  :custom
+  (browse-url-browser-function #'ecef-browse-url))
+@end lisp
+
+@noindent
+or with @kbd{C-u M-x package-vc-install @key{RET}
+https://github.com/BooAA/ecef @key{RET}} (the prefix argument selects
+the latest release).  To pin a specific release, add @code{:rev
+"v@value{VERSION}"}.  Each release records the checksum of its native
+bundle; development revisions between releases have nothing to
+download.
+
+The first time you type @kbd{M-x ecef}, Emacs asks whether to download
+the native bundle that matches the package version and shows its size.
+The download runs in the background, so you can keep working; when it
+is done, @code{ecef} verifies it, installs it in the package directory
+and opens the page you asked for.  After a package update, the next
+@kbd{M-x ecef} offers the bundle for the new version in the same way:
+@code{ecef} never runs a native bundle built for another version.
+
+The download must match the SHA-256 checksum recorded in the Lisp
+package.  It is unpacked into a temporary directory inside the package
+directory, checked against the bundle's own @file{SHA256SUMS}, and only
+then moved into place, so an interrupted or corrupted download never
+leaves a half-installed bundle.  Downloads use @command{curl} when it
+is installed (honouring @code{url-proxy-services}), and
+@code{url-retrieve} otherwise.
+
+Source builds and full-tarball installs (@pxref{Prebuilt Tarball},
+@ref{Building from Source}) are detected and never offered a download.
+
+@deffn Command ecef-install-native &optional force
+Download, verify and install the native bundle for this @code{ecef}
+version, in the background.  With prefix argument @var{force},
+reinstall it even if it is already installed.
+@end deffn
+
+@deffn Command ecef-install-native-from-file file
+Install the native bundle from the tarball @var{file}, for machines
+without network access.  Copy
+@file{ecef-native-v@value{VERSION}-linux-x86_64.tar.gz} from the release
+page; it must match this @code{ecef} version and its recorded checksum.
+@end deffn
+
+@deffn Command ecef-native-info
+Show which native code @code{ecef} uses (native bundle, source build or
+full tarball), where it is, and whether it matches the Lisp package.
+@end deffn
+
+To download from a mirror, set @code{ecef-native-download-url}
+(@pxref{Binary and Host Options}).  The bundle lives in
+@file{build/} inside the package directory; @kbd{M-x ecef-native-info}
+shows the path, for example to set up the setuid
+@command{chrome-sandbox} described in @ref{Common Issues}.
+
 @node Prebuilt Tarball
 @section Prebuilt Release Tarball
 @cindex tarball installation
 @cindex updating
 @cindex uninstalling
 
-Installing from a prebuilt release tarball is recommended for most
-users.
+The all-in-one release tarball contains the Lisp package, the native
+bundle and the source tree, and needs no download at run time.
 
 @enumerate
 @item
@@ -1032,6 +1103,17 @@ source checkouts and installed layouts).
 @defopt ecef-host-program
 Path to the @command{ecef-host} browser host executable.  Located
 automatically relative to @file{ecef.el} by default.
+@end defopt
+
+@defopt ecef-native-download-url
+Base URL from which @kbd{M-x ecef-install-native} and the first
+@kbd{M-x ecef} download the native bundle (@pxref{Package
+Installation}).  The bundle for version @var{v} is fetched from
+@file{@var{base}/v@var{v}/ecef-native-v@var{v}-linux-x86_64.tar.gz},
+the layout of the project's GitHub release assets.  Set it to an
+@code{https://}, @code{http://} or @code{file://} mirror with the same
+layout; every download must still match the checksum recorded in the
+package.
 @end defopt
 
 @defopt ecef-host-args

@@ -44,10 +44,13 @@ option(ECEF_ALLOW_STOCK_CEF "Allow unpatched / stock CEF without matching BUILD-
 # Version string embedded in ecef-host --version and HELLO_REPLY.
 if(NOT DEFINED ECEF_VERSION OR "${ECEF_VERSION}" STREQUAL "")
     set(_ecef_el_ver "1.3.0")
+    # WHY `ecef-version' and not the `Version:' header: the header changes
+    # only in the release commit that pins the native bundle (ADR-024).
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/lisp/ecef.el")
-        file(READ "${CMAKE_CURRENT_SOURCE_DIR}/lisp/ecef.el" _ecef_el_head LIMIT 512)
-        if(_ecef_el_head MATCHES ";;[ \t]+Version:[ \t]*([^\r\n]+)")
-            string(STRIP "${CMAKE_MATCH_1}" _ecef_el_ver)
+        file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/lisp/ecef.el" _ecef_el_ver_line
+             REGEX "^\\(defconst ecef-version \"[^\"]+\"" LIMIT_COUNT 1)
+        if(_ecef_el_ver_line MATCHES "\"([^\"]+)\"")
+            set(_ecef_el_ver "${CMAKE_MATCH_1}")
         endif()
     endif()
     set(ECEF_VERSION "${_ecef_el_ver}" CACHE STRING "ecef version string")
@@ -182,7 +185,7 @@ if(EMACS_EXECUTABLE)
                 -l "${CMAKE_CURRENT_SOURCE_DIR}/lisp/test/test-ecef-ewm.el"
                 -f ert-run-tests-batch-and-exit
     )
-    foreach(_suite hints-click permissions popups info-security hwdecode downloads media audio parity pwayl scroll close settings widevine polish)
+    foreach(_suite hints-click permissions popups info-security hwdecode downloads media audio parity pwayl scroll close settings widevine polish native)
         if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/lisp/test/test-ecef-${_suite}.el")
             add_test(
                 NAME "ecef-lisp-${_suite}-tests"
@@ -231,6 +234,10 @@ add_test(
 add_test(
     NAME ecef-dist-smoke-test
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_dist_smoke.py" --self-test
+)
+add_test(
+    NAME ecef-native-install-test
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_native_install.py" --self-test
 )
 add_test(
     NAME ecef-fuzz-replay-test

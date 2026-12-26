@@ -146,11 +146,7 @@ Frame: outer %S, inner %S
 Environment: %s
 Portal: %s
 "
-          (with-temp-buffer
-            (insert-file-contents (expand-file-name "ecef.el" ecef--dir) nil 0 400)
-            (if (re-search-forward "^;; Version: \\(.*\\)" nil t)
-                (match-string 1)
-              "?"))
+          ecef-version
           (or (and (stringp git-rev) (not (string-empty-p git-rev)) git-rev)
               "not a git checkout")
           ecef--dir

@@ -7,6 +7,7 @@
 ;; Version: 1.3.0
 ;; Package-Requires: ((emacs "32.0.50"))
 ;; Keywords: hypermedia, web
+;; URL: https://github.com/BooAA/ecef
 
 ;; This file is free software; you can redistribute it and/or modify
 ;; it under the terms of the GNU General Public License as published
@@ -130,6 +131,7 @@
 (defvar ecef-remote-debugging-port)
 (defvar ecef-persist-session-cookies)
 (declare-function mailcap-extension-to-mime "mailcap" (extn))
+(declare-function ecef-native-ensure "ecef-native" (continuation))
 
 ;;;; Constants (matching protocol/ecef_proto.h)
 
@@ -155,6 +157,12 @@
 
 (defconst ecef-wayland-app-id "org.gnu.emacs.ecef"
   "Wayland xdg_toplevel app_id exposed by `ecef-host'.")
+
+(defconst ecef--protocol-version 1
+  "Wire protocol version this Lisp speaks (`ECEF_PROTO_VERSION').
+WHY checked: a Lisp package from a newer commit can meet an older
+native bundle (package installs fetch the bundle pinned for the
+release); refuse to drive a host that speaks another protocol.")
 
 (defconst ecef--flag-none          0)
 (defconst ecef--flag-high-priority 1)
@@ -259,7 +267,9 @@
            (expand-file-name "build/module/ecef-module.so"
                              ecef--installed-libexec-dir))
          (expand-file-name "../build/module/ecef-module.so" ecef--dir)
-         (expand-file-name "../module/build/ecef-module.so" ecef--dir)))
+         (expand-file-name "../module/build/ecef-module.so" ecef--dir)
+         ;; ELPA package: native bundle unpacked next to the Lisp files.
+         (expand-file-name "build/module/ecef-module.so" ecef--dir)))
   "Path to the compiled `ecef-module.so' dynamic module."
   :type 'file
   :group 'ecef)
@@ -274,7 +284,9 @@
            (expand-file-name "build/host/ecef-host"
                              ecef--installed-libexec-dir))
          (expand-file-name "../build/host/ecef-host" ecef--dir)
-         (expand-file-name "../host/build/ecef-host" ecef--dir)))
+         (expand-file-name "../host/build/ecef-host" ecef--dir)
+         ;; ELPA package: native bundle unpacked next to the Lisp files.
+         (expand-file-name "build/host/ecef-host" ecef--dir)))
   "Path to the `ecef-host' browser host executable."
   :type 'file
   :group 'ecef)
@@ -1196,7 +1208,8 @@ turned into a search using `ecef-search-url', falling back to
         (ecef-close)))))
 
 (defun ecef--abort-gpu-unavailable (reason &optional stop-host)
-  "Record GPU unavailability REASON, close all views, and optionally STOP-HOST."
+  "Record why the host is unusable (REASON), close all views, maybe STOP-HOST.
+Used for missing GPU acceleration and for a protocol mismatch."
   (ecef--close-all-views)
   (when stop-host
     (ecef-stop))
@@ -3945,11 +3958,19 @@ Strips HTML tags and uninterpolated `$1'-style placeholders."
    ;; Handshake reply
    ((= type ecef--msg-hello-reply)
     (setq ecef--hello-info data)
-    (let ((err (plist-get data :error)))
-      (when (and (not (plist-get data :ok))
-                 (stringp err)
-                 (string-match-p "GPU acceleration unavailable" err))
-        (ecef--abort-gpu-unavailable err t))))
+    (let ((err (plist-get data :error))
+          (proto (plist-get data :version)))
+      (cond
+       ((and (integerp proto) (/= proto ecef--protocol-version))
+        (ecef--abort-gpu-unavailable
+         (format "native code %s speaks protocol %d, but this ecef Lisp (%s) needs %d; install the matching native bundle (M-x ecef-install-native, or the latest release) or rebuild with `make', then restart Emacs"
+                 (or (plist-get data :ecef_version) "?") proto ecef-version
+                 ecef--protocol-version)
+         t))
+       ((and (not (plist-get data :ok))
+             (stringp err)
+             (string-match-p "GPU acceleration unavailable" err))
+        (ecef--abort-gpu-unavailable err t)))))
 
    ;; Module-synthesized lifecycle events (900..904)
    ((= type ecef--evt-host-ready)
@@ -5635,8 +5656,15 @@ When TOPLEVEL is non-nil, create a hidden staging buffer until paired."
 
 ;;;###autoload
 (defun ecef-new (&optional url)
-  "Create a new `ecef' buffer and view loading URL."
-  (ecef--ensure)
+  "Create a new `ecef' buffer and view loading URL.
+Return the buffer, or nil when the native bundle must be installed
+first; the buffer is then created once the install finishes."
+  (when (ecef-native-ensure (lambda () (ecef-new url)))
+    (ecef--ensure)
+    (ecef--new-1 url)))
+
+(defun ecef--new-1 (url)
+  "Create a new `ecef' buffer and view loading URL; host is running."
   (let* ((target (or url "about:blank"))
          (toplevel (ecef--toplevel-p))
          (id ecef--next-id)
@@ -5727,6 +5755,7 @@ always open a new buffer."
 
 (require 'ecef-scroll)
 (require 'ecef-media)
+(require 'ecef-native)
 
 (provide 'ecef)
 ;;; ecef.el ends here

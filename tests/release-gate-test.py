@@ -1916,5 +1916,58 @@ class FailedSuiteLogPreservationTest(unittest.TestCase):
             self.assertFalse((kept / "dangling").exists())
 
 
+class NativeTarballDiscovery(unittest.TestCase):
+    """The gate uses the native bundle beside --dist-tarball only if it matches ecef-version."""
+
+    def _bundle(self, d: Path, label: str, bundle_ver: str) -> str:
+        import io
+        import tarfile
+        full = d / f"ecef-{label}-linux-x86_64.tar.gz"
+        full.write_bytes(b"")
+        data = f"bundle_name: ecef-native\nbundle_version: v{bundle_ver}+x\n".encode()
+        with tarfile.open(d / f"ecef-native-{label}-linux-x86_64.tar.gz", "w:gz") as tf:
+            info = tarfile.TarInfo("build/BUILD-MANIFEST")
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+        return str(full)
+
+    def test_match_mismatch_missing(self) -> None:
+        ver = rg.collect_tree_metadata(rg.PROJ_DIR)["version"]
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            full = self._bundle(d, f"v{ver}", ver)
+            path, note = rg.native_tarball_for(full)
+            self.assertTrue(path.endswith(f"ecef-native-v{ver}-linux-x86_64.tar.gz"))
+            self.assertEqual(note, "")
+            rc_full = self._bundle(d, f"v{ver}-rc-abc", f"{ver}-rc-abc")
+            path, note = rg.native_tarball_for(rc_full)
+            self.assertEqual(path, "")
+            self.assertIn("!= ecef-version", note)
+            lone = d / "ecef-v0.0.1-linux-x86_64.tar.gz"
+            lone.write_bytes(b"")
+            path, note = rg.native_tarball_for(str(lone))
+            self.assertEqual(path, "")
+            self.assertTrue(note.startswith("no native"))
+        self.assertEqual(rg.native_tarball_for(""), ("", ""))
+
+
+class ErtSkipsInCtestLogs(unittest.TestCase):
+    """ERT skips in sanitizer CTest logs are surfaced and checked against SKIP_ALLOWLIST."""
+
+    def test_collect_and_allowlist(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "san.log"
+            log.write_text(
+                "   passed  15/18  ecef-native-test-unpinned-version-never-downloads (0.06 sec)\n"
+                "  skipped  16/18  ecef-native-test-url-retrieve-fallback (0.00 sec)\n"
+                "  skipped   2/3  some-other-test (0.00 sec)\n")
+            skips = rg._collect_ert_skips_from_log(log, "functional", "ctest-tsan")
+            self.assertEqual([s["check"] for s in skips],
+                             ["ecef-native-test-url-retrieve-fallback", "some-other-test"])
+            self.assertIsNotNone(rg.lookup_skip_allowlist(skips[0]["check"], "ctest-tsan"))
+            self.assertIsNone(rg.lookup_skip_allowlist(skips[1]["check"], "ctest-tsan"))
+        self.assertEqual(rg._collect_ert_skips_from_log(Path("/nonexistent"), "f", "s"), [])
+
+
 if __name__ == "__main__":
     sys.exit(unittest.main())

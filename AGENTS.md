@@ -110,7 +110,8 @@ Configurable env vars: `CEF_ROOT`, `CEF_WORK` (`~/cef-build`), `BUILD_DIR` (`bui
 | `make release-gate` | Full release gate (requires all `make test-emacs` variants) | <= 2 h (parallel) |
 | `make rc` | One-command RC pipeline (freeze -> tarball -> gate -> evidence report) | <= 2 h |
 | `make bench BENCH_ARGS="--engines ecef --check"` | Quiet-locked `bench.py` | ~3–5 min |
-| `make dist` | Relocatable prebuilt bundle + `.tar.gz` + `.sha256` + portability audit | ~1–2 min |
+| `make dist` | Relocatable prebuilt bundle + `.tar.gz` + `.sha256` + portability audit, plus the native bundle `ecef-native-*.tar.gz` | ~1–2 min |
+| `make elpa` | ELPA package tarball (Lisp + Info; no native code) | ~5 s |
 
 ---
 
