@@ -58,6 +58,10 @@
 (autoload 'ecef-hints-hover "ecef-hints"
           "Show link hints in VIEW-ID; typing a label hovers its element." t)
 (declare-function ecef-hints-cancel-for-buffer "ecef-hints" (buffer))
+(autoload 'ecef-play-video "ecef-player"
+          "Play the local video or audio FILE in a new `ecef' buffer." t)
+(autoload 'ecef-dired-play-video "ecef-player"
+          "Play the file at point in Dired with `ecef-play-video'." t)
 (autoload 'ecef-caret-mode "ecef-caret"
           "Enter qutebrowser-style caret and visual mode in VIEW-ID." t)
 (declare-function ecef-caret-cancel-for-buffer "ecef-caret" (buffer))

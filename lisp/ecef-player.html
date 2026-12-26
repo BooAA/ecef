@@ -1,0 +1,115 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- ecef local video player page, opened by `ecef-play-video'.
+     The video is given as a percent-encoded file:// URL in the fragment:
+     ecef-player.html#src=<encodeURIComponent(file URL)>.  The page needs
+     no extra privileges: a file:// document may play file:// media in a
+     <video> element (no-cors media load).  Subtitles are injected by the
+     Lisp side as WebVTT text (see ecef-player.el). -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>ecef player</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  video { width: 100%; height: 100%; object-fit: contain; display: block; }
+  #msg { position: fixed; left: 0; right: 0; top: 40%; text-align: center;
+         color: #eee; font: 18px sans-serif; display: none; padding: 0 2em; }
+  #osd { position: fixed; right: 1em; top: 1em; color: #fff; font: 16px sans-serif;
+         background: rgba(0,0,0,.6); padding: .3em .6em; border-radius: 4px;
+         opacity: 0; transition: opacity .3s; pointer-events: none; }
+</style>
+</head>
+<body>
+<video id="v" controls autoplay preload="auto"></video>
+<div id="msg"></div>
+<div id="osd"></div>
+<script>
+(function () {
+  "use strict";
+  var v = document.getElementById("v");
+  var msg = document.getElementById("msg");
+  var osd = document.getElementById("osd");
+  var osdTimer = 0;
+  var m = /^#src=(.*)$/.exec(location.hash);
+  var src = "", name = "ecef player";
+  try {
+    src = m ? decodeURIComponent(m[1]) : "";
+    name = decodeURIComponent(src.replace(/^.*\//, "")) || name;
+  } catch (e) {
+    src = "";
+  }
+  function ignore() {}
+  document.title = name;
+
+  function show(text) {
+    osd.textContent = text;
+    osd.style.opacity = "1";
+    clearTimeout(osdTimer);
+    osdTimer = setTimeout(function () { osd.style.opacity = "0"; }, 900);
+  }
+
+  var errors = {
+    1: "playback aborted",
+    2: "network or file read error",
+    3: "the file could not be decoded",
+    4: "unsupported container or codec"
+  };
+  v.addEventListener("error", function () {
+    var e = v.error;
+    var why = (e && (errors[e.code] || "error " + e.code)) || "unknown error";
+    if (e && e.message) why += " (" + e.message + ")";
+    // The Lisp side watches for this title prefix to report the failure.
+    document.title = "Cannot play " + name + ": " + why;
+    msg.textContent = document.title;
+    msg.style.display = "block";
+  });
+
+  // Commands, shared by the page's own key handling and by the Lisp side
+  // (which dispatches an "ecef-player" CustomEvent from its isolated world).
+  function command(c) {
+    switch (c) {
+    case "toggle":
+      if (v.paused) { v.play().catch(ignore); show("\u25B6"); } else { v.pause(); show("\u275A\u275A"); }
+      break;
+    case "back": v.currentTime = Math.max(0, v.currentTime - 5); show("-5 s"); break;
+    case "forward": v.currentTime = Math.min(v.duration || 0, v.currentTime + 5); show("+5 s"); break;
+    case "louder": v.volume = Math.min(1, Math.round(v.volume * 10 + 1) / 10); show("Volume " + Math.round(v.volume * 100) + "%"); break;
+    case "quieter": v.volume = Math.max(0, Math.round(v.volume * 10 - 1) / 10); show("Volume " + Math.round(v.volume * 100) + "%"); break;
+    case "mute": v.muted = !v.muted; show(v.muted ? "Muted" : "Unmuted"); break;
+    case "faster": v.playbackRate = Math.min(4, v.playbackRate + 0.25); show("Speed " + v.playbackRate + "\u00D7"); break;
+    case "slower": v.playbackRate = Math.max(0.25, v.playbackRate - 0.25); show("Speed " + v.playbackRate + "\u00D7"); break;
+    case "fullscreen":
+      // Needs a user gesture: only reachable from a real key press.
+      if (document.fullscreenElement) document.exitFullscreen().catch(ignore);
+      else v.requestFullscreen().catch(ignore);
+      break;
+    }
+  }
+  document.addEventListener("ecef-player", function (ev) { command(ev.detail); });
+
+  var keys = {
+    " ": "toggle", "ArrowLeft": "back", "ArrowRight": "forward",
+    "ArrowUp": "louder", "ArrowDown": "quieter", "m": "mute",
+    "f": "fullscreen", "]": "faster", "[": "slower"
+  };
+  // Capture phase so the native controls do not act on the same key twice.
+  window.addEventListener("keydown", function (ev) {
+    if (ev.ctrlKey || ev.altKey || ev.metaKey) return;
+    var c = keys[ev.key];
+    if (!c) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    command(c);
+  }, true);
+
+  if (src) {
+    v.src = src;
+  } else {
+    msg.textContent = "No video given.";
+    msg.style.display = "block";
+  }
+})();
+</script>
+</body>
+</html>

@@ -91,6 +91,7 @@ TIER1 = [
     "downloads-ext",
     "downloads-web",
     "media-download",
+    "player",
     "plugins",
     "caret",
     "focus",
@@ -114,6 +115,7 @@ TIER2 = [
     "ewm-features-pwayl",
     "ewm-media-pwayl",
     "ewm-media-download-pwayl",
+    "ewm-player-pwayl",
     "ewm-soak-pwayl",
     "ewm-ime-pwayl",
     "ewm-focus-fuzz-pwayl",
@@ -156,6 +158,7 @@ TIER2 = [
     "downloads-ext@exwm",
     "downloads-web@exwm",
     "media-download@exwm",
+    "player@exwm",
     "search-submit@exwm",
     "lost-release@exwm",
     "bug-report@exwm",
@@ -192,6 +195,7 @@ TIER2 = [
     "ewm-features",
     "ewm-media",
     "ewm-media-download",
+    "ewm-player",
     "ewm-soak",
     "ewm-ime",
     "ewm-focus-fuzz",
@@ -237,6 +241,7 @@ WM_SENSITIVE_SUITES: tuple[str, ...] = (
     "hover",
     "keyboard-coverage",
     "hwdec-mse",
+    "player",
     "goldens",
     "hidden-resources",
     "screen-share-source",
@@ -273,6 +278,9 @@ SUITE_ESTIMATED_SECS = {
     "popups": 15,
     "video": 15,
     "video-pixels": 12,
+    "player": 35,
+    "ewm-player": 35,
+    "ewm-player-pwayl": 35,
     "flicker": 20,
     "video-pixels-matrix": 110,
     "goldens": 45,
@@ -393,6 +401,7 @@ HEADLESS_SUITES: set[str] = {
     "ewm-features", "ewm-features-pwayl",
     "ewm-media", "ewm-media-pwayl",
     "ewm-media-download", "ewm-media-download-pwayl",
+    "ewm-player", "ewm-player-pwayl",
     "ewm-soak", "ewm-soak-pwayl",
     "ewm-ime", "ewm-ime-pwayl", "ewm-focus-fuzz", "ewm-focus-fuzz-pwayl",
     "ewm-hidpi", "ewm-hidpi-pwayl",
@@ -550,7 +559,8 @@ def expand_suites_for_wm(suites: list[str], wm_opt: str) -> list[str]:
 
 _EWM_SUITES = (
     "ewm-real", "ewm-perm-edge", "ewm-features", "ewm-media", "ewm-media-download",
-    "ewm-soak", "ewm-ime", "ewm-focus-fuzz", "ewm-hidpi", "hidden-resources-ewm",
+    "ewm-player", "ewm-soak", "ewm-ime", "ewm-focus-fuzz", "ewm-hidpi",
+    "hidden-resources-ewm",
 )
 
 

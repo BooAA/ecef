@@ -854,6 +854,7 @@ restarts (for example after @kbd{M-x ecef-stop}).
 
 @menu
 * Hardware Video Decode and Autoplay::  VA-API acceleration, muting, and autoplay policy.
+* Local Video Player::                  Playing video and audio files, including from Dired.
 * Background Buffer Lifecycle::         How hidden buffers save resources safely.
 * Permissions and Prompts::             Camera, mic, screen share, notifications, and TLS certs.
 @end menu
@@ -880,6 +881,67 @@ Control whether newly opened views may autoplay media via
 @code{ecef-autoplay}: @code{allow} (the default), @code{muted} (start new
 views muted while allowing playback), or @code{deny} (require a user
 gesture).
+
+@node Local Video Player
+@section Local Video Player
+@cindex local video files
+@cindex video player
+@cindex Dired, playing videos
+@cindex subtitles
+
+@code{ecef} can play video and audio files from your disk with
+Chromium's media stack, including its proprietary codecs and hardware
+video decode (@pxref{Hardware Video Decode and Autoplay}).
+
+@deffn Command ecef-play-video file
+Play the local video or audio @var{file} in a new @code{ecef} buffer
+named after the file.  The page shows the video at window size with
+the usual controls.  Once it has loaded the buffer is in insert mode,
+so these keys control playback (@kbd{C-g} returns to normal mode, and
+@kbd{i} back to insert mode):
+
+@table @kbd
+@item SPC
+Play or pause.
+@item @key{LEFT}
+@itemx @key{RIGHT}
+Seek 5 seconds back or forward.
+@item @key{UP}
+@itemx @key{DOWN}
+Raise or lower the volume.
+@item m
+Mute or unmute.
+@item [
+@itemx ]
+Play slower or faster (from a quarter to four times normal speed).
+@item f
+Toggle fullscreen.
+@end table
+
+Formats are those Chromium plays, for example MP4 (H.264, AV1), WebM
+(VP9, AV1), MP3, Ogg and M4A; Matroska files play when their codecs
+are supported.  If a file cannot be played, the page and the echo area
+say why.  A small subtitle file with the same name and a
+@file{.vtt} or @file{.srt} extension is shown automatically.
+@end deffn
+
+The player uses no extra privileges: the page and the video are both
+local files, which Chromium allows to play by default, and no web page
+gains access to your files.
+
+@code{ecef} adds no hooks, key bindings or file associations.  To play
+videos from Dired, bind @code{ecef-dired-play-video} yourself, for
+example:
+
+@lisp
+(with-eval-after-load 'dired
+  (keymap-set dired-mode-map "V" #'ecef-dired-play-video))
+@end lisp
+
+@deffn Command ecef-dired-play-video
+Play the file at point in Dired with @code{ecef-play-video}.  The file
+must have one of the extensions in @code{ecef-dired-video-extensions}.
+@end deffn
 
 @node Background Buffer Lifecycle
 @section Background Buffer Lifecycle
@@ -1103,6 +1165,11 @@ source checkouts and installed layouts).
 @defopt ecef-host-program
 Path to the @command{ecef-host} browser host executable.  Located
 automatically relative to @file{ecef.el} by default.
+@end defopt
+
+@defopt ecef-dired-video-extensions
+File name extensions (case-insensitive) that @code{ecef-dired-play-video}
+accepts as video or audio files (@pxref{Local Video Player}).
 @end defopt
 
 @defopt ecef-native-download-url

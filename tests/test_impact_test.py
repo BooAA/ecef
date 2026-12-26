@@ -102,6 +102,19 @@ class TestImpactSelection(unittest.TestCase):
                 if changed.startswith("host/"):
                     self.assertTrue(plan["steps"]["fuzz"])
 
+    def test_player_change_selects_player_suites(self):
+        for changed in ("lisp/ecef-player.el", "lisp/ecef-player.html"):
+            with self.subTest(changed=changed):
+                plan = ti.compute_impact_plan([changed])
+                self.assertIn("player", plan["hermetic_suites"])
+                ext = plan["extended_suites"]
+                self.assertIn("ewm-player-pwayl", ext)
+                self.assertIn("ewm-player", ext)
+                self.assertLess(
+                    ext.index("ewm-player-pwayl"),
+                    ext.index("ewm-player"),
+                )
+
     def test_rc_script_dry_run(self):
         rc_sh = PROJ / "scripts" / "rc.sh"
         self.assertTrue(rc_sh.is_file())

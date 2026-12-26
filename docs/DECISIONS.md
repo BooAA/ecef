@@ -372,3 +372,23 @@ Installing `ecef` meant unpacking a ~180 MB release tarball and pointing `load-p
 - *`.tar.zst`:* ~25% smaller but needs `zstd` on every user machine.
 - *Folding the pin into the version-bump commit:* impossible without rebuilding: the bundle's manifest records the commit it was built from, so its checksum depends on that commit.
 - *Bumping the header in the bump commit and telling users to pass `:rev "vX.Y.Z"`:* the plain `use-package :vc` form most people copy would install the unpinned bump commit.
+
+---
+
+## ADR-025: Local video player as a bundled file:// page with no widened file access
+
+`M-x ecef-play-video` needs a page that plays a local file with Chromium's media stack (proprietary codecs, VA-API) and offers keyboard controls and subtitles, without making local files readable by web pages.
+
+**Decision:**
+1. **Bundled page, file URLs only:** `lisp/ecef-player.html` is loaded as a `file://` URL with the video's percent-encoded `file://` URL in the fragment (`#src=`). Every path component is percent-encoded in Lisp (`url-hexify-string`), so spaces, non-ASCII names, `#`, `?` and `%` survive. A `file://` document may play `file://` media in a `<video>` element under Chromium's defaults (media loads are no-cors), so `allow-file-access-from-files` stays off and no command-line switch, scheme handler or permission changes for any page.
+2. **Subtitles through Lisp:** `<track>` loads are CORS-checked and would fail from a `file://` origin. Lisp reads a sibling `FILE.vtt` or `FILE.srt` (at most 512 KiB; SRT converted by rewriting cue timestamps), and passes the WebVTT text to the page from the isolated JS world, which plays it from a `blob:` URL of the page's own origin. Larger or unrecognised files are skipped.
+3. **Keys in the page:** the buffer enters insert mode once the page has loaded, so the page's capture-phase key handler sees real key events; fullscreen needs that user activation (`requestFullscreen` from injected JS would be refused) and then reuses ecef's existing fullscreen handling. `ecef-player-command` sends the other commands from Lisp through a DOM `CustomEvent`.
+4. **Errors from the media element:** the page turns `MediaError` codes into a "Cannot play NAME: reason" title and overlay; Lisp echoes that title.
+5. **Commands only:** `ecef-play-video` and `ecef-dired-play-video` are plain commands. Loading `ecef-player` adds nothing to `find-file-hook`, `auto-mode-alist`, `file-name-handler-alist` or `dired-mode-map` and advises nothing, so it cannot affect the performance or behaviour of ordinary file and Dired operations; users bind the commands themselves (a test checks this).
+
+**Alternatives rejected:**
+- *`--allow-file-access-from-files` or `file_access_from_file_urls`:* would let every `file://` page read every local file.
+- *A custom scheme handler serving local files to the player:* new privileged surface in `ecef-host` for something Chromium already allows.
+- *A local HTTP server:* a listening socket and lifecycle to manage for each playback.
+- *Emacs-side key bindings in normal mode:* no user activation for fullscreen, and top-level (EXWM/EWM) buffers would need separate keymaps.
+- *An opt-in Dired minor mode remapping RET by extension:* even opt-in, it puts ecef in a path users take for every file; a command the user binds is enough.

@@ -28,6 +28,7 @@
   (require 'ecef-hints)
   (require 'ecef-report)
   (require 'ecef-scroll)
+  (require 'ecef-player)
   (require 'ecef-selftest))
 
 (defvar ecef-version)

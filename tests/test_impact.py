@@ -144,6 +144,9 @@ def compute_impact_plan(changed_files: list[str]) -> dict:
             if "ecef-media" in f:
                 _add_unique(hermetic, ("media-download",))
                 _add_unique(extended, ("ewm-media-download-pwayl", "ewm-media-download"))
+            if "ecef-player" in f:
+                _add_unique(hermetic, ("player",))
+                _add_unique(extended, ("ewm-player-pwayl", "ewm-player"))
             if "ecef.el" in f or "hints" in f or "caret" in f:
                 steps["wm_matrix"] = True
         elif f.startswith("module/") or f.startswith("protocol/"):

@@ -318,14 +318,14 @@ dist:
 	echo "dist ready: $(DIST_OUT).tar.gz (+ .sha256)"; \
 	bash scripts/pack-native.sh "$(DIST_OUT)" "$$(dirname "$(DIST_OUT)")/ecef-native-$(DIST_VERSION)-linux-x86_64.tar.gz"
 
-# ELPA package tarball (Lisp, hints.js, Info manual; no native code).
+# ELPA package tarball (Lisp, hints.js, ecef-player.html, Info manual; no native code).
 # Package metadata comes from lisp/ecef.el's headers.
 elpa: doc/version.texi
 	@command -v makeinfo >/dev/null 2>&1 || { echo "error: makeinfo (texinfo) is required for 'make elpa'" >&2; exit 1; }
 	@set -e; ver="$$(sed -n 's/^;; Version: *//p' lisp/ecef.el | head -n 1)"; \
 	stage="$$(mktemp -d)"; trap 'rm -rf "$$stage"' EXIT; \
 	pkg="$$stage/ecef-$$ver"; mkdir -p "$$pkg" "$(ELPA_OUT)"; \
-	cp lisp/*.el lisp/hints.js "$$pkg/"; \
+	cp lisp/*.el lisp/hints.js lisp/ecef-player.html "$$pkg/"; \
 	makeinfo --no-split -I doc -I docs -o "$$pkg/ecef.info" doc/ecef.texi; \
 	install-info "$$pkg/ecef.info" "$$pkg/dir" >/dev/null; \
 	$(EMACS) -Q --batch --eval "(progn (require 'package) (with-temp-buffer (insert-file-contents \"lisp/ecef.el\") (package-generate-description-file (package-buffer-info) \"$$pkg/ecef-pkg.el\")))"; \
