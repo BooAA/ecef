@@ -455,7 +455,13 @@ def main(argv=None) -> int:
             print(f">> kept {work}")
         else:
             shutil.rmtree(work, ignore_errors=True)
-    diffs = diff_home_snapshots(home_before, snapshot_home(real_home))
+    # The user's session daemons keep running outside the private home:
+    # WirePlumber records every PipeWire stream (any test playing audio on
+    # this machine) and gvfsd-metadata journals file metadata.  Their state
+    # files change without any process of this test writing to $HOME.
+    session_daemon_state = (".local/state/wireplumber", ".local/share/gvfs-metadata")
+    diffs = [d for d in diff_home_snapshots(home_before, snapshot_home(real_home))
+             if not any(f"~/{p}" in d for p in session_daemon_state)]
     if diffs:
         failed = True
         print("[FAIL] Home-Hygiene Guard detected changes in real $HOME:", file=sys.stderr)
