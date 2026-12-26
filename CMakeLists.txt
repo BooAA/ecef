@@ -43,7 +43,7 @@ option(ECEF_ALLOW_STOCK_CEF "Allow unpatched / stock CEF without matching BUILD-
 
 # Version string embedded in ecef-host --version and HELLO_REPLY.
 if(NOT DEFINED ECEF_VERSION OR "${ECEF_VERSION}" STREQUAL "")
-    set(_ecef_el_ver "1.3.0")
+    set(_ecef_el_ver "1.4.0")
     # WHY `ecef-version' and not the `Version:' header: the header changes
     # only in the release commit that pins the native bundle (ADR-024).
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/lisp/ecef.el")
