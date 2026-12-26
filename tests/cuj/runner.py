@@ -413,7 +413,12 @@ class CujSession:
     (let* ((txt (with-temp-buffer (insert-file-contents cuj--cmd-file) (buffer-string)))
            (_ (ignore-errors (delete-file cuj--cmd-file)))
            (res (condition-case err (format "%s" (eval (read txt))) (error (format "ERR:%S" err)))))
-      (write-region res nil cuj--ack-file nil 'silent))))
+      ;; Write-then-rename: the runner polls for this file every 15 ms and
+      ;; must never read it half-written (an empty read made `state' return an
+      ;; empty dict and clicks fall back to a default view rectangle).
+      (let ((tmp (concat cuj--ack-file ".tmp")))
+        (write-region res nil tmp nil 'silent)
+        (rename-file tmp cuj--ack-file t)))))
 (defvar cuj--cmd-timer (run-with-timer 0.02 0.02 #'cuj--poll-cmd))
 """
         )
