@@ -16,6 +16,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 import urllib.parse
 from pathlib import Path
@@ -25,6 +26,9 @@ from PIL import Image
 HERE = Path(__file__).resolve().parent
 ECEF_ROOT = HERE.parent.parent
 ROOT_DIR = ECEF_ROOT.parent
+
+sys.path.insert(0, str(ECEF_ROOT / "tests"))
+import test_isolation  # noqa: E402
 
 def _find_cached_emacs(variant: str) -> Path:
     base = Path(os.environ.get("ECEF_EWM_EMACS_DIR") or (Path.home() / ".cache" / "ecef-test-emacs"))
@@ -162,31 +166,29 @@ class EwmSession:
         sock = f"cuj-ewm-{self.engine}-{self.variant}-{os.getpid()}"
         self.sock_path = str(self.work_dir / "emacs" / sock)
 
-        self.env = os.environ.copy()
-        self.env.pop("DISPLAY", None)
-        self.env.pop("WAYLAND_DISPLAY", None)
-        self.env.pop("XDG_SESSION_TYPE", None)
-        self.env.pop("QT_IM_MODULE", None)
-        self.env.pop("XMODIFIERS", None)
-        self.env.pop("GTK_IM_MODULE", None)
-        self.env.setdefault("PULSE_SERVER", f"unix:/run/user/{os.getuid()}/pulse/native")
-        self.env.setdefault("PIPEWIRE_RUNTIME_DIR", f"/run/user/{os.getuid()}")
-        self.env["XDG_RUNTIME_DIR"] = str(self.work_dir)
         home_dir = self.work_dir / "home"
         home_dir.mkdir(parents=True, exist_ok=True)
-        self.env["HOME"] = str(home_dir)
-        self.env["XDG_DATA_HOME"] = str(self.work_dir / "data")
-        self.env["XDG_CACHE_HOME"] = str(self.work_dir / "cache")
-        self.env["XDG_CONFIG_HOME"] = str(self.work_dir / "config")
-        self.env["XDG_STATE_HOME"] = str(self.work_dir / "state")
         for sub in ("data", "cache", "config", "state"):
             (self.work_dir / sub).mkdir(parents=True, exist_ok=True)
-        self.env["EWM_BACKEND"] = "headless"
-        self.env["EWM_HEADLESS_EXIT"] = "1"
-        self.env["EWM_MODULE_PATH"] = str(so)
-        self.env["CUJ_ECEF_ROOT"] = str(ECEF_ROOT)
-        self.env["ECEF_BACKEND"] = "wayland"
-        self.env.update(self.extra_env)
+        overrides: dict[str, str | None] = {
+            "XDG_RUNTIME_DIR": str(self.work_dir),
+            "HOME": str(home_dir),
+            "XDG_DATA_HOME": str(self.work_dir / "data"),
+            "XDG_CACHE_HOME": str(self.work_dir / "cache"),
+            "XDG_CONFIG_HOME": str(self.work_dir / "config"),
+            "XDG_STATE_HOME": str(self.work_dir / "state"),
+            "GSETTINGS_BACKEND": "memory",
+            "EWM_BACKEND": "headless",
+            "EWM_HEADLESS_EXIT": "1",
+            "EWM_MODULE_PATH": str(so),
+            "CUJ_ECEF_ROOT": str(ECEF_ROOT),
+            "ECEF_BACKEND": "wayland",
+        }
+        overrides.update(self.extra_env)
+        self.env = test_isolation.build_clean_env(
+            overrides=overrides,
+            inherit_private_audio=True,
+        )
 
         adapter = HERE / "adapters" / f"{self.engine}_adapter.el"
         log_path = self.work_dir / f"{self.engine}-{self.variant}.log"
@@ -631,12 +633,12 @@ def run_ewm_suite(engine: str, variant: str, base: str, work_dir: Path,
         sess.click_selector("#play-tone")
         time.sleep(0.4)
         mon = f"{audio.out_sink}.monitor" if getattr(audio, "modules", None) else "auto_null.monitor"
-        rms1, m440_1 = record_audio_fn(mon, 0.7)
+        rms1, m440_1 = record_audio_fn(mon, 0.7, audio_env=getattr(audio, "env", None))
         if sess.state().get("mute_supported"):
             sess.ec("(cuj-adapter-toggle-mute)")
             time.sleep(0.3)
             ml_muted = "[MUTE]" in sess.state().get("mode_line", "")
-            rms2, _ = record_audio_fn(mon, 0.7)
+            rms2, _ = record_audio_fn(mon, 0.7, audio_env=getattr(audio, "env", None))
             sess.ec("(cuj-adapter-toggle-mute)")
             rec("audio_audible_mute", rms1 > 0.02 and m440_1 > 0.02 and rms2 < rms1 * 0.25 and ml_muted,
                 f"unmuted=({rms1},{m440_1}) muted=({rms2},ml={ml_muted})", time.monotonic() - t0)

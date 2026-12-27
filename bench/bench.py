@@ -939,13 +939,8 @@ class EmacsDriver:
         self.proc = None
 
     def start(self, initial_url: str) -> None:
-        env = os.environ.copy()
-        env["DISPLAY"] = self.disp
-        env.pop("WAYLAND_DISPLAY", None)
-        env.pop("SESSION_MANAGER", None)
-        env["ECEF_BENCH_TAG"] = self.tag
         xdg = self.work_dir / "xdg"
-        for sub in ("data", "cache", "config"):
+        for sub in ("home", "data", "cache", "config", "state"):
             (xdg / sub).mkdir(parents=True, exist_ok=True)
         # Preserve Chromium's bundled fontconfig cache-12 across runs (matching real
         # user ~/.cache/fontconfig persistence) while keeping the browser profile fresh.
@@ -954,9 +949,26 @@ class EmacsDriver:
             fc_shared = Path.home() / ".cache" / "ecef-bench-fontconfig"
             fc_shared.mkdir(parents=True, exist_ok=True)
             fc_dst.symlink_to(fc_shared)
-        env["XDG_DATA_HOME"] = str(xdg / "data")
-        env["XDG_CACHE_HOME"] = str(xdg / "cache")
-        env["XDG_CONFIG_HOME"] = str(xdg / "config")
+
+        tests_dir = str(self.ecef_dir / "tests")
+        if tests_dir not in sys.path:
+            sys.path.insert(0, tests_dir)
+        import test_isolation
+
+        env = test_isolation.build_clean_env(
+            overrides={
+                "DISPLAY": self.disp,
+                "ECEF_BENCH_TAG": self.tag,
+                "HOME": str(xdg / "home"),
+                "XDG_DATA_HOME": str(xdg / "data"),
+                "XDG_CACHE_HOME": str(xdg / "cache"),
+                "XDG_CONFIG_HOME": str(xdg / "config"),
+                "XDG_STATE_HOME": str(xdg / "state"),
+                "GSETTINGS_BACKEND": "memory",
+            },
+            preserve_xauth=True,
+            inherit_private_audio=True,
+        )
 
         lisp_dir = self.ecef_dir / "lisp"
         load_expr = f"""
@@ -1131,25 +1143,26 @@ class ChromeDriver:
             d = self.env_dir / sub
             d.mkdir(parents=True, exist_ok=True)
             dirs[sub] = str(d)
-        env = dict(os.environ if base_env is None else base_env)
-        env["DISPLAY"] = self.disp
-        for var in (
-            "WAYLAND_DISPLAY",
-            "SESSION_MANAGER",
-            "IBUS_ADDRESS",
-            "XMODIFIERS",
-            "QT_IM_MODULE",
-            "GTK_IM_MODULE",
-        ):
-            env.pop(var, None)
-        env["GTK_IM_MODULE"] = "gtk-im-context-simple"
-        env["HOME"] = dirs["home"]
-        env["XDG_CONFIG_HOME"] = dirs["config"]
-        env["XDG_DATA_HOME"] = dirs["data"]
-        env["XDG_CACHE_HOME"] = dirs["cache"]
-        env["XDG_STATE_HOME"] = dirs["state"]
-        env["ECEF_BENCH_TAG"] = self.tag
-        return env
+        tests_dir = str((Path(__file__).resolve().parent.parent / "tests"))
+        if tests_dir not in sys.path:
+            sys.path.insert(0, tests_dir)
+        import test_isolation
+
+        return test_isolation.build_clean_env(
+            base_env=os.environ if base_env is None else base_env,
+            overrides={
+                "DISPLAY": self.disp,
+                "GTK_IM_MODULE": "gtk-im-context-simple",
+                "HOME": dirs["home"],
+                "XDG_CONFIG_HOME": dirs["config"],
+                "XDG_DATA_HOME": dirs["data"],
+                "XDG_CACHE_HOME": dirs["cache"],
+                "XDG_STATE_HOME": dirs["state"],
+                "GSETTINGS_BACKEND": "memory",
+                "ECEF_BENCH_TAG": self.tag,
+            },
+            inherit_private_audio=True,
+        )
 
     def start(self, initial_url: str) -> None:
         chrome = shutil.which("google-chrome") or shutil.which("google-chrome-stable")
@@ -2325,7 +2338,18 @@ def main() -> int:
     by_engine: dict[str, list[dict]] = {e: [] for e in engines}
     interleaving: list[str] = []
     gpux = None
+    audio_rig = None
     try:
+        tests_dir = str(ecef_dir / "tests")
+        if tests_dir not in sys.path:
+            sys.path.insert(0, tests_dir)
+        import test_isolation
+        try:
+            audio_rig = test_isolation.PrivateAudioRig(reuse_existing=True)
+            os.environ.update(audio_rig.start(reuse_existing=True))
+        except Exception:
+            audio_rig = None
+
         if not (display_active(disp) and has_dri3(disp)):
             for _att in range(2):
                 try:
@@ -2361,6 +2385,8 @@ def main() -> int:
                     flush=True,
                 )
     finally:
+        if audio_rig is not None:
+            audio_rig.stop()
         if gpux is not None:
             gpux.stop()
         srv.stop()

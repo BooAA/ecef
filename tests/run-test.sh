@@ -83,18 +83,7 @@ mkdir -p "$OUT"
 : > "$RESULT"
 : > "$STDERR"
 
-export DISPLAY="$DISP"
-export ECEF_TEST_NAME="$NAME"
-export ECEF_TEST_RESULT="$RESULT"
-export ECEF_TEST_OUT="$OUT"
-export ECEF_TEST_PROJ="$PROJ"
-export ECEF_TEST_TIMEOUT="$TIMEOUT"
-if [ -z "${ECEF_TEST_KEEP_WAYLAND:-}" ]; then
-  unset WAYLAND_DISPLAY
-fi
-unset SESSION_MANAGER
-
-# Resolve persistent private test ELPA dir before redirecting HOME/XDG_CACHE_HOME.
+# Resolve persistent private test ELPA dir before scrubbing/redirecting HOME.
 _elpa_has_exwm() {
   local d
   [ -d "$1" ] || return 1
@@ -114,11 +103,53 @@ if [ -z "${ECEF_TEST_ELPA:-}" ] || ! _elpa_has_exwm "$ECEF_TEST_ELPA"; then
     export ECEF_TEST_ELPA="$_elpa_def"
   fi
 fi
+
+# Scrub ambient desktop/session/toolkit/audio env vars via allowlist so tests
+# never inherit GDK_BACKEND, XDG_SESSION_TYPE, PULSE_*, PIPEWIRE_*, etc.
+_SCRUB_ARGS=(--preserve-xauth)
+[ -n "${ECEF_TEST_KEEP_HOME:-}" ] && _SCRUB_ARGS+=(--keep-home)
+if [ -n "${ECEF_TEST_KEEP_WAYLAND:-}" ]; then
+  _SCRUB_ARGS+=(
+    --allow WAYLAND_DISPLAY --allow XDG_SESSION_TYPE --allow XDG_CURRENT_DESKTOP
+    --allow XDG_RUNTIME_DIR --allow DBUS_SESSION_BUS_ADDRESS --allow DBUS_SYSTEM_BUS_ADDRESS
+    --allow PIPEWIRE_RUNTIME_DIR --allow PIPEWIRE_REMOTE
+  )
+fi
+if [ -n "${ECEF_TEST_IME_HOME:-}" ]; then
+  _SCRUB_ARGS+=(--allow DBUS_SESSION_BUS_ADDRESS --allow XMODIFIERS --allow GTK_IM_MODULE --allow QT_IM_MODULE)
+fi
+eval "$(python3 "$TEST_DIR/test_isolation.py" scrub-shell "${_SCRUB_ARGS[@]}")"
+
+# Start (or reuse) a private PipeWire+WirePlumber+pipewire-pulse rig unless
+# already inside a private Wayland session with its own PipeWire daemon.
+_AUDIO_OWNED=0
+_AUDIO_ROOT=""
+if [ -z "${ECEF_TEST_KEEP_WAYLAND:-}" ]; then
+  if _AUDIO_EXPORTS="$(python3 "$TEST_DIR/test_isolation.py" audio-start --reuse 2>/dev/null)"; then
+    eval "$_AUDIO_EXPORTS"
+    _AUDIO_OWNED="${ECEF_PRIVATE_AUDIO_OWNED:-0}"
+    _AUDIO_ROOT="${ECEF_PRIVATE_AUDIO_ROOT:-}"
+  fi
+fi
+_stop_private_audio() {
+  if [ "$_AUDIO_OWNED" = "1" ] && [ -n "$_AUDIO_ROOT" ]; then
+    python3 "$TEST_DIR/test_isolation.py" audio-stop "$_AUDIO_ROOT" >/dev/null 2>&1 || true
+    _AUDIO_OWNED=0
+  fi
+}
+trap _stop_private_audio EXIT
+trap '_stop_private_audio; exit 130' INT
+trap '_stop_private_audio; exit 143' TERM
+
+export DISPLAY="$DISP"
+export ECEF_TEST_NAME="$NAME"
+export ECEF_TEST_RESULT="$RESULT"
+export ECEF_TEST_OUT="$OUT"
+export ECEF_TEST_PROJ="$PROJ"
+export ECEF_TEST_TIMEOUT="$TIMEOUT"
+
 # Isolate HOME and XDG paths so tests never touch ~/.pki/nssdb or user state.
 if [ -z "${ECEF_TEST_KEEP_HOME:-}" ]; then
-  if [ -z "${XAUTHORITY:-}" ] && [ -f "$HOME/.Xauthority" ]; then
-    export XAUTHORITY="$HOME/.Xauthority"
-  fi
   export HOME="$OUT/home"
   mkdir -p "$HOME"
 fi

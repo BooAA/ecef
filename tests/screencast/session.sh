@@ -31,7 +31,7 @@ fi
 DISP=$3
 XDP=${XDP:-/usr/libexec/xdg-desktop-portal}
 WL=ecef-screencast-wl
-mkdir -p "$D"/{home,run,data,config,cache,services,portals}
+mkdir -p "$D"/{home,run,data,config,cache,state,services,portals}
 chmod 700 "$D/run"
 : > "$D/pids"
 cat > "$D/bus.conf" <<EOF
@@ -80,16 +80,18 @@ svc org.freedesktop.portal.Desktop "env XDG_DESKTOP_PORTAL_DIR=$D/portals $XDP -
 svc org.freedesktop.impl.portal.PermissionStore "/usr/libexec/xdg-permission-store" permstore
 svc ca.desrt.dconf "/usr/libexec/dconf-service" dconf
 
+eval "$(python3 "$HERE/../test_isolation.py" scrub-shell --no-audio)"
 export HOME=$D/home
-export XDG_RUNTIME_DIR=$D/run XDG_DATA_HOME=$D/data XDG_CONFIG_HOME=$D/config XDG_CACHE_HOME=$D/cache
+export XDG_RUNTIME_DIR=$D/run XDG_DATA_HOME=$D/data XDG_CONFIG_HOME=$D/config XDG_CACHE_HOME=$D/cache XDG_STATE_HOME=$D/state
+export GSETTINGS_BACKEND=memory
 export XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_TYPE=wayland WAYLAND_DISPLAY=$WL
 export DBUS_SESSION_BUS_ADDRESS=unix:path=$D/run/bus
 # Isolate from the host system D-Bus with an empty private dbus-daemon so
 # gnome-shell/wireplumber/xdg-desktop-portal connect cleanly yet receive instant
 # ServiceUnknown instead of stalling 25s+ on RealtimeKit1/login1 under load.
 export DBUS_SYSTEM_BUS_ADDRESS=unix:path=$D/run/sysbus
+export PIPEWIRE_RUNTIME_DIR=$D/run PIPEWIRE_REMOTE=pipewire-0
 export NO_AT_BRIDGE=1 GTK_A11Y=none GNOME_ACCESSIBILITY=0
-unset DISPLAY SESSION_MANAGER PIPEWIRE_RUNTIME_DIR PIPEWIRE_REMOTE PULSE_SERVER PULSE_RUNTIME_PATH GTK_IM_MODULE QT_IM_MODULE XMODIFIERS
 setsid dbus-daemon --config-file="$D/sysbus.conf" --nofork --nopidfile >"$D/sysbus.log" 2>&1 & echo $! >> "$D/pids"
 for _ in $(seq 50); do [ -S "$D/run/sysbus" ] && break; sleep 0.1; done
 setsid dbus-daemon --config-file="$D/bus.conf" --nofork --nopidfile >"$D/bus.log" 2>&1 & echo $! >> "$D/pids"

@@ -91,8 +91,24 @@ cleanup() {
       kill -KILL "$p" 2>/dev/null || true
     fi
   done 2>/dev/null || true
+  if [ "${_AUDIO_OWNED:-0}" = "1" ] && [ -n "${_AUDIO_ROOT:-}" ]; then
+    python3 "$TEST_DIR/test_isolation.py" audio-stop "$_AUDIO_ROOT" >/dev/null 2>&1 || true
+    _AUDIO_OWNED=0
+  fi
 }
-trap cleanup EXIT
+_CLEANED=0
+_on_exit() { [ "$_CLEANED" = "1" ] && return; _CLEANED=1; cleanup; }
+trap _on_exit EXIT
+trap '_on_exit; exit 130' INT
+trap '_on_exit; exit 143' TERM
+
+_AUDIO_OWNED=0
+_AUDIO_ROOT=""
+if _AUDIO_EXPORTS="$(python3 "$TEST_DIR/test_isolation.py" audio-start --reuse 2>/dev/null)"; then
+  eval "$_AUDIO_EXPORTS"
+  _AUDIO_OWNED="${ECEF_PRIVATE_AUDIO_OWNED:-0}"
+  _AUDIO_ROOT="${ECEF_PRIVATE_AUDIO_ROOT:-}"
+fi
 
 python3 -u "$TEST_DIR/media_download_server.py" \
   --www-dir "$OUT/www" --port-file "$OUT/srv.port" >>"$LOG" 2>&1 &
@@ -109,19 +125,19 @@ done
 [ -n "$PORT" ] || { echo "FAIL ewm-media-download-http server failed (see $LOG)" | tee -a "$RESULT"; exit 1; }
 BASE_URL="http://127.0.0.1:$PORT"
 
-env -u DISPLAY -u WAYLAND_DISPLAY -u SESSION_MANAGER \
-  HOME="$OUT/home" \
-  ECEF_TEST_TAG="$TAG" \
-  XDG_RUNTIME_DIR="$RUN_DIR" \
-  XDG_DATA_HOME="$OUT/xdg/data" \
-  XDG_CACHE_HOME="$OUT/xdg/cache" \
-  XDG_CONFIG_HOME="$OUT/xdg/config" \
-  XDG_STATE_HOME="$OUT/xdg/state" \
-  GSETTINGS_BACKEND=memory \
-  EWM_BACKEND=headless \
-  EWM_MODULE_PATH="$SO" \
-  RUST_LOG="ewm=warn,smithay=error" \
-  "$EWM_EMACS" -Q --fg-daemon="$SOCK" \
+python3 "$TEST_DIR/test_isolation.py" clean-exec \
+  --set HOME="$OUT/home" \
+  --set ECEF_TEST_TAG="$TAG" \
+  --set XDG_RUNTIME_DIR="$RUN_DIR" \
+  --set XDG_DATA_HOME="$OUT/xdg/data" \
+  --set XDG_CACHE_HOME="$OUT/xdg/cache" \
+  --set XDG_CONFIG_HOME="$OUT/xdg/config" \
+  --set XDG_STATE_HOME="$OUT/xdg/state" \
+  --set GSETTINGS_BACKEND=memory \
+  --set EWM_BACKEND=headless \
+  --set EWM_MODULE_PATH="$SO" \
+  --set RUST_LOG="ewm=warn,smithay=error" \
+  -- "$EWM_EMACS" -Q --fg-daemon="$SOCK" \
   -L "$EWM_SRC/lisp" -L "$PROJ/lisp" -L "$TEST_DIR" \
   -l ewm -l ecef -l media-download \
   -f ewm-start-module >>"$LOG" 2>&1 &

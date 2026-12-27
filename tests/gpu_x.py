@@ -22,6 +22,9 @@ import tempfile
 import threading
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import test_isolation  # noqa: E402
+
 ALLOWED_DISPLAY_MIN = 190
 ALLOWED_DISPLAY_MAX = 199
 ALLOWED_DISPLAY_RANGES = ((61, 63), (120, 145), (150, 169), (170, 174), (183, 189), (190, 199))
@@ -42,13 +45,6 @@ def validate_display(disp: str) -> str:
         ranges = ", ".join(f":{lo}-:{hi}" for lo, hi in ALLOWED_DISPLAY_RANGES)
         raise ValueError(f"display {disp!r} outside allowed ranges ({ranges})")
     return f":{num}"
-
-
-def _env_without(*names):
-    env = os.environ.copy()
-    for n in names:
-        env.pop(n, None)
-    return env
 
 
 _serial = itertools.count()
@@ -101,8 +97,10 @@ def _group_alive(pgid: int) -> bool:
 
 
 def has_dri3(disp: str) -> bool:
-    env = _env_without("WAYLAND_DISPLAY")
-    env["DISPLAY"] = disp
+    env = test_isolation.build_clean_env(
+        overrides={"DISPLAY": disp},
+        inherit_private_audio=False,
+    )
     try:
         out = subprocess.run(["xdpyinfo"], env=env, capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
@@ -204,27 +202,32 @@ class GpuX:
         ) and time.monotonic() < lock_deadline:
             time.sleep(0.05)
         self.dir = tempfile.mkdtemp(prefix=f"ecef-gpux-{num}-")
-        for sub in ("home", "config", "data", "cache", "state"):
+        for sub in ("home", "config", "data", "cache", "state", "run"):
             os.makedirs(os.path.join(self.dir, sub), exist_ok=True)
+        runtime = os.path.join(self.dir, "run")
+        os.chmod(runtime, 0o700)
         wl = f"ecef-gpux-{num}-{os.getpid()}-{next(_serial)}"
-        runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
         sock = self.sock = os.path.join(runtime, wl)
         w, h = (int(v) for v in self.geometry.split("x"))
         monitor = f"{w + w // 2}x{h + h // 2}"
         bus_conf = os.path.join(self.dir, "session.conf")
         with open(bus_conf, "w") as f:
             f.write(_BARE_BUS)
-        env = _env_without("DISPLAY", "WAYLAND_DISPLAY", "SESSION_MANAGER")
-        env.update(
-            HOME=os.path.join(self.dir, "home"),
-            NO_AT_BRIDGE="1",
-            GTK_A11Y="none",
-            GNOME_ACCESSIBILITY="0",
-            XDG_SESSION_TYPE="wayland",
-            XDG_CONFIG_HOME=os.path.join(self.dir, "config"),
-            XDG_DATA_HOME=os.path.join(self.dir, "data"),
-            XDG_CACHE_HOME=os.path.join(self.dir, "cache"),
-            XDG_STATE_HOME=os.path.join(self.dir, "state"),
+        env = test_isolation.build_clean_env(
+            overrides={
+                "HOME": os.path.join(self.dir, "home"),
+                "NO_AT_BRIDGE": "1",
+                "GTK_A11Y": "none",
+                "GNOME_ACCESSIBILITY": "0",
+                "GSETTINGS_BACKEND": "memory",
+                "XDG_SESSION_TYPE": "wayland",
+                "XDG_RUNTIME_DIR": runtime,
+                "XDG_CONFIG_HOME": os.path.join(self.dir, "config"),
+                "XDG_DATA_HOME": os.path.join(self.dir, "data"),
+                "XDG_CACHE_HOME": os.path.join(self.dir, "cache"),
+                "XDG_STATE_HOME": os.path.join(self.dir, "state"),
+            },
+            inherit_private_audio=False,
         )
         deadline = time.monotonic() + timeout
         # Empty private system D-Bus avoids 25s+ host system-bus stalls in
@@ -258,8 +261,14 @@ class GpuX:
             if self.gs.poll() is not None or time.monotonic() > deadline:
                 self._fail("headless gnome-shell did not start", "gs.log")
             time.sleep(0.1)
-        xenv = _env_without("DISPLAY")
-        xenv["WAYLAND_DISPLAY"] = wl
+        xenv = test_isolation.build_clean_env(
+            overrides={
+                "HOME": os.path.join(self.dir, "home"),
+                "XDG_RUNTIME_DIR": runtime,
+                "WAYLAND_DISPLAY": wl,
+            },
+            inherit_private_audio=False,
+        )
         with open(os.path.join(self.dir, "xw.log"), "wb") as log:
             self.xw = subprocess.Popen(
                 _guarded([

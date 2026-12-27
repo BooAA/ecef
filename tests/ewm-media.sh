@@ -239,18 +239,37 @@ cleanup() {
     fi
   done 2>/dev/null || true
   for m in "$PA_M3" "$PA_M2" "$PA_M1"; do
-    [ -n "$m" ] && pactl unload-module "$m" >/dev/null 2>&1 || true
+    [ -n "$m" ] && [ -n "${PULSE_SRV:-}" ] && PULSE_SERVER="$PULSE_SRV" pactl unload-module "$m" >/dev/null 2>&1 || true
   done
+  if [ "${_AUDIO_OWNED:-0}" = "1" ] && [ -n "${_AUDIO_ROOT:-}" ]; then
+    python3 "$TEST_DIR/test_isolation.py" audio-stop "$_AUDIO_ROOT" >/dev/null 2>&1 || true
+    _AUDIO_OWNED=0
+  fi
 }
-trap cleanup EXIT
+_CLEANED=0
+_on_exit() { [ "$_CLEANED" = "1" ] && return; _CLEANED=1; cleanup; }
+trap _on_exit EXIT
+trap '_on_exit; exit 130' INT
+trap '_on_exit; exit 143' TERM
 
-PULSE_SRV="${PULSE_SERVER:-unix:/run/user/$(id -u)/pulse/native}"
-PW_RDIR="${PIPEWIRE_RUNTIME_DIR:-/run/user/$(id -u)}"
+# Always use a private PipeWire + WirePlumber + pipewire-pulse rig (never
+# connect to the user's real /run/user/<uid>/pulse/native).
+_AUDIO_OWNED=0
+_AUDIO_ROOT=""
+PULSE_SRV=""
+PW_RDIR=""
+if _AUDIO_EXPORTS="$(python3 "$TEST_DIR/test_isolation.py" audio-start --reuse 2>/dev/null)"; then
+  eval "$_AUDIO_EXPORTS"
+  _AUDIO_OWNED="${ECEF_PRIVATE_AUDIO_OWNED:-0}"
+  _AUDIO_ROOT="${ECEF_PRIVATE_AUDIO_ROOT:-}"
+  PULSE_SRV="${PULSE_SERVER:-}"
+  PW_RDIR="${PIPEWIRE_RUNTIME_DIR:-}"
+fi
 OUT_SINK="ewm_media_out_$$"
 MIC_SINK="ewm_media_mic_$$"
 MIC_SRC="ewm_media_micsrc_$$"
 AUDIO_READY=0
-if command -v pactl >/dev/null 2>&1 && command -v parec >/dev/null 2>&1; then
+if [ -n "$PULSE_SRV" ] && command -v pactl >/dev/null 2>&1 && command -v parec >/dev/null 2>&1; then
   PA_M1="$(PULSE_SERVER="$PULSE_SRV" pactl load-module module-null-sink "sink_name=$OUT_SINK" 2>/dev/null || true)"
   PA_M2="$(PULSE_SERVER="$PULSE_SRV" pactl load-module module-null-sink "sink_name=$MIC_SINK" 2>/dev/null || true)"
   if [ -n "$PA_M1" ] && [ -n "$PA_M2" ]; then
@@ -620,32 +639,26 @@ document.getElementById('btn-mic').addEventListener('click', async () => {
 HTML
 
 if [ "$AUDIO_READY" = "1" ]; then
-  PULSE_SINK="$OUT_SINK"
-  PULSE_SOURCE="$MIC_SRC"
-  export PULSE_SINK PULSE_SOURCE
+  export PULSE_SINK="$OUT_SINK"
+  export PULSE_SOURCE="$MIC_SRC"
 fi
 
-if [ -z "${PULSE_COOKIE:-}" ] && [ -f "$HOME/.config/pulse/cookie" ]; then
-  PULSE_COOKIE="$HOME/.config/pulse/cookie"
-fi
-env -u DISPLAY -u WAYLAND_DISPLAY -u SESSION_MANAGER \
-  HOME="$OUT/home" \
-  ${PULSE_COOKIE:+PULSE_COOKIE="$PULSE_COOKIE"} \
-  ECEF_TEST_TAG="$TAG" \
-  PULSE_SERVER="$PULSE_SRV" \
-  PIPEWIRE_RUNTIME_DIR="$PW_RDIR" \
-  ECEF_EWM_AUDIO_READY="$AUDIO_READY" \
-  ECEF_EWM_OUT_SINK="$OUT_SINK" \
-  ECEF_EWM_MIC_SINK="$MIC_SINK" \
-  XDG_RUNTIME_DIR="$RUN_DIR" \
-  XDG_DATA_HOME="$OUT/xdg/data" \
-  XDG_CACHE_HOME="$OUT/xdg/cache" \
-  XDG_CONFIG_HOME="$OUT/xdg/config" \
-  XDG_STATE_HOME="$OUT/xdg/state" \
-  EWM_BACKEND=headless \
-  EWM_MODULE_PATH="$SO" \
-  RUST_LOG="ewm=warn,smithay=error" \
-  "$EWM_EMACS" -Q --fg-daemon="$SOCK" \
+python3 "$TEST_DIR/test_isolation.py" clean-exec \
+  --set HOME="$OUT/home" \
+  --set ECEF_TEST_TAG="$TAG" \
+  --set ECEF_EWM_AUDIO_READY="$AUDIO_READY" \
+  --set ECEF_EWM_OUT_SINK="$OUT_SINK" \
+  --set ECEF_EWM_MIC_SINK="$MIC_SINK" \
+  --set XDG_RUNTIME_DIR="$RUN_DIR" \
+  --set XDG_DATA_HOME="$OUT/xdg/data" \
+  --set XDG_CACHE_HOME="$OUT/xdg/cache" \
+  --set XDG_CONFIG_HOME="$OUT/xdg/config" \
+  --set XDG_STATE_HOME="$OUT/xdg/state" \
+  --set GSETTINGS_BACKEND=memory \
+  --set EWM_BACKEND=headless \
+  --set EWM_MODULE_PATH="$SO" \
+  --set RUST_LOG="ewm=warn,smithay=error" \
+  -- "$EWM_EMACS" -Q --fg-daemon="$SOCK" \
   -L "$EWM_SRC/lisp" -L "$PROJ/lisp" -L "$TEST_DIR" \
   -l ewm -l ecef -l ewm-media \
   -f ewm-start-module >>"$LOG" 2>&1 &

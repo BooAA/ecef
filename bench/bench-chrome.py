@@ -637,21 +637,33 @@ class EcefDriver:
         self.srv_sock.settimeout(30.0)
         ctrl_port = self.srv_sock.getsockname()[1]
 
-        for sub in ("data", "cache", "config"):
+        for sub in ("home", "data", "cache", "config", "state"):
             os.makedirs(os.path.join(self.xdg_dir, sub), exist_ok=True)
 
-        env = os.environ.copy()
-        env["DISPLAY"] = self.display
-        env.pop("WAYLAND_DISPLAY", None)
-        env.pop("SESSION_MANAGER", None)
-        env["ECEF_BENCH_TAG"] = self.tag
-        env["ECEF_BENCH_CTRL_PORT"] = str(ctrl_port)
-        env["ECEF_BENCH_MODE"] = self.mode
+        tests_dir = os.path.join(self.ecef_dir, "tests")
+        if tests_dir not in sys.path:
+            sys.path.insert(0, tests_dir)
+        import test_isolation
+
+        overrides = {
+            "DISPLAY": self.display,
+            "ECEF_BENCH_TAG": self.tag,
+            "ECEF_BENCH_CTRL_PORT": str(ctrl_port),
+            "ECEF_BENCH_MODE": self.mode,
+            "HOME": os.path.join(self.xdg_dir, "home"),
+            "XDG_DATA_HOME": os.path.join(self.xdg_dir, "data"),
+            "XDG_CACHE_HOME": os.path.join(self.xdg_dir, "cache"),
+            "XDG_CONFIG_HOME": os.path.join(self.xdg_dir, "config"),
+            "XDG_STATE_HOME": os.path.join(self.xdg_dir, "state"),
+            "GSETTINGS_BACKEND": "memory",
+        }
         if self.exwm_dir:
-            env["ECEF_BENCH_EXWM_DIR"] = self.exwm_dir
-        env["XDG_DATA_HOME"] = os.path.join(self.xdg_dir, "data")
-        env["XDG_CACHE_HOME"] = os.path.join(self.xdg_dir, "cache")
-        env["XDG_CONFIG_HOME"] = os.path.join(self.xdg_dir, "config")
+            overrides["ECEF_BENCH_EXWM_DIR"] = self.exwm_dir
+        env = test_isolation.build_clean_env(
+            overrides=overrides,
+            preserve_xauth=True,
+            inherit_private_audio=True,
+        )
 
         driver_el = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ecef-bench-driver.el")
         log_path = os.path.join(self.out_dir, f"{self.tag}.log")
@@ -766,24 +778,26 @@ class ChromeDriver:
             d = os.path.join(self.env_dir, sub)
             os.makedirs(d, exist_ok=True)
             dirs[sub] = d
-        env = dict(os.environ if base_env is None else base_env)
-        env["DISPLAY"] = self.display
-        for var in (
-            "WAYLAND_DISPLAY",
-            "SESSION_MANAGER",
-            "IBUS_ADDRESS",
-            "XMODIFIERS",
-            "QT_IM_MODULE",
-            "GTK_IM_MODULE",
-        ):
-            env.pop(var, None)
-        env["GTK_IM_MODULE"] = "gtk-im-context-simple"
-        env["HOME"] = dirs["home"]
-        env["XDG_CONFIG_HOME"] = dirs["config"]
-        env["XDG_DATA_HOME"] = dirs["data"]
-        env["XDG_CACHE_HOME"] = dirs["cache"]
-        env["XDG_STATE_HOME"] = dirs["state"]
-        env["ECEF_BENCH_TAG"] = self.tag
+        tests_dir = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tests"))
+        if tests_dir not in sys.path:
+            sys.path.insert(0, tests_dir)
+        import test_isolation
+
+        env = test_isolation.build_clean_env(
+            base_env=os.environ if base_env is None else base_env,
+            overrides={
+                "DISPLAY": self.display,
+                "GTK_IM_MODULE": "gtk-im-context-simple",
+                "HOME": dirs["home"],
+                "XDG_CONFIG_HOME": dirs["config"],
+                "XDG_DATA_HOME": dirs["data"],
+                "XDG_CACHE_HOME": dirs["cache"],
+                "XDG_STATE_HOME": dirs["state"],
+                "GSETTINGS_BACKEND": "memory",
+                "ECEF_BENCH_TAG": self.tag,
+            },
+            inherit_private_audio=True,
+        )
         return env
 
     def start(self):
@@ -1392,7 +1406,18 @@ def main():
     reparent_runs = []
     exwm_runs = []
     chrome_runs = []
+    audio_rig = None
     try:
+        tests_dir = os.path.join(args.ecef_dir, "tests")
+        if tests_dir not in sys.path:
+            sys.path.insert(0, tests_dir)
+        import test_isolation
+        try:
+            audio_rig = test_isolation.PrivateAudioRig(reuse_existing=True)
+            os.environ.update(audio_rig.start(reuse_existing=True))
+        except Exception:
+            audio_rig = None
+
         for r in range(args.runs):
             if "ecef" in browsers:
                 for emode in ecef_modes:
@@ -1425,6 +1450,8 @@ def main():
                       f"idle={res['idle_cpu_5tabs_pct']}% video={res['video_cpu_pct']}% "
                       f"fp={res['first_paint_ms']}ms pss/tab={res['pss_per_extra_mb']}MiB", flush=True)
     finally:
+        if audio_rig is not None:
+            audio_rig.stop()
         server.shutdown()
         server.server_close()
         if gpux is not None:

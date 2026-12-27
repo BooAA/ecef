@@ -97,6 +97,8 @@ if [ -n "${ECEF_TEST_IME_RESTART:-}" ]; then
 fi
 
 export ECEF_TEST_IME_HOME="$IMEHOME" ECEF_TEST_DIR="$TEST_DIR" ECEF_TEST_IME_NAME="$NAME"
+# Scrub ambient desktop/session/toolkit/audio vars before launching private dbus + fcitx5.
+eval "$(python3 "$TEST_DIR/test_isolation.py" scrub-shell --keep-home --preserve-xauth)"
 dbus-run-session --config-file="$IMEHOME/session.conf" -- bash -c '
   FPID=""
   if [ -z "${ECEF_TEST_IME_NO_SERVER:-}" ]; then

@@ -42,9 +42,10 @@ ECEF_ROOT = os.path.abspath(os.path.join(HERE, ".."))
 DEFAULT_EMACS_CANDIDATE = os.path.abspath(
     os.path.join(ECEF_ROOT, "..", "build-notk", "src", "emacs")
 )
-
-sys.path.insert(0, HERE)
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
 import gpu_x  # noqa: E402
+import test_isolation  # noqa: E402
 
 
 def default_emacs() -> str:
@@ -282,9 +283,10 @@ def _probe_ppm_orange(shot: str) -> tuple:
 
 def _check_nonblank_x11_paint(disp: str, xid: int, out_dir: str) -> tuple:
     """Verify the X11 window is mapped and (if ImageMagick `import` is present) non-blank."""
-    env = os.environ.copy()
-    env["DISPLAY"] = disp
-    env.pop("WAYLAND_DISPLAY", None)
+    env = test_isolation.build_clean_env(
+        overrides={"DISPLAY": disp},
+        inherit_private_audio=False,
+    )
 
     info = subprocess.run(
         ["xwininfo", "-id", hex(xid)],
@@ -447,6 +449,7 @@ def run_emacs_boot_smoke(
     srv = _LocalHttpServer(files)
     url = srv.start()
     gpux = None
+    audio_rig = None
     tag = f"dist-smoke-{os.getpid()}-{int(time.time())}"
     res_json = os.path.join(work_dir, "smoke-result.json")
     probe_done = os.path.join(work_dir, "probe-done")
@@ -460,25 +463,38 @@ def run_emacs_boot_smoke(
         if not gpu_x.has_dri3(display):
             gpux = gpu_x.GpuX(display, "1280x1024").start()
 
-        env = os.environ.copy()
-        env["DISPLAY"] = display
-        env.pop("WAYLAND_DISPLAY", None)
-        env.pop("SESSION_MANAGER", None)
-        env["HOME"] = os.path.join(work_dir, "home")
-        env["XDG_DATA_HOME"] = os.path.join(work_dir, "xdg", "data")
-        env["XDG_CACHE_HOME"] = os.path.join(work_dir, "xdg", "cache")
-        env["XDG_CONFIG_HOME"] = os.path.join(work_dir, "xdg", "config")
-        env["XDG_STATE_HOME"] = os.path.join(work_dir, "xdg", "state")
+        audio_env: dict = {}
+        try:
+            audio_rig = test_isolation.PrivateAudioRig()
+            audio_env = audio_rig.start(reuse_existing=True)
+        except Exception:
+            audio_rig = None
+
+        overrides = {
+            "DISPLAY": display,
+            "HOME": os.path.join(work_dir, "home"),
+            "XDG_DATA_HOME": os.path.join(work_dir, "xdg", "data"),
+            "XDG_CACHE_HOME": os.path.join(work_dir, "xdg", "cache"),
+            "XDG_CONFIG_HOME": os.path.join(work_dir, "xdg", "config"),
+            "XDG_STATE_HOME": os.path.join(work_dir, "xdg", "state"),
+            "GSETTINGS_BACKEND": "memory",
+            "ECEF_SMOKE_URL": url,
+            "ECEF_SMOKE_RESULT_JSON": res_json,
+            "ECEF_SMOKE_PROBE_DONE": probe_done,
+            "ECEF_SMOKE_BUNDLE_DIR": os.path.realpath(bundle_dir),
+            "ECEF_DIST_SMOKE_TAG": tag,
+            "ECEF_SMOKE_BASE": srv.base,
+            "ECEF_SMOKE_TIMEOUT": str(max(10, int(timeout) - 15)),
+        }
+        overrides.update(audio_env)
+        overrides.update(extra_env or {})
+        env = test_isolation.build_clean_env(
+            overrides=overrides,
+            preserve_xauth=True,
+            inherit_private_audio=True,
+        )
         for k in ("HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME"):
             os.makedirs(env[k], exist_ok=True)
-        env["ECEF_SMOKE_URL"] = url
-        env["ECEF_SMOKE_RESULT_JSON"] = res_json
-        env["ECEF_SMOKE_PROBE_DONE"] = probe_done
-        env["ECEF_SMOKE_BUNDLE_DIR"] = os.path.realpath(bundle_dir)
-        env["ECEF_DIST_SMOKE_TAG"] = tag
-        env["ECEF_SMOKE_BASE"] = srv.base
-        env["ECEF_SMOKE_TIMEOUT"] = str(max(10, int(timeout) - 15))
-        env.update(extra_env or {})
 
         if prelude_el:
             cmd = [emacs_bin, "-Q", "-l", prelude_el, "-l", driver_el]
@@ -578,6 +594,8 @@ def run_emacs_boot_smoke(
         return res
     finally:
         srv.stop()
+        if audio_rig is not None:
+            audio_rig.stop()
         if gpux is not None:
             gpux.stop()
 

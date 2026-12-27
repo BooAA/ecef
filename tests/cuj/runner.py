@@ -53,6 +53,7 @@ DEFAULT_EWM_SRC = Path(os.environ.get("ECEF_EWM_CACHE") or (Path.home() / ".cach
 
 sys.path.insert(0, str(ECEF_ROOT / "tests"))
 from gpu_x import GpuX, validate_display  # noqa: E402
+import test_isolation  # noqa: E402
 import video_pixels  # noqa: E402
 
 sys.path.insert(0, str(ECEF_ROOT / "tests" / "vaapi"))
@@ -141,15 +142,20 @@ def capture_region_png(disp: str, out_png: Path, rect: tuple[int, int, int, int]
         lib.XCloseDisplay(dpy)
 
 
-def record_audio_rms_and_440(monitor_src: str, secs: float = 0.8) -> tuple[float, float]:
+def record_audio_rms_and_440(monitor_src: str, secs: float = 0.8,
+                             audio_env: dict[str, str] | None = None) -> tuple[float, float]:
     """Record specified PipeWire/Pulse monitor source via parec and return (rms, mag_440hz)."""
     if not shutil.which("parec"):
         return (0.0, 0.0)
     rate = 16000
     n_bytes = int(rate * 2 * secs)
+    rec_env = test_isolation.build_clean_env(
+        overrides=audio_env,
+        inherit_private_audio=audio_env is None,
+    )
     p = subprocess.Popen(
         ["parec", "-d", monitor_src, "--format=s16le", f"--rate={rate}", "--channels=1"],
-        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        env=rec_env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
     )
     buf = bytearray()
     deadline = time.monotonic() + secs + 1.5
@@ -199,43 +205,44 @@ def video10_busy() -> str:
 # ---------------------------------------------------------------------------
 
 class IsolatedAudio:
+    """Per-run private PipeWire + WirePlumber + pipewire-pulse rig for CUJs.
+
+    Uses test_isolation.PrivateAudioRig so audio playback/capture never touches
+    the user's real desktop PipeWire/PulseAudio stack.
+    """
+
     def __init__(self):
         self.uid = f"{os.getpid()}_{int(time.time() * 1000) % 100000}"
         self.out_sink = f"cuj_out_{self.uid}"
         self.mic_sink = f"cuj_mic_{self.uid}"
         self.mic_src = f"cuj_micsrc_{self.uid}"
         self.modules: list[str] = []
+        self.env: dict[str, str] = {}
+        self.rig: test_isolation.PrivateAudioRig | None = None
         self.tone_proc: subprocess.Popen | None = None
 
     def start(self) -> dict[str, str]:
         if not shutil.which("pactl"):
             return {}
         try:
-            m1 = subprocess.check_output(
-                ["pactl", "load-module", "module-null-sink", f"sink_name={self.out_sink}"],
-                text=True, timeout=5,
-            ).strip()
-            self.modules.append(m1)
-            m2 = subprocess.check_output(
-                ["pactl", "load-module", "module-null-sink", f"sink_name={self.mic_sink}"],
-                text=True, timeout=5,
-            ).strip()
-            self.modules.append(m2)
-            m3 = subprocess.check_output(
-                ["pactl", "load-module", "module-remap-source",
-                 f"master={self.mic_sink}.monitor", f"source_name={self.mic_src}"],
-                text=True, timeout=5,
-            ).strip()
-            self.modules.append(m3)
-            return {"PULSE_SINK": self.out_sink, "PULSE_SOURCE": self.mic_src}
+            self.rig = test_isolation.PrivateAudioRig(
+                null_sink=self.out_sink,
+                mic_sink=self.mic_sink,
+                null_source=self.mic_src,
+            )
+            self.env = self.rig.start(reuse_existing=False)
+            self.modules = ["private-rig"]
+            return dict(self.env)
         except Exception:
+            self.stop()
             return {}
 
     def start_mic_tone(self) -> None:
         if self.tone_proc and self.tone_proc.poll() is None:
             return
-        env = os.environ.copy()
-        env["PULSE_SINK"] = self.mic_sink
+        overrides = dict(self.env)
+        overrides["PULSE_SINK"] = self.mic_sink
+        env = test_isolation.build_clean_env(overrides=overrides, inherit_private_audio=False)
         self.tone_proc = subprocess.Popen(
             ["ffmpeg", "-nostdin", "-loglevel", "error", "-re",
              "-f", "lavfi", "-i", "sine=f=440:r=48000",
@@ -256,10 +263,11 @@ class IsolatedAudio:
 
     def stop(self) -> None:
         self.stop_mic_tone()
-        for m in reversed(self.modules):
-            subprocess.run(["pactl", "unload-module", m],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if self.rig is not None:
+            self.rig.stop()
+            self.rig = None
         self.modules.clear()
+        self.env.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -320,15 +328,30 @@ class CujSession:
         self.wm_proc = None
         self.em_proc = None
         self.tag = f"cuj-{engine}-{os.getpid()}-{int(time.time())}"
-        self.env = os.environ.copy()
-        self.env["DISPLAY"] = disp
-        if not os.environ.get("ECEF_TEST_KEEP_WAYLAND"):
-            self.env.pop("WAYLAND_DISPLAY", None)
-        self.env.pop("SESSION_MANAGER", None)
-        self.env["CUJ_TAG"] = self.tag
-        self.env["CUJ_ECEF_ROOT"] = str(ECEF_ROOT)
-        _isolate_home_and_xdg(self.env, work_dir, preserve_xauth=True)
-        self.env.update(self.extra_env)
+        # Resolve ELPA dir before scrubbing HOME/XDG_CACHE_HOME.
+        elpa_dir = os.environ.get("ECEF_TEST_ELPA", "")
+        if not elpa_dir:
+            orig_cache = os.environ.get("XDG_CACHE_HOME", "")
+            orig_home = os.environ.get("HOME", "")
+            cache_base = Path(orig_cache) if orig_cache else (Path(orig_home) / ".cache" if orig_home else None)
+            elpa_dir = _find_elpa_dir(cache_base)
+        overrides: dict[str, str | None] = {
+            "DISPLAY": disp,
+            "CUJ_TAG": self.tag,
+            "CUJ_ECEF_ROOT": str(ECEF_ROOT),
+            "GSETTINGS_BACKEND": "memory",
+        }
+        if elpa_dir:
+            overrides["ECEF_TEST_ELPA"] = elpa_dir
+        if os.environ.get("ECEF_TEST_KEEP_WAYLAND") and os.environ.get("WAYLAND_DISPLAY"):
+            overrides["WAYLAND_DISPLAY"] = os.environ["WAYLAND_DISPLAY"]
+        overrides.update(self.extra_env)
+        self.env = test_isolation.build_clean_env(
+            overrides=overrides,
+            preserve_xauth=True,
+            inherit_private_audio=True,
+        )
+        _isolate_home_and_xdg(self.env, work_dir, preserve_xauth=False)
 
     def start(self, initial_url: str, search_tmpl: str = "") -> None:
         if self.wm in ("xfwm4", "mutter-like"):
@@ -661,17 +684,19 @@ def run_ewm_cuj(engine: str, base: str, work_dir: Path, emacs_override: str = ""
     ewm_dir.mkdir(parents=True, exist_ok=True)
     os.chmod(ewm_dir, 0o700)
     sock = f"cuj-ewm-{engine}-{os.getpid()}"
-    env = os.environ.copy()
-    env.pop("DISPLAY", None)
-    env.pop("WAYLAND_DISPLAY", None)
-    env.pop("XDG_SESSION_TYPE", None)
-    env["XDG_RUNTIME_DIR"] = str(ewm_dir)
+    env = test_isolation.build_clean_env(
+        overrides={
+            "XDG_RUNTIME_DIR": str(ewm_dir),
+            "GSETTINGS_BACKEND": "memory",
+            "EWM_BACKEND": "headless",
+            "EWM_HEADLESS_EXIT": "1",
+            "EWM_MODULE_PATH": str(so_path),
+            "CUJ_ECEF_ROOT": str(ECEF_ROOT),
+            "ECEF_BACKEND": "wayland",
+        },
+        inherit_private_audio=True,
+    )
     _isolate_home_and_xdg(env, ewm_dir, preserve_xauth=False)
-    env["EWM_BACKEND"] = "headless"
-    env["EWM_HEADLESS_EXIT"] = "1"
-    env["EWM_MODULE_PATH"] = str(so_path)
-    env["CUJ_ECEF_ROOT"] = str(ECEF_ROOT)
-    env["ECEF_BACKEND"] = "wayland"
 
     adapter = HERE / "adapters" / f"{engine}_adapter.el"
     log_path = ewm_dir / f"{engine}-ewm.log"
@@ -842,14 +867,18 @@ def run_ime_cuj(engine: str, disp: str, wm: str, hidpi: int, emacs_bin: Path,
             "XDG_DATA_HOME": str(ime_dir / "data"),
             "XDG_CACHE_HOME": str(ime_dir / "cache"),
             "DBUS_SESSION_BUS_ADDRESS": dbus_addr,
+            # WHY: CujSession runs under an allowlisted env (no ambient
+            # GTK_IM_MODULE), and EXWM intentionally omits XMODIFIERS so Emacs
+            # skips XIM; set GTK_IM_MODULE explicitly so ecef-host's
+            # GtkIMContext talks to the private fcitx5 over DBus.
+            "GTK_IM_MODULE": "fcitx",
             "QT_IM_MODULE": "fcitx",
         }
         if elpa_real:
             ime_env["ECEF_TEST_ELPA"] = elpa_real
         if wm != "exwm":
             ime_env["XMODIFIERS"] = "@im=fcitx"
-        fcitx_env = {
-            **os.environ,
+        fcitx_overrides = {
             "HOME": ime_env["HOME"],
             "XDG_CONFIG_HOME": ime_env["XDG_CONFIG_HOME"],
             "XDG_DATA_HOME": ime_env["XDG_DATA_HOME"],
@@ -857,12 +886,7 @@ def run_ime_cuj(engine: str, disp: str, wm: str, hidpi: int, emacs_bin: Path,
             "DBUS_SESSION_BUS_ADDRESS": dbus_addr,
             "DISPLAY": disp,
         }
-        fcitx_env.pop("QT_IM_MODULE", None)
-        fcitx_env.pop("XMODIFIERS", None)
-        if not fcitx_env.get("XAUTHORITY"):
-            xauth = Path.home() / ".Xauthority"
-            if xauth.is_file():
-                fcitx_env["XAUTHORITY"] = str(xauth)
+        fcitx_env = test_isolation.build_clean_env(overrides=fcitx_overrides)
         with open(ime_dir / "fcitx5.log", "wb") as fcitx_log:
             fcitx_proc = subprocess.Popen(
                 ["fcitx5", "--disable=wayland,waylandim,kimpanel,notificationitem"],
@@ -1399,13 +1423,13 @@ def run_cuj(name: str, sess: CujSession, base: str, work_dir: Path, audio: Isola
         sess.click_elem("#play-tone")
         time.sleep(0.4)
         mon = f"{audio.out_sink}.monitor" if audio.modules else "auto_null.monitor"
-        rms1, m440_1 = record_audio_rms_and_440(mon, 0.7)
+        rms1, m440_1 = record_audio_rms_and_440(mon, 0.7, audio_env=audio.env)
         mute_sup = bool(sess.state().get("mute_supported"))
         if mute_sup:
             sess.eval_el("(cuj-adapter-toggle-mute)")
             time.sleep(0.3)
             ml_muted = "[MUTE]" in sess.state().get("mode_line", "")
-            rms2, m440_2 = record_audio_rms_and_440(mon, 0.7)
+            rms2, m440_2 = record_audio_rms_and_440(mon, 0.7, audio_env=audio.env)
             sess.eval_el("(cuj-adapter-toggle-mute)")
             ok = (rms1 > 0.02 and m440_1 > 0.02 and rms2 < rms1 * 0.25 and ml_muted)
             return ok, f"unmuted=(rms={rms1},440Hz={m440_1}) muted=(rms={rms2},440Hz={m440_2},ml={ml_muted})"

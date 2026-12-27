@@ -337,19 +337,22 @@ if [ -f "$SC_DIR/fake_screencast.py" ] && [ -x "$XDP" ]; then
   [ -x /usr/libexec/dconf-service ] && svc ca.desrt.dconf "/usr/libexec/dconf-service" dconf
 fi
 
+eval "$(python3 "$TEST_DIR/test_isolation.py" scrub-shell --no-audio)"
 export HOME="$D/home"
 export XDG_RUNTIME_DIR="$RUN_DIR"
 export XDG_DATA_HOME="$D/data"
 export XDG_CONFIG_HOME="$D/config"
 export XDG_CACHE_HOME="$D/cache"
 export XDG_STATE_HOME="$D/state"
+export GSETTINGS_BACKEND=memory
 export XDG_CURRENT_DESKTOP=GNOME
 export XDG_SESSION_TYPE=wayland
 export WAYLAND_DISPLAY="$WL"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$RUN_DIR/bus"
 export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$RUN_DIR/sysbus"
+export PIPEWIRE_RUNTIME_DIR="$RUN_DIR"
+export PIPEWIRE_REMOTE="pipewire-0"
 export NO_AT_BRIDGE=1 GTK_A11Y=none GNOME_ACCESSIBILITY=0
-unset DISPLAY SESSION_MANAGER PIPEWIRE_RUNTIME_DIR PIPEWIRE_REMOTE PULSE_SERVER PULSE_RUNTIME_PATH GTK_IM_MODULE QT_IM_MODULE XMODIFIERS
 
 setsid dbus-daemon --config-file="$D/sysbus.conf" --nofork --nopidfile >"$D/sysbus.log" 2>&1 &
 echo $! >> "$D/pids"

@@ -44,8 +44,10 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ECEF_ROOT = os.path.abspath(os.path.join(HERE, ".."))
-sys.path.insert(0, HERE)
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
 import test_dist_smoke as smoke  # noqa: E402
+import test_isolation  # noqa: E402
 from wayland_portal_e2e import diff_home_snapshots, snapshot_home  # noqa: E402
 
 PRELUDE_COMMON = r"""
@@ -193,19 +195,19 @@ def make_local_repo(dest: str, facts: dict) -> tuple:
 
 
 def private_env(home: str) -> dict:
-    env = os.environ.copy()
-    for k in list(env):
-        if k.lower().endswith("_proxy"):
-            del env[k]
-    env.update({
-        "HOME": home,
-        "XDG_CONFIG_HOME": os.path.join(home, ".config"),
-        "XDG_DATA_HOME": os.path.join(home, ".local", "share"),
-        "XDG_CACHE_HOME": os.path.join(home, ".cache"),
-        "XDG_STATE_HOME": os.path.join(home, ".local", "state"),
-        "GIT_CONFIG_GLOBAL": "/dev/null",
-        "GIT_CONFIG_NOSYSTEM": "1",
-    })
+    env = test_isolation.build_clean_env(
+        overrides={
+            "HOME": home,
+            "XDG_CONFIG_HOME": os.path.join(home, ".config"),
+            "XDG_DATA_HOME": os.path.join(home, ".local", "share"),
+            "XDG_CACHE_HOME": os.path.join(home, ".cache"),
+            "XDG_STATE_HOME": os.path.join(home, ".local", "state"),
+            "GSETTINGS_BACKEND": "memory",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_NOSYSTEM": "1",
+        },
+        inherit_private_audio=True,
+    )
     os.makedirs(home, exist_ok=True)
     return env
 

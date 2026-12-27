@@ -47,6 +47,7 @@ from gpu_x import (  # noqa: E402
     validate_display,
 )
 from suite_order import suite_schedule_group  # noqa: E402
+import test_isolation  # noqa: E402
 
 MAX_WORKERS = 8
 HEADLESS_MAX_CONCURRENT = 2
@@ -600,7 +601,11 @@ def run_one(
     suite, wm_mode = split_suite_wm(suite_spec)
     out_dir = base_out / suite_spec
     out_dir.mkdir(parents=True, exist_ok=True)
-    env = os.environ.copy()
+    env = test_isolation.build_clean_env(
+        keep_home=True,
+        preserve_xauth=True,
+        inherit_private_audio=True,
+    )
     env["ECEF_TEST_DISPLAY"] = disp
     env["ECEF_TEST_OUT_DIR"] = str(out_dir)
     if wm_mode == "ime":
@@ -988,9 +993,18 @@ def main() -> int:
         assert last_err is not None
         raise last_err
 
+    audio_rig = None
+    try:
+        audio_rig = test_isolation.PrivateAudioRig()
+        os.environ.update(audio_rig.start(reuse_existing=True))
+    except Exception:
+        audio_rig = None
+
     def cleanup(*_args) -> None:
         for d in list(started_gpux.keys()):
             stop_disp(d)
+        if audio_rig is not None:
+            audio_rig.stop()
 
     signal.signal(signal.SIGTERM, lambda s, f: (cleanup(), sys.exit(128 + s)))
     signal.signal(signal.SIGINT, lambda s, f: (cleanup(), sys.exit(128 + s)))
