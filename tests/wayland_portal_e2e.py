@@ -50,6 +50,9 @@ import tempfile
 import threading
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import test_isolation  # noqa: E402
+
 # Wire constants matching protocol/ecef_proto.h
 ECEF_HEADER_FMT = "<IHHII"
 ECEF_HEADER_SIZE = 16
@@ -610,13 +613,38 @@ def wait_for_mutter_screencast(timeout: float = 15.0):
     raise TimeoutError("Timed out waiting for org.gnome.Mutter.ScreenCast")
 
 
-def wait_for_portal(expect_screencast: bool, timeout: float = 15.0):
+def wait_for_dbus_name(bus_name: str, timeout: float = 20.0):
+    """Wait until BUS_NAME has an owner on the private session D-Bus."""
     import gi
     gi.require_version("Gio", "2.0")
     from gi.repository import Gio, GLib
 
     conn = Gio.bus_get_sync(Gio.BusType.SESSION, None)
     deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            owned = conn.call_sync(
+                "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                "org.freedesktop.DBus", "NameHasOwner",
+                GLib.Variant("(s)", (bus_name,)),
+                None, 0, 2000, None,
+            ).unpack()[0]
+            if owned:
+                return
+        except Exception:
+            pass
+        time.sleep(0.1)
+    raise TimeoutError(f"Timed out waiting for D-Bus name {bus_name!r}")
+
+
+def wait_for_portal(expect_screencast: bool, timeout: float = 20.0):
+    import gi
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio, GLib
+
+    conn = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    deadline = time.monotonic() + timeout
+    last_ver = None
     while time.monotonic() < deadline:
         try:
             owned = conn.call_sync(
@@ -635,16 +663,28 @@ def wait_for_portal(expect_screencast: bool, timeout: float = 15.0):
                     GLib.Variant("(ss)", ("org.freedesktop.portal.ScreenCast", "version")),
                     None, 0, 2000, None,
                 ).unpack()[0]
+                last_ver = ver
                 if expect_screencast:
-                    return ver
-                raise AssertionError(f"Expected NO ScreenCast portal, but got version={ver}")
+                    # WHY: xdg-desktop-portal can expose ScreenCast version=0
+                    # if queried before the backend implementation is bound.
+                    if isinstance(ver, int) and ver >= 1:
+                        return ver
+                    time.sleep(0.15)
+                    continue
+                if isinstance(ver, int) and ver >= 1:
+                    raise AssertionError(f"Expected NO ScreenCast portal, but got version={ver}")
+                return 0
             except GLib.Error:
                 if not expect_screencast:
                     return 0
                 time.sleep(0.2)
+        except AssertionError:
+            raise
         except Exception:
             time.sleep(0.2)
-    raise TimeoutError(f"Timed out waiting for portal (expect_screencast={expect_screencast})")
+    raise TimeoutError(
+        f"Timed out waiting for portal (expect_screencast={expect_screencast}, last_ver={last_ver})"
+    )
 
 
 def start_xwayland(rig: ProcessGroupRig, display: str, env: dict):
@@ -704,26 +744,30 @@ def run_inner_session(mode: str, host_bin: str, display: str, work_dir: str):
         print(f"  [{mode}] gnome-shell ready (WAYLAND_DISPLAY={wl}, Mutter.ScreenCast v{mutter_ver})", flush=True)
 
         # 3. Portal backend + xdg-desktop-portal
+        # WHY: Wait for the backend to own its D-Bus name before starting
+        # xdg-desktop-portal (fontconfig scanning in an empty XDG_CACHE_HOME
+        # can exceed a fixed sleep, causing xdg-desktop-portal to see no
+        # ScreenCast backend and expose version=0).
         if mode == "case_a1":
             rig.spawn("xdg-desktop-portal-gnome", ["/usr/libexec/xdg-desktop-portal-gnome", "-v"], env)
-            time.sleep(1.0)
+            wait_for_dbus_name("org.freedesktop.impl.portal.desktop.gnome", timeout=20.0)
             rig.spawn("xdg-desktop-portal", ["/usr/libexec/xdg-desktop-portal", "-v"], env)
-            sc_ver = wait_for_portal(expect_screencast=True, timeout=15.0)
+            sc_ver = wait_for_portal(expect_screencast=True, timeout=20.0)
             print(f"  [case_a1] xdg-desktop-portal + xdg-desktop-portal-gnome ready (ScreenCast v{sc_ver})", flush=True)
             run_case_a_variant(host_bin, env, work_dir, base_url, wayland=True, display="")
         elif mode == "case_a2":
             start_xwayland(rig, display, env)
             rig.spawn("xdg-desktop-portal-gnome", ["/usr/libexec/xdg-desktop-portal-gnome", "-v"], env)
-            time.sleep(1.0)
+            wait_for_dbus_name("org.freedesktop.impl.portal.desktop.gnome", timeout=20.0)
             rig.spawn("xdg-desktop-portal", ["/usr/libexec/xdg-desktop-portal", "-v"], env)
-            sc_ver = wait_for_portal(expect_screencast=True, timeout=15.0)
+            sc_ver = wait_for_portal(expect_screencast=True, timeout=20.0)
             print(f"  [case_a2] xdg-desktop-portal + xdg-desktop-portal-gnome + Xwayland({display}) ready (ScreenCast v{sc_ver})", flush=True)
             run_case_a_variant(host_bin, env, work_dir, base_url, wayland=False, display=display)
         elif mode == "case_b":
             rig.spawn("xdg-desktop-portal-gtk", ["/usr/libexec/xdg-desktop-portal-gtk", "-v"], env)
-            time.sleep(0.8)
+            wait_for_dbus_name("org.freedesktop.impl.portal.desktop.gtk", timeout=20.0)
             rig.spawn("xdg-desktop-portal", ["/usr/libexec/xdg-desktop-portal", "-v"], env)
-            sc_ver = wait_for_portal(expect_screencast=False, timeout=15.0)
+            sc_ver = wait_for_portal(expect_screencast=False, timeout=20.0)
             print(f"  [case_b] xdg-desktop-portal + xdg-desktop-portal-gtk ready (ScreenCast v{sc_ver} = absent)", flush=True)
             run_case_b_variant(host_bin, env, work_dir, base_url, wayland=True, display="")
             start_xwayland(rig, display, env)
@@ -965,30 +1009,28 @@ def launch_isolated_case(mode: str, host_bin: str, display: str, base_tmp: str):
             "</busconfig>\n"
         )
 
-    env = os.environ.copy()
-    for k in (
-        "DISPLAY", "SESSION_MANAGER", "PIPEWIRE_RUNTIME_DIR", "PIPEWIRE_REMOTE",
-        "PULSE_SERVER", "PULSE_RUNTIME_PATH", "DBUS_SESSION_BUS_ADDRESS",
-        "XAUTHORITY", "GTK_IM_MODULE", "QT_IM_MODULE", "XMODIFIERS",
-    ):
-        env.pop(k, None)
-    env.update({
-        "HOME": os.path.join(sub, "home"),
-        "XDG_RUNTIME_DIR": rt,
-        "XDG_CONFIG_HOME": os.path.join(sub, "config"),
-        "XDG_DATA_HOME": os.path.join(sub, "data"),
-        "XDG_CACHE_HOME": os.path.join(sub, "cache"),
-        "XDG_STATE_HOME": os.path.join(sub, "state"),
-        "GSETTINGS_BACKEND": "memory",
-        "MESA_SHADER_CACHE_DIR": os.path.join(sub, "mesa-cache"),
-        "XDG_CURRENT_DESKTOP": "GNOME",
-        "XDG_SESSION_TYPE": "wayland",
-        "WAYLAND_DISPLAY": f"ecef-wl-{os.getpid()}-{mode}",
-        "XDG_DESKTOP_PORTAL_DIR": os.path.join(sub, "portals"),
-        "NO_AT_BRIDGE": "1",
-        "GTK_A11Y": "none",
-        "GNOME_ACCESSIBILITY": "0",
-    })
+    env = test_isolation.build_clean_env(
+        overrides={
+            "HOME": os.path.join(sub, "home"),
+            "XDG_RUNTIME_DIR": rt,
+            "XDG_CONFIG_HOME": os.path.join(sub, "config"),
+            "XDG_DATA_HOME": os.path.join(sub, "data"),
+            "XDG_CACHE_HOME": os.path.join(sub, "cache"),
+            "XDG_STATE_HOME": os.path.join(sub, "state"),
+            "GSETTINGS_BACKEND": "memory",
+            "MESA_SHADER_CACHE_DIR": os.path.join(sub, "mesa-cache"),
+            "XDG_CURRENT_DESKTOP": "GNOME",
+            "XDG_SESSION_TYPE": "wayland",
+            "WAYLAND_DISPLAY": f"ecef-wl-{os.getpid()}-{mode}",
+            "XDG_DESKTOP_PORTAL_DIR": os.path.join(sub, "portals"),
+            "PIPEWIRE_RUNTIME_DIR": rt,
+            "PIPEWIRE_REMOTE": "pipewire-0",
+            "NO_AT_BRIDGE": "1",
+            "GTK_A11Y": "none",
+            "GNOME_ACCESSIBILITY": "0",
+        },
+        inherit_private_audio=False,
+    )
 
     cmd = [
         "dbus-run-session", f"--config-file={bus_conf}", "--",
