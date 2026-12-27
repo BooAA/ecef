@@ -263,3 +263,7 @@ add_test(
     NAME ecef-bench-isolation-test
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/bench_chrome_isolation_test.py"
 )
+add_test(
+    NAME ecef-harness-isolation-test
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_harness_isolation.py"
+)
