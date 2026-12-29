@@ -6,7 +6,7 @@ All notable changes to `ecef` are documented in this file.
 
 ---
 
-## [1.5.0] - Unreleased
+## [1.5.0] - 2026-12-29
 
 ### Engine
 - Unchanged: CEF `160.1.0+g2ac1e63+chromium-160.0.8195.19` / Chromium `160.0.8195.19`, `patch_set 5c2fc8f0921381e8` (no patch files modified).

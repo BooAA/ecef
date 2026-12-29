@@ -139,7 +139,7 @@
 
 ;;;; Constants (matching protocol/ecef_proto.h)
 
-(defconst ecef-version "1.4.0"
+(defconst ecef-version "1.5.0"
   "Version string of `ecef'.")
 
 (when (< emacs-major-version 32)
