@@ -545,7 +545,7 @@ def run_ewm_suite(engine: str, variant: str, base: str, work_dir: Path,
         im_ok = False
         ti_active = False
         for _ in range(20):
-            if sess.ec("(and (bound-and-true-p ewm-text-input--client-active) t)") == "t":
+            if sess.ec("(and (or (bound-and-true-p ewm-im--client-active) (bound-and-true-p ewm-text-input--client-active)) t)") == "t":
                 ti_active = True
                 break
             time.sleep(0.15)

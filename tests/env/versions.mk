@@ -41,12 +41,11 @@ PGTK_FEATURES := ACL CAIRO DBUS FREETYPE GIF GLIB GMP GNUTLS GPM GSETTINGS HARFB
 
 # --- pwayl Emacs (tier 2, native Wayland without GTK) ----------------------
 # WHY: pwayl is the wayland-32 branch of ezemtsov/emacs (the EWM author's
-# fork). 32f4c6e (2026-12-14, "Read the alt and hyper modifiers on Wayland")
-# is the first commit with the upstream Alt/Hyper modifier fix, so no local
-# pwayl patch is needed; it is what the gate validated.
+# fork). c700e39 tracks upstream wayland-32 HEAD so our tests match current
+# upstream pwayl builds with no local pwayl patches.
 PWAYL_GIT := https://codeberg.org/ezemtsov/emacs.git
 PWAYL_BRANCH := wayland-32
-PWAYL_COMMIT := 32f4c6e2488569e628453b4e63e34f1a286285b1
+PWAYL_COMMIT := c700e39ab37804c3c058eef8e269b3a3fd5f956a
 PWAYL_CONFIGURE := --with-pwayl --with-modules --without-native-compilation
 PWAYL_FEATURES := ACL DBUS FREETYPE GIF GLIB GMP GNUTLS GPM HARFBUZZ JPEG LCMS2 LIBOTF LIBSYSTEMD LIBXML2 MODULES NOTIFY INOTIFY PDUMPER PNG PWAYL RSVG SECCOMP SOUND SQLITE3 THREADS TIFF TREE_SITTER WEBP XIM ZLIB
 # WHY: the pwayl Skia glue is C++; configure needs CXX set explicitly.
@@ -69,13 +68,11 @@ SKIA_DEV_DEB := libskia-dev_146.20260602~git.3476902+dfsg-4_amd64.deb
 SKIA_DEV_DEB_SHA256 := 7ac85277c5089dbb8e715298f05a2edefa84fdea502222b10682aefe0531b1f9
 
 # --- EWM (Wayland compositor for tiers 2 and 3) ----------------------------
-# WHY: 0b8bb74 (2026-12-16, upstream master) includes the Alt/Hyper modifier
-# fixes (b6225db, 49b3f03, cbd1403) so pwayl + EWM passes modifier bindings
-# without local EWM Lisp patches. Bumping it means re-checking that
-# tests/env/patches/ewm-*.patch still apply and build, then a green
-# ewm-real / ewm-real-pwayl run.
+# WHY: 94ef264 (2026-12-26, upstream master) tracks current upstream EWM
+# (incl. child-frame stacking, ewm-im rename, and minibuffer composition fixes).
+# tests/env/patches/ewm-headless.patch applies cleanly.
 EWM_GIT := https://github.com/ezemtsov/ewm.git
-EWM_COMMIT := 0b8bb747d7ce37638c4ca14df6a6a35a32faa0f4
+EWM_COMMIT := 94ef264de7ed6c2b3f2511da65de8be4dc5be741
 # WHY: the gate links the debug build of libewm_core.so (tests read
 # compositor/target/debug/); debug keeps Rust assertions on, which catches
 # protocol misuse by the browser early.

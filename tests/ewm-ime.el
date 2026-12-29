@@ -8,12 +8,18 @@
 (require 'seq)
 (require 'ecef)
 
+(defvar ewm-im--client-active)
 (defvar ewm-text-input--client-active)
 (declare-function ecef-module-stats "ecef-module" ())
 (declare-function ewm-headless-key "ext:ewm-core" (keycode pressed))
 (declare-function ewm-keyboard-capture-active-module "ext:ewm-core" ())
-(declare-function ewm-im-commit "ext:ewm-text-input" (text surface-id))
-(declare-function ewm-im-preedit "ext:ewm-text-input" (text surface-id))
+(declare-function ewm-im-commit "ext:ewm-im" (text surface-id))
+(declare-function ewm-im-preedit "ext:ewm-im" (text surface-id))
+
+(defun ecef-ewm-ime--client-active-p ()
+  "Return non-nil when EWM reports an active `text-input-v3' client."
+  (or (bound-and-true-p ewm-im--client-active)
+      (bound-and-true-p ewm-text-input--client-active)))
 
 (defvar ecef-ewm-ime--result nil)
 (defvar ecef-ewm-ime--fails 0)
@@ -115,7 +121,7 @@
           (ecef-insert-mode))
         (ecef-ewm-ime--eval-js buf "document.getElementById('q').focus(); 1")
         (let ((ti-active (ecef-ewm-ime--wait
-                          (lambda () (bound-and-true-p ewm-text-input--client-active))
+                          #'ecef-ewm-ime--client-active-p
                           4.0)))
           (ecef-ewm-ime--report "ewm-text-input-v3-active" (and ti-active t)
                                (format "ws=%s active=%S" ws ti-active))
@@ -265,7 +271,7 @@
                   (ecef-ewm-ime--pump 0.3)
                   (ecef-ewm-ime--eval-js buf "document.getElementById('q').focus(); 1")
                   (when (ecef-ewm-ime--wait
-                         (lambda () (bound-and-true-p ewm-text-input--client-active))
+                         #'ecef-ewm-ime--client-active-p
                          4.0)
                     (ewm-im-commit "框" sid)
                     (ecef-ewm-ime--pump 0.4)
@@ -284,7 +290,7 @@
                   (ecef-ewm-ime--pump 0.3)
                   (ecef-ewm-ime--eval-js buf "document.getElementById('q').focus(); 1")
                   (when (ecef-ewm-ime--wait
-                         (lambda () (bound-and-true-p ewm-text-input--client-active))
+                         #'ecef-ewm-ime--client-active-p
                          4.0)
                     (ewm-im-commit "复" sid)
                     (ecef-ewm-ime--pump 0.4)
@@ -363,7 +369,7 @@
                (ecef-ewm-ime--tap-chord 29 34)) ; C-g
               ((or (and (or (not (buffer-live-p buf))
                             (not (buffer-local-value 'ecef--insert buf)))
-                        (not (bound-and-true-p ewm-text-input--client-active)))
+                        (not (ecef-ewm-ime--client-active-p)))
                    (> (float-time) deadline))
                (unless sent-close
                  (setq sent-close t)

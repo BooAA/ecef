@@ -5540,7 +5540,8 @@ EWM frames are PGTK or native Wayland (`pwayl')."
 Used as `:before-while' advice on `ewm-layout--reading-key-p' so multi-key
 Emacs Quail input methods (which bind `overriding-terminal-local-map') do
 not trigger surface deactivation and abort `text-input-v3' composition."
-  (not (bound-and-true-p ewm-text-input--composing)))
+  (not (or (bound-and-true-p ewm-im--composing)
+           (bound-and-true-p ewm-text-input--composing))))
 
 (defun ecef--ewm-keep-existing-window (buffer)
   "Return non-nil when `ecef' BUFFER is already displayed in a visible window.

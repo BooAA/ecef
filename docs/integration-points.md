@@ -152,12 +152,12 @@ For the step-by-step pin-bump workflow and batch probing recipe, see [docs/agent
 <a id="cap-ime-wayland"></a>
 ### Support native Wayland input methods (`zwp_text_input_v3`) and EWM Quail composition guards (`cap-ime-wayland`)
 
-- **Why ecef needs it:** Under EWM, external CJK IME speaks native Wayland `zwp_text_input_v3`, while Emacs Quail (`ewm-text-input-provider` `'emacs`) needs a composition guard around `ewm-layout--reading-key-p` so link hints and prefix keys do not drop focus mid-composition.
+- **Why ecef needs it:** Under EWM, external CJK IME speaks native Wayland `zwp_text_input_v3`, while Emacs Quail (`ewm-im-provider` / legacy `ewm-text-input-provider` `'emacs`) needs a composition guard around `ewm-layout--reading-key-p` so link hints and prefix keys do not drop focus mid-composition.
 - **How ecef does it today:**
-  - **EWM:** `ewm-text-input-provider`, `ewm-text-input--composing`, advice on `ewm-layout--reading-key-p` (feature-detected via `fboundp`), and Wayland `zwp_text_input_v3`.
+  - **EWM:** `ewm-im-provider` / `ewm-im--composing` (with fallback for legacy `ewm-text-input-provider` / `ewm-text-input--composing`), advice on `ewm-layout--reading-key-p` (feature-detected via `fboundp`), and Wayland `zwp_text_input_v3`.
   - **PGTK note:** `pgtk-use-im-context-on-new-connection` defaults to `t` on PGTK Emacs, keeping `GtkIMContextWayland` active on Emacs frames mid-prefix; setting it to `nil` (or using `pwayl`) keeps external IME scoped to Wayland surfaces.
 - **Covered by (existing tests):** `ewm-ime-pwayl`, `ewm-ime`, `ewm-features-pwayl`.
-- **Where to look for new or better ways after upgrades:** EWM `lisp/ewm-text-input.el` and `lisp/ewm-layout.el` (especially upstream fixes to `ewm-layout--reading-key-p` and `update_text_input_focus`), plus Chromium `ui/ozone/platform/wayland/host/zwp_text_input_wrapper_v3.cc`.
+- **Where to look for new or better ways after upgrades:** EWM `lisp/ewm-im.el` (formerly `lisp/ewm-text-input.el`) and `lisp/ewm-layout.el` (especially upstream fixes to `ewm-layout--reading-key-p` and `update_text_input_focus`), plus Chromium `ui/ozone/platform/wayland/host/zwp_text_input_wrapper_v3.cc`.
 
 ---
 

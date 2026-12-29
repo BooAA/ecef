@@ -246,7 +246,7 @@ timeout 120 "$EWM_EMACSCLIENT" -s "$RUN_DIR/emacs/$SOCK" --eval \
 if command -v fcitx5 >/dev/null 2>&1 && [ -n "${ECEF_EWM_IME_HOME:-}" ]; then
   WD="$("$EWM_EMACSCLIENT" -s "$RUN_DIR/emacs/$SOCK" --eval '(getenv "WAYLAND_DISPLAY")' 2>/dev/null | tr -d '"')"
   if [ -n "$WD" ]; then
-    "$EWM_EMACSCLIENT" -s "$RUN_DIR/emacs/$SOCK" --eval "(setopt ewm-text-input-provider 'external)" >/dev/null 2>&1 || true
+    "$EWM_EMACSCLIENT" -s "$RUN_DIR/emacs/$SOCK" --eval "(if (boundp 'ewm-im-provider) (setopt ewm-im-provider 'external) (setopt ewm-text-input-provider 'external))" >/dev/null 2>&1 || true
     python3 "$TEST_DIR/test_isolation.py" clean-exec \
       --allow DBUS_SESSION_BUS_ADDRESS \
       --set ECEF_TEST_TAG="$TAG" \
