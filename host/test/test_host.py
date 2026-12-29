@@ -1711,7 +1711,7 @@ def run_tests(host_bin: str, display: str):
         # 9g. Notifications: permission + presentNotification -> ECEF_EVT_NOTIFICATION
         ev_idx = len(client.events)
         client.send(ECEF_CMD_EXEC_JS, 1, {
-            "code": "Notification.requestPermission().then(p => { if (p === 'granted') new Notification('Hi Emacs', {body: 'From ecef', tag: 't1'}); })",
+            "code": "Notification.requestPermission().then(p => { if (p === 'granted') window.__n = new Notification('Hi Emacs', {body: 'From ecef', tag: 't1'}); })",
             "world": 0,
         }, serial=0)
         ev_np = client.wait_event(
@@ -1726,6 +1726,11 @@ def run_tests(host_bin: str, display: str):
         )
         assert (ev_notif[1] & ECEF_FLAG_ESSENTIAL) != 0
         assert ev_notif[4].get("title") == "Hi Emacs" and ev_notif[4].get("body") == "From ecef" and ev_notif[4].get("tag") == "t1"
+        # WHY: Close the test notification explicitly so Chromium's
+        # NotificationPlatformBridgeLinux does not hold a 25 s default D-Bus
+        # timeout across CefShutdown under a scrubbed session environment.
+        client.send(ECEF_CMD_EXEC_JS, 1, {"code": "window.__n && window.__n.close(); 1", "world": 0}, serial=40)
+        client.wait_event(lambda e: e[0] == ECEF_EVT_JS_RESULT and e[3] == 40, timeout=5.0)
         print("[PASS] 9g. Notification permission + ECEF_EVT_NOTIFICATION ('Hi Emacs' / 'From ecef')")
 
         # 9h. HiDPI scale 1.5 and 2.0 (DPR + input coordinates)

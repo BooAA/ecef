@@ -376,6 +376,9 @@ class PrivateAudioRig:
 
         # WHY: Isolate daemon HOME/XDG/D-Bus completely so WirePlumber never
         # reads/writes real ~/.local/state or connects to the user's real bus.
+        # Also strip LD_PRELOAD and sanitizer runtime vars so system audio
+        # daemons (dbus-daemon, pipewire, wireplumber, pipewire-pulse) are never
+        # injected with libtsan/libasan during sanitizer runs.
         daemon_env = build_clean_env(
             overrides={
                 "HOME": str(self.root_dir / "home"),
@@ -392,6 +395,12 @@ class PrivateAudioRig:
                 "GNOME_ACCESSIBILITY": "0",
                 "PIPEWIRE_RUNTIME_DIR": str(self.run_dir),
                 "PIPEWIRE_REMOTE": "pipewire-0",
+                "LD_PRELOAD": None,
+                "ASAN_OPTIONS": None,
+                "UBSAN_OPTIONS": None,
+                "TSAN_OPTIONS": None,
+                "LSAN_OPTIONS": None,
+                "MSAN_OPTIONS": None,
             },
             inherit_private_audio=False,
         )
@@ -421,6 +430,12 @@ class PrivateAudioRig:
                     "PIPEWIRE_REMOTE": "pipewire-0",
                     "PULSE_SERVER": f"unix:{pulse_sock}",
                     "PULSE_RUNTIME_PATH": str(self.run_dir / "pulse"),
+                    "LD_PRELOAD": None,
+                    "ASAN_OPTIONS": None,
+                    "UBSAN_OPTIONS": None,
+                    "TSAN_OPTIONS": None,
+                    "LSAN_OPTIONS": None,
+                    "MSAN_OPTIONS": None,
                 },
                 inherit_private_audio=False,
             )
@@ -433,6 +448,29 @@ class PrivateAudioRig:
                 raise RuntimeError("private pipewire-pulse did not answer pactl info")
 
             if shutil.which("pactl"):
+                # WHY: pipewire-pulse can answer `pactl info` before wireplumber
+                # finishes publishing PipeWire's `default` metadata object; until
+                # that metadata exists, `pactl set-default-sink` fails with
+                # `Failure: Not supported`. Wait explicitly for `default` metadata
+                # readiness instead of racing wireplumber startup.
+                if shutil.which("pw-metadata"):
+                    while time.monotonic() < deadline:
+                        r = subprocess.run(
+                            ["pw-metadata", "-n", "default"],
+                            env=client_env,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE,
+                            text=True,
+                            timeout=5,
+                            check=False,
+                        )
+                        if r.returncode == 0 and 'Found "default" metadata' in r.stdout:
+                            break
+                        time.sleep(0.05)
+                    else:
+                        raise RuntimeError(
+                            "private wireplumber did not publish PipeWire 'default' metadata within timeout"
+                        )
                 self._pactl(
                     client_env,
                     ["load-module", "module-null-sink", f"sink_name={self.null_sink}",

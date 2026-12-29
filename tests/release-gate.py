@@ -1218,10 +1218,58 @@ def _run_san_build_and_test(san: str, tag: str, emacs: str, scratch_dir: Path,
         shutil.rmtree(bdir, ignore_errors=True)
 
 
+def _run_deferred_ceftests(func_out: dict, args: argparse.Namespace, scratch_dir: Path,
+                           displays: list[str], art_dir: Path | None = None) -> None:
+    """Run ceftests serialized after parallel soak/journeys finish and merge into func_out."""
+    ceftests_sh = PROJ_DIR / "scripts" / "run-ceftests.sh"
+    if not ceftests_sh.is_file():
+        return
+    cfg = profile_config(args.profile)
+    art_dir = art_dir or Path(args.releases_dir).resolve()
+    logs_dir = art_dir / "logs" / "functional"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    log_cef = logs_dir / "ceftests.log"
+    cef_out = scratch_dir / "functional-ceftests"
+    cef_disp = _pick_exclusive_display(displays)
+    cef_env = os.environ.copy()
+    cef_env["ECEF_TEST_DISPLAYS"] = " ".join(displays)
+    cef_env["ECEF_TEST_EMACS"] = args.emacs
+    cef_env["EMACS"] = args.emacs
+    cef_env.pop("ECEF_TEST_DISPLAY", None)
+    if cfg["full_suites"]:
+        cef_cmd = ["bash", str(ceftests_sh), "--display", cef_disp, "--out", str(cef_out)]
+        print(f"  [functional] ceftests (serialized Alloy non-OSR on exclusive {cef_disp})...", flush=True)
+    else:
+        cef_cmd = ["bash", str(ceftests_sh), "--dry-run", "--display", cef_disp, "--out", str(cef_out)]
+        print("  [functional] ceftests (serialized smoke --dry-run)...", flush=True)
+    rc_cef, dur_cef = run_cmd_logged(cef_cmd, log_cef, env=cef_env)
+    raw_skips = _collect_skips_from_dir(cef_out, "functional", default_suite="ceftests")
+    classified = classify_skips(raw_skips)
+    item: dict = {
+        "name": "ceftests", "status": "PASS" if rc_cef == 0 else "FAIL",
+        "rc": rc_cef, "attempts": 1, "live_net": False, "duration_s": dur_cef,
+        "display": cef_disp,
+        "log": str(log_cef.relative_to(art_dir)),
+    }
+    if classified:
+        item["skips"] = classified
+        unallow = [s for s in classified if not s["allowlisted"]]
+        if unallow:
+            item["status"] = "FAIL"
+            item["unallowlisted_skips"] = [f"{s['suite']}/{s['check']}" for s in unallow]
+        func_out.setdefault("skips", []).extend(classified)
+        func_out["unallowlisted_skips"] = [s for s in func_out["skips"] if not s.get("allowlisted")]
+    func_out.setdefault("items", []).append(item)
+    func_out["duration_s"] = round(float(func_out.get("duration_s", 0.0)) + dur_cef, 2)
+    if item["status"] != "PASS":
+        func_out["verdict"] = "FAIL"
+
+
 def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: Path,
                           displays: list[str], flakes: FlakeTracker,
                           art_dir: Path | None = None,
-                          reserved_displays: set[str] | None = None) -> dict:
+                          reserved_displays: set[str] | None = None,
+                          defer_ceftests: bool = False) -> dict:
     print("\n=== Phase: Functional & safety ===", flush=True)
     t0 = time.monotonic()
     art_dir = art_dir or rel_dir
@@ -1445,8 +1493,13 @@ def run_functional_safety(args: argparse.Namespace, rel_dir: Path, scratch_dir: 
         })
 
     # 5b. Selected ceftests (mapped to our patches & windowed non-OSR Alloy paths)
+    # WHY: When --parallel-phases runs soak concurrently with functional,
+    # ceftests' focus-sensitive windowed keyboard tests (e.g.
+    # KeyboardInputTest.ShortcutSuppressesCharacterWindowed1x) can flake under
+    # parallel GPU/CPU contention.  Caller sets defer_ceftests=True to run
+    # ceftests serialized after soak finishes.
     ceftests_sh = PROJ_DIR / "scripts" / "run-ceftests.sh"
-    if ceftests_sh.is_file() and (not impact_active or impact_steps.get("ceftests", False)):
+    if (not defer_ceftests) and ceftests_sh.is_file() and (not impact_active or impact_steps.get("ceftests", False)):
         log_cef = logs_dir / "ceftests.log"
         cef_out = scratch_dir / "functional-ceftests"
         cef_disp = _pick_exclusive_display(displays, reserved=res_disps)
@@ -4596,6 +4649,7 @@ def main() -> int:
                     out_other["functional"] = run_functional_safety(
                         args, rel_dir, scratch_dir, other_disps, flakes,
                         art_dir=art_dir, reserved_displays=set(soak_disps),
+                        defer_ceftests=True,
                     )
                 if "journeys" in phases_req:
                     out_other["journeys"] = run_journeys(
@@ -4613,6 +4667,13 @@ def main() -> int:
             finally:
                 dm_soak.stop_all()
                 dm_other.stop_all()
+
+            # WHY: Run ceftests serialized after parallel soak/journeys finish
+            # so focus-sensitive windowed keyboard tests have zero contention.
+            if "functional" in phases_out:
+                _run_deferred_ceftests(
+                    phases_out["functional"], args, scratch_dir, displays, art_dir=art_dir,
+                )
         else:
             if "functional" in phases_req:
                 phases_out["functional"] = run_functional_safety(args, rel_dir, scratch_dir, displays, flakes, art_dir=art_dir)
