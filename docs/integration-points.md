@@ -36,7 +36,7 @@ For the step-by-step pin-bump workflow and batch probing recipe, see [docs/agent
 - **Why ecef needs it:** Wayland does not allow one client to reparent another client's window. Under EWM, `ecef-host` creates native Wayland top-level windows with `app_id` `org.gnu.emacs.ecef`, and EWM's compositor maps each surface directly into the Emacs window displaying its paired `ewm-surface-mode` buffer.
 - **How ecef does it today:**
   - **`pwayl` / PGTK:** `pwayl` Emacs (`wayland-32` branch, `--with-pwayl --with-modules`) with Skia Ganesh (`libskia`), or PGTK Emacs (`--with-pgtk --with-modules`).
-  - **EWM:** `ewm-mode`, `ewm-surface-mode`, `ewm-surface-id`, `ewm-surface-app`, `ewm-surface-title`, private `ewm--place-surface-buffer` (feature-detected via `fboundp`), and Wayland `app_id` `org.gnu.emacs.ecef`.
+  - **EWM:** `ewm-mode`, `ewm-surface-mode`, `ewm-surface-id`, `ewm-surface-app`, `ewm-surface-title`, private `ewm--place-surface-buffer` (feature-detected via `fboundp`), Wayland `app_id` `org.gnu.emacs.ecef`, and EWM's `xdg_toplevel::State::Suspended` (`xdg_wm_base >= 6`) so hidden `ecef` views throttle via Chromium's `WaylandWindowOcclusion` without hiding `CefBrowserView` (avoiding blank tab-switch flashes; falls back to `CefBrowserView::SetVisible(bool)` on `xdg_wm_base < 6`).
   - **CEF Views:** `CefWindow`, `CefBrowserView`, `CefBrowserViewDelegate` (`host/view.cpp`: `WaylandWindowDelegate`).
 - **Covered by (existing tests):** `ewm-real-pwayl`, `ewm-features-pwayl`, `ewm-real`, `ewm-features`.
 - **Where to look for new or better ways after upgrades:** EWM `lisp/ewm.el` and `lisp/ewm-layout.el` (for public surface-pairing hooks that could replace advising `ewm--place-surface-buffer`), `pwayl`'s `wayland-32` git log, and CEF `include/views/`.

@@ -6,6 +6,17 @@ All notable changes to `ecef` are documented in this file.
 
 ---
 
+## [1.5.0] - Unreleased
+
+### Engine
+- Unchanged: CEF `160.1.0+g2ac1e63+chromium-160.0.8195.19` / Chromium `160.0.8195.19`, `patch_set 5c2fc8f0921381e8` (no patch files modified).
+
+### Bug Fixes
+- Eliminated the brief blank (`#f6f5f4`) flash when switching back to an `ecef` buffer (for example from `*scratch*` via `tab-bar-mode`) under EWM / Wayland. Previously, `View::setVisible(false)` hid the child `CefBrowserView` inside the still-mapped `CefWindow`, causing Chromium Views to commit an empty background buffer while hidden. `ecef-host` now enables Chromium's `WaylandWindowOcclusion` feature and probes `xdg_wm_base` version at startup: on `xdg_wm_base >= 6` compositors (which send `xdg_toplevel::State::Suspended`), `CefBrowserView` stays visible so the last rendered frame remains intact while hidden views still drop to `visibilityState = "hidden"`, `rAF = 0`, and idle throttling/freeze; on legacy Wayland compositors (`xdg_wm_base < 6`), `ecef-host` falls back to `CefBrowserView::SetVisible(bool)` (ADR-004).
+- Added compatibility for EWM's `ewm-text-input-*` to `ewm-im-*` symbol rename (`ewm-im--composing`, `ewm-im-provider`, `ewm-im--client-active`) while preserving fallback support for older EWM builds, and updated pinned test `pwayl` Emacs and EWM versions to upstream HEAD.
+
+---
+
 ## [1.4.0] - 2026-12-26
 
 ### Engine

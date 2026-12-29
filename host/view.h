@@ -539,7 +539,9 @@ private:
 
     bool pendingBlur_ = false;
     bool pendingHideAfterBlur_ = false;
+    bool pendingHideForceBrowserView_ = false;
     bool waylandNeedsWebContentsRefocus_ = false;
+    bool waylandBrowserViewHidden_ = false;
     bool awaitingFirstPaint_ = false;
     bool hasLoadedOnce_ = false;
     bool deferredHide_ = false;

@@ -36,6 +36,7 @@ public:
     const KeyMatcher &keyMatcher() const { return keyMatcher_; }
     bool debug() const { return debug_; }
     bool isWayland() const { return wayland_; }
+    bool supportsWaylandSuspended() const { return waylandSupportsSuspended_; }
     bool geolocationEnabled() const { return geolocationEnabled_; }
     bool isShuttingDown() const { return shuttingDown_; }
     size_t viewCount() const { return views_.size(); }
@@ -86,6 +87,7 @@ private:
     int ipcFd_ = -1;
     bool debug_ = false;
     bool wayland_ = false;
+    bool waylandSupportsSuspended_ = false;
     bool hwVideoDecode_ = false;
     bool hwAccel_ = true;
     bool pdfViewer_ = true;

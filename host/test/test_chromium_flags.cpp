@@ -59,7 +59,7 @@ int main()
         CHECK(hasSwitch(sw, "class", "org.gnu.emacs.ecef"));
         CHECK(hasSwitch(sw, "enable-wayland-ime"));
         CHECK(hasSwitch(sw, "enable-features",
-                        "CDPScreenshotNewSurface,AcceleratedVideoDecodeLinuxGL"));
+                        "CDPScreenshotNewSurface,WaylandWindowOcclusion,AcceleratedVideoDecodeLinuxGL"));
     }
     {
         char arg0[] = "ecef-host";

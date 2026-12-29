@@ -179,8 +179,11 @@ inline std::vector<std::pair<std::string, std::string>> defaultChromiumSwitches(
     std::string features;
     if (o.wayland) {
         // Use Viz CopyFromSurface directly on Wayland instead of blocking
-        // Page.captureScreenshot on wp_presentation feedback.
-        features = "CDPScreenshotNewSurface";
+        // Page.captureScreenshot on wp_presentation feedback, and map
+        // xdg_toplevel::suspended to native window occlusion so hidden EWM
+        // surfaces throttle without hiding CefBrowserView (avoiding blank
+        // background flashes on tab switch-back).
+        features = "CDPScreenshotNewSurface,WaylandWindowOcclusion";
     }
     if (o.hwVideoDecode) {
         if (!features.empty()) features += ',';

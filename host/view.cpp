@@ -587,6 +587,7 @@ void View::onWaylandActivationChanged(bool active)
         ++blurToken_;
         pendingBlur_ = false;
         pendingHideAfterBlur_ = false;
+        pendingHideForceBrowserView_ = false;
         focused_ = true;
         if (browserView_) {
             browserView_->RequestFocus();
@@ -862,28 +863,52 @@ void View::setVisible(bool visible)
         }
         if (!visible && pendingBlur_) {
             pendingHideAfterBlur_ = true;
+            pendingHideForceBrowserView_ = pendingHideForceBrowserView_ || wasHolding;
             return;
         }
         pendingHideAfterBlur_ = false;
-        // On Wayland/EWM, keep CefWindow (the xdg_toplevel surface) mapped so
-        // EWM preserves the paired buffer, and toggle the child CefBrowserView
-        // visibility so Views/WebView calls WebContents::WasHidden/WasShown
-        // natively (updating document.visibilityState + firing visibilitychange
-        // with zero OSR WasHidden DCHECKs).
-        if (browserView_) {
-            browserView_->SetVisible(visible);
-        }
+        pendingHideForceBrowserView_ = false;
+        // On Wayland/EWM (xdg_wm_base >= 6), keep CefWindow (the xdg_toplevel
+        // surface) AND its child CefBrowserView visible so Views never repaints
+        // the empty CefWindow background (#f6f5f4) over the surface's last
+        // committed wl_buffer when hidden (which would flash blank on tab
+        // switch-back).  The compositor sends xdg_toplevel::State::Suspended
+        // when the surface leaves the layout; with WaylandWindowOcclusion
+        // enabled, Chromium maps that to PlatformWindowOcclusionState::kOccluded
+        // (updating visibilityState, stopping rAF, and allowing
+        // MemoryPurgeInBackground) while keeping the last rendered page frame
+        // intact.  Two cases still hide CefBrowserView:
+        //   1. Legacy Wayland compositors (xdg_wm_base < 6) that cannot send
+        //      Suspended, so hidden views still throttle.
+        //   2. Hiding while a permission/hint focus hold was active (wasHolding):
+        //      CanDeactivate() suppressed the earlier compositor deactivation,
+        //      and Wayland has no client-initiated Deactivate(), so hiding
+        //      CefBrowserView is needed for RenderWidgetHostViewAura to fire
+        //      window.blur cleanly.
+        const bool useSuspended = host_->supportsWaylandSuspended();
         if (visible) {
-            if (cefWindow_) {
-                cefWindow_->Layout();
-            }
-            if (browser_) {
-                browser_->GetHost()->WasResized();
+            if (waylandBrowserViewHidden_) {
+                waylandBrowserViewHidden_ = false;
+                if (browserView_) {
+                    browserView_->SetVisible(true);
+                }
+                if (cefWindow_) {
+                    cefWindow_->Layout();
+                }
+                if (browser_) {
+                    browser_->GetHost()->WasResized();
+                }
             }
             resumeFromFreeze();
             refocusWaylandWebContentsIfNeeded();
         } else {
-            waylandNeedsWebContentsRefocus_ = true;
+            if (!useSuspended || wasHolding) {
+                if (browserView_) {
+                    browserView_->SetVisible(false);
+                }
+                waylandBrowserViewHidden_ = true;
+                waylandNeedsWebContentsRefocus_ = true;
+            }
             scheduleFreezeIfHidden();
         }
         return;
@@ -1129,10 +1154,15 @@ void View::finishPendingBlur(uint32_t token)
     }
     if (pendingHideAfterBlur_) {
         pendingHideAfterBlur_ = false;
+        const bool forceBrowserView = pendingHideForceBrowserView_;
+        pendingHideForceBrowserView_ = false;
         if (host_ && host_->isWayland()) {
             if (!visible_) {
-                if (browserView_) browserView_->SetVisible(false);
-                waylandNeedsWebContentsRefocus_ = true;
+                if (!host_->supportsWaylandSuspended() || forceBrowserView) {
+                    if (browserView_) browserView_->SetVisible(false);
+                    waylandBrowserViewHidden_ = true;
+                    waylandNeedsWebContentsRefocus_ = true;
+                }
                 scheduleFreezeIfHidden();
             }
         } else {

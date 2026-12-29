@@ -469,7 +469,54 @@ Optional VIDEO-URL and TLS-URL point to local hermetic video and TLS fixtures."
                     (funcall green-p rgb-away)
                     (funcall red-p rgb-back))
                (format "ws=%s before=%S away=%S back=%S"
-                       ws rgb-before rgb-away rgb-back)))))
+                       ws rgb-before rgb-away rgb-back)))
+
+            ;; 6d2. Tab-bar switch back from *scratch* must not flash blank (#f6f5f4)
+            ;; on the immediate compositor frame before host IPC/repaint completes.
+            (let ((orig-tb (bound-and-true-p tab-bar-mode))
+                  (flash-count 0)
+                  (samples nil))
+              (unwind-protect
+                  (progn
+                    (tab-bar-mode 1)
+                    (switch-to-buffer buf)
+                    (ecef-ewm-real--pump 0.3)
+                    (tab-new)
+                    (switch-to-buffer "*scratch*")
+                    (ecef-ewm-real--pump 0.4)
+                    (dotimes (iter 5)
+                      (tab-bar-select-tab 1)
+                      (when (fboundp 'ewm-layout--refresh)
+                        (funcall #'ewm-layout--refresh))
+                      (redisplay t)
+                      (let* ((ppm (expand-file-name
+                                   (format "tab-bar-immediate-%d.ppm" iter) out-dir))
+                             (_ (ignore-errors (ewm-headless-screenshot ppm)))
+                             (rgb (ecef-ewm-real--ppm-center-rgb ppm)))
+                        (push rgb samples)
+                        (unless (and (= (length rgb) 3)
+                                     (> (nth 0 rgb) 150)
+                                     (< (nth 1 rgb) 80)
+                                     (< (nth 2 rgb) 80))
+                          (cl-incf flash-count)))
+                      (ecef-ewm-real--pump 0.25)
+                      (tab-bar-select-tab 2)
+                      (when (fboundp 'ewm-layout--refresh)
+                        (funcall #'ewm-layout--refresh))
+                      (ecef-ewm-real--pump 0.35)))
+                (when (> (length (funcall #'tab-bar-tabs)) 1)
+                  (ignore-errors (tab-bar-select-tab 1))
+                  (ignore-errors (tab-bar-close-other-tabs)))
+                (unless orig-tb
+                  (tab-bar-mode -1))
+                (when (buffer-live-p buf)
+                  (switch-to-buffer buf))
+                (ecef-ewm-real--pump 0.2))
+              (ecef-ewm-real--report
+               "ewm-tab-bar-switch-no-flash"
+               (= flash-count 0)
+               (format "ws=%s flashes=%d/5 rgbs=%S"
+                       ws flash-count (nreverse samples))))))
 
         ;; 6e. Fast C-x b forward race after typing in insert mode + transient keymaps
         (when (fboundp 'ewm-headless-key)

@@ -51,13 +51,14 @@ Clicking at matching window-local `(x, y)` coordinates across two distinct X11 E
 
 Hidden Emacs browser buffers must stop painting and throttle background timers like Chrome, never pause playing media (audible audio, muted video, WebRTC, or active capture), and freeze silent idle buffers after ~5 minutes.
 
-**Decision:** Never call `CefBrowserHost::WasHidden()`. On X11, unmap `containerXid_` and set `_NET_WM_STATE_HIDDEN` on `browserXid_` (also tracking the outer Emacs frame's hidden/iconic state). On Wayland, call `CefBrowserView::SetVisible(bool)`. Schedule CDP `Page.setWebLifecycleState("frozen")` after 5 minutes (`freezeDelayMs_ = 300000`), gated by `View::canFreeze()`'s 10-condition guard.
+**Decision:** Never call `CefBrowserHost::WasHidden()`. On X11, unmap `containerXid_` and set `_NET_WM_STATE_HIDDEN` on `browserXid_` (also tracking the outer Emacs frame's hidden/iconic state). On Wayland (which `ecef` uses only under EWM; other Wayland sessions run Xwayland reparent mode), enable Chromium's `WaylandWindowOcclusion` feature and probe the compositor's advertised `xdg_wm_base` version in `WaylandClipboard::init()`: on `xdg_wm_base >= 6` compositors (EWM unconditionally sends `xdg_toplevel::State::Suspended` when a surface leaves the layout), keep `CefBrowserView` visible so Chromium maps `Suspended` to `PlatformWindowOcclusionState::kOccluded` (updating `document.visibilityState`, stopping `rAF`, and allowing `MemoryPurgeInBackground`, with Chromium's frame-callback occlusion fallback and `scheduleFreezeIfHidden()` as secondary backstops) while leaving the last rendered `wl_buffer` intact so switching back from another tab never flashes the empty `#f6f5f4` `CefWindow` background; on legacy Wayland compositors (`xdg_wm_base < 6`), fall back to `CefBrowserView::SetVisible(bool)` so hidden views still throttle. Schedule CDP `Page.setWebLifecycleState("frozen")` after 5 minutes (`freezeDelayMs_ = 300000`), gated by `View::canFreeze()`'s 10-condition guard.
 
 **Rejected alternatives:**
 - *`CefBrowserHost::WasHidden(true)`:* OSR-only in CEF; triggers DCHECKs and broken state transitions on windowed Alloy views.
+- *Unconditional `CefBrowserView::SetVisible(false)` on Wayland:* Hiding the child `CefBrowserView` inside a still-mapped `CefWindow` caused Views to repaint the empty `#f6f5f4` window background over the `wl_surface` buffer while hidden, producing a 2–3 frame (~40–50 ms) white flash on every `tab-bar-mode` switch back.
 - *Immediate freeze on hide:* Broke background audio/video playback, WebRTC calls, and short buffer-switch responsiveness.
 
-**Evidence:** `tests/hidden-resources.el` (`xfwm4`, `exwm`, EWM `pwayl` and PGTK), `tests/framehidden.el`, `tests/lifecycle.el`, `tests/webrtc.el`.
+**Evidence:** `tests/hidden-resources.el` (`xfwm4`, `exwm`, EWM `pwayl` and PGTK), `tests/ewm-real.el` (`ewm-tab-bar-switch-no-flash`), `host/test/test_wayland_wire.cpp`, `tests/framehidden.el`, `tests/lifecycle.el`, `tests/webrtc.el`.
 
 ---
 

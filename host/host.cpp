@@ -179,7 +179,14 @@ bool Host::start()
         ipc_->setX11Fd(x11_->connectionFd(), [this]() { onX11Readable(); });
     } else if (wayland_) {
         waylandClip_ = std::make_unique<WaylandClipboard>();
-        if (waylandClip_->init() && waylandClip_->fd() >= 0) {
+        const bool clipOk = waylandClip_->init();
+        // WHY: xdg_toplevel::state::suspended was added in xdg_wm_base v6.
+        // Record the compositor's advertised version even if data-control
+        // clipboard globals are absent so View::setVisible can skip hiding
+        // CefBrowserView on v6+ compositors (avoiding blank tab-switch flashes)
+        // while keeping the SetVisible(false) throttling fallback on older ones.
+        waylandSupportsSuspended_ = (waylandClip_->xdgWmBaseVersion() >= 6);
+        if (clipOk && waylandClip_->fd() >= 0) {
             ipc_->setX11Fd(waylandClip_->fd(), [this]() { onWaylandClipReadable(); });
         } else {
             waylandClip_.reset();

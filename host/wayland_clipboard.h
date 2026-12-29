@@ -19,6 +19,7 @@ public:
 
     bool init();
     int fd() const { return fd_; }
+    uint32_t xdgWmBaseVersion() const { return xdgWmBaseVersion_; }
     void setText(const std::string &text);
     // Returns false if the compositor disconnected or a fatal socket error
     // occurred (in which case fd_ is closed and must not be re-armed).
@@ -39,6 +40,7 @@ private:
     uint32_t seatVersion_ = 1;
     uint32_t mgrName_ = 0;
     uint32_t mgrVersion_ = 1;
+    uint32_t xdgWmBaseVersion_ = 0;
     std::string mgrInterface_;
     uint32_t seatId_ = 0;
     uint32_t mgrId_ = 0;

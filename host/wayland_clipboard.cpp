@@ -311,6 +311,8 @@ void WaylandClipboard::handleEvent(uint32_t objId, uint16_t opcode, const uint8_
                 mgrName_ = name;
                 mgrVersion_ = ver;
                 mgrInterface_ = iface;
+            } else if (iface == "xdg_wm_base" && ver > xdgWmBaseVersion_) {
+                xdgWmBaseVersion_ = ver;
             }
         }
         return;
