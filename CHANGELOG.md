@@ -6,6 +6,16 @@ All notable changes to `ecef` are documented in this file.
 
 ---
 
+## [1.6.0] - 2026-12-30
+
+### Engine
+- CEF `160.1.0+g2ac1e63+chromium-160.0.8195.19` / Chromium `160.0.8195.19`, `patch_set 3dfe8d553cf810a3` (added `scripts/patches/chromium-skip-empty-video-frame-on-page-hide.patch`).
+
+### Bug Fixes
+- Eliminated the 1–2 frame blank video-rectangle flash when switching back to a tab playing HTML5 `<video>` (such as YouTube) after >500 ms hidden under EWM / Wayland. Previously, `WaylandWindowOcclusion` mapped `xdg_toplevel::State::Suspended` to `VideoFrameSubmitter::SetIsPageVisible(false)` while `ui::Compositor` stayed visible, so `VideoFrameSubmitter::SubmitEmptyFrame()` fired 500 ms after hiding and overwrote the video rectangle in the suspended `wl_buffer` with the page/container background (`5/20 -> 0/20` on a local barcoded `<video>` page, `10/21 -> 0/10` on YouTube; static pages stay `0/20`). Added `chromium-skip-empty-video-frame-on-page-hide.patch` gating `SubmitEmptyFrame()` for in-viewport occluded videos behind `SubmitEmptyVideoFrameWhenPageHidden` (disabled on Wayland in `host/chromium_flags.h`), while keeping offscreen-video eviction, `SetNeedsBeginFrame(false)`, and `WebMediaPlayerImpl` background throttling intact (ADR-004).
+
+---
+
 ## [1.5.0] - 2026-12-29
 
 ### Engine

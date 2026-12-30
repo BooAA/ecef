@@ -54,7 +54,8 @@ int main()
         CHECK(!hasSwitch(sw, "disable-accelerated-video-decode"));
         CHECK(hasSwitch(sw, "disable-features",
                         "SuppressFullscreenFromUnfocusedView,"
-                        "MediaRouter,OptimizationHints,Translate,EnableOopPrintDrivers"));
+                        "MediaRouter,OptimizationHints,Translate,EnableOopPrintDrivers,"
+                        "SubmitEmptyVideoFrameWhenPageHidden"));
         CHECK(hasSwitch(sw, "ozone-platform", "wayland"));
         CHECK(hasSwitch(sw, "class", "org.gnu.emacs.ecef"));
         CHECK(hasSwitch(sw, "enable-wayland-ime"));

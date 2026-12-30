@@ -1,0 +1,103 @@
+# ecef Chromium engine patch: chromium-skip-empty-video-frame-on-page-hide.patch
+#
+# Problem:
+#   On Wayland compositors with xdg_toplevel::State::Suspended (such as EWM)
+#   and Chromium's WaylandWindowOcclusion enabled, switching away from a tab
+#   playing HTML5 <video> (e.g. YouTube) for >= 0.5 s and switching back causes
+#   the video rectangle to flash blank (showing the page/container CSS
+#   background while surrounding DOM stays intact) for 1-2 frames (~16-50 ms).
+#   Measured in 60 Hz compositor capture: 5/20 switches on a local hermetic
+#   barcoded <video> page and 10/21 (~48%) on YouTube.
+#
+# Root cause:
+#   WaylandWindowOcclusion maps xdg_toplevel::State::Suspended to
+#   PlatformWindowOcclusionState::kOccluded -> WebContents Visibility::OCCLUDED
+#   -> VideoFrameSubmitter::SetIsPageVisible(false), while ui::Compositor stays
+#   visible (NativeOcclusionAffectsVisibility() is Windows-only). Exactly 500 ms
+#   later, VideoFrameSubmitter::UpdateSubmissionState()'s empty_frame_timer_
+#   fires SubmitEmptyFrame() with viz::BeginFrameAck::CreateManualAckWithDamage().
+#   Because ui::Compositor is still visible, Viz aggregates that empty video
+#   frame and WaylandFrameManager commits a new wl_buffer with
+#   damage(<video rect>) onto the suspended wl_surface, overwriting the video
+#   rectangle with the container background. On switch-back, the compositor
+#   immediately displays that poisoned wl_buffer until Chromium's un-suspend
+#   repaint arrives.
+#
+# Why non-patch alternatives fail:
+#   1. No upstream Chromium flag gates VideoFrameSubmitter::SubmitEmptyFrame()
+#      (kClearVideoFrameResourcesInBackground only gates ClearFrameResources
+#      5 s later).
+#   2. Disabling WaylandWindowOcclusion eliminates the flash (0/5 on YouTube)
+#      but breaks document.visibilityState = 'hidden', rAF stopping, and
+#      background throttling for hidden tabs.
+#   3. No CEF host API can suppress VideoFrameSubmitter::SubmitEmptyFrame() or
+#      pause ui::Compositor without hiding CefBrowserView (which repaints the
+#      #f6f5f4 CefWindow background, causing a 19/20 full-window blank flash).
+#   4. Deferring wl_surface commits or toggling ui::Compositor::SetVisible(false)
+#      while suspended still allows SubmitEmptyFrame() to replace Viz's video
+#      surface with an empty frame at +500 ms; on un-suspend, the browser
+#      process wakes Viz synchronously before the renderer's async
+#      SubmitSingleFrame() IPC arrives, leaving an un-suspend blank-frame race.
+#
+# Fix:
+#   Gate VideoFrameSubmitter::SubmitEmptyFrameIfNeeded() behind a new
+#   BASE_FEATURE(kSubmitEmptyVideoFrameWhenPageHidden, FEATURE_ENABLED_BY_DEFAULT)
+#   only for the in-viewport occluded case (!is_page_visible_ &&
+#   is_surface_visible_). ecef disables this feature on Wayland in
+#   host/chromium_flags.h. Offscreen scrolled videos (!is_surface_visible_)
+#   continue to evict as before; SetNeedsBeginFrame(false) and
+#   WebMediaPlayerImpl background pause / 10 s track-disable still run (~0%
+#   hidden decode/compositing CPU); retained GPU memory is bounded to at most
+#   the 1 last displayed VideoFrame per in-viewport <video> while occluded.
+#
+# Chrome comparison:
+#   Google Chrome 159 on the same EWM compositor shows 0/20 flashes on the
+#   local barcoded <video> page and 0/5 on YouTube (Chrome 159 does not yet
+#   enable WaylandWindowOcclusion); internal Chrome tab switches detach hidden
+#   tabs from the active ui::Compositor and show 0/4 flashes on YouTube.
+#   Upstream Chromium 160 enables WaylandWindowOcclusion by default.
+#
+# Realistic user impact:
+#   High on Wayland/EWM: visible blank video box flash on ~50% of tab switches
+#   back to any playing YouTube or HTML5 video tab after >= 0.5 s away.
+#
+# Upstream status:
+#   Unfixed in Chromium 160.0.8195.19; not yet upstreamed. Scoped to
+#   third_party/blink/renderer/platform/graphics/video_frame_submitter.cc.
+#
+# Drop condition:
+#   Drop once upstream Chromium avoids overwriting a suspended/occluded
+#   Wayland surface's video quad with an empty frame (or exposes a built-in
+#   flag/mechanism to keep the last video frame until un-occluded).
+#
+# Target repository: chromium/src (Chromium 160.0.8195.19)
+diff --git a/third_party/blink/renderer/platform/graphics/video_frame_submitter.cc b/third_party/blink/renderer/platform/graphics/video_frame_submitter.cc
+index 1111111111..2222222222 100644
+--- a/third_party/blink/renderer/platform/graphics/video_frame_submitter.cc
++++ b/third_party/blink/renderer/platform/graphics/video_frame_submitter.cc
+@@ -57,6 +57,13 @@ BASE_FEATURE(kUseVideoFrameSinkBundle, base::FEATURE_ENABLED_BY_DEFAULT);
+ BASE_FEATURE(kClearVideoFrameResourcesInBackground,
+              base::FEATURE_ENABLED_BY_DEFAULT);
+ 
++// When disabled, skip submitting an empty CompositorFrame when only the page
++// is hidden/occluded while the video surface itself remains in-viewport
++// (preserving the last video frame on Wayland xdg_toplevel::suspended surfaces
++// so switching back does not flash a blank video rectangle).
++BASE_FEATURE(kSubmitEmptyVideoFrameWhenPageHidden,
++             base::FEATURE_ENABLED_BY_DEFAULT);
++
+ // Builds a cc::FrameInfo representing a video frame, which is considered
+ // Compositor-only.
+ cc::FrameInfo CreateFrameInfo(cc::FrameInfo::FrameFinalState final_state) {
+@@ -769,6 +776,11 @@ void VideoFrameSubmitter::SubmitEmptyFrameIfNeeded() {
+   if (frame_size_.IsEmpty())
+     return;
+ 
++  if (!is_page_visible_ && is_surface_visible_ &&
++      !base::FeatureList::IsEnabled(kSubmitEmptyVideoFrameWhenPageHidden)) {
++    return;
++  }
++
+   SubmitEmptyFrame();
+ }
+ 

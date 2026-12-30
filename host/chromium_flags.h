@@ -184,6 +184,10 @@ inline std::vector<std::pair<std::string, std::string>> defaultChromiumSwitches(
         // surfaces throttle without hiding CefBrowserView (avoiding blank
         // background flashes on tab switch-back).
         features = "CDPScreenshotNewSurface,WaylandWindowOcclusion";
+        // Keep the last in-viewport video frame on occluded Wayland surfaces
+        // instead of letting VideoFrameSubmitter::SubmitEmptyFrame() overwrite
+        // the suspended wl_buffer with a blank video box at +500 ms.
+        disableFeatures += ",SubmitEmptyVideoFrameWhenPageHidden";
     }
     if (o.hwVideoDecode) {
         if (!features.empty()) features += ',';

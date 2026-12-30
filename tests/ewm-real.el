@@ -845,7 +845,62 @@ Optional VIDEO-URL and TLS-URL point to local hermetic video and TLS fixtures."
                     (setq vrgb (ecef-ewm-real--ppm-center-rgb vppm))
                     (when (or (equal vrgb '(255 255 255)) (equal vrgb '(0 0 0)))
                       (setq vrgb (ecef-ewm-real--ppm-pixel-rgb vppm 0.25 0.25)))))
-                (setq t2 (ecef-ewm-real--eval-js vbuf "document.getElementById('v').currentTime")))
+                (setq t2 (ecef-ewm-real--eval-js vbuf "document.getElementById('v').currentTime"))
+                ;; 7d2. Video tab-bar switch-back after >500ms hidden must not flash
+                ;; the container background (VideoFrameSubmitter::SubmitEmptyFrame).
+                (when (fboundp 'ewm-headless-screenshot)
+                  (ignore-errors
+                    (ecef-ewm-real--eval-js
+                     vbuf
+                     "document.body.style.background='#701070';var v=document.getElementById('v');if(v)v.style.background='#701070';"))
+                  (let ((orig-tb (bound-and-true-p tab-bar-mode))
+                        (vflashes 0)
+                        (vsamples nil))
+                    (unwind-protect
+                        (progn
+                          (tab-bar-mode 1)
+                          (switch-to-buffer vbuf)
+                          (ecef-ewm-real--pump 0.3)
+                          (tab-new)
+                          (switch-to-buffer "*scratch*")
+                          (when (fboundp 'ewm-layout--refresh)
+                            (funcall #'ewm-layout--refresh))
+                          (ecef-ewm-real--pump 0.85)
+                          (dotimes (iter 5)
+                            (tab-bar-select-tab 1)
+                            (when (fboundp 'ewm-layout--refresh)
+                              (funcall #'ewm-layout--refresh))
+                            (redisplay t)
+                            (let* ((ppm (expand-file-name
+                                         (format "tab-bar-video-immediate-%d.ppm" iter) out-dir))
+                                   (_ (ignore-errors (ewm-headless-screenshot ppm)))
+                                   (rgb (ecef-ewm-real--ppm-pixel-rgb ppm 0.25 0.25)))
+                              (push rgb vsamples)
+                              (when (or (not (= (length rgb) 3))
+                                        ;; Purple container background (#701070) or blank CefWindow (#f6f5f4)
+                                        (and (> (nth 0 rgb) 75) (< (nth 0 rgb) 155)
+                                             (< (nth 1 rgb) 45)
+                                             (> (nth 2 rgb) 75) (< (nth 2 rgb) 155))
+                                        (and (> (nth 0 rgb) 235) (> (nth 1 rgb) 235) (> (nth 2 rgb) 235)))
+                                (cl-incf vflashes)))
+                            (ecef-ewm-real--pump 0.25)
+                            (tab-bar-select-tab 2)
+                            (when (fboundp 'ewm-layout--refresh)
+                              (funcall #'ewm-layout--refresh))
+                            (ecef-ewm-real--pump 0.85)))
+                      (when (> (length (funcall #'tab-bar-tabs)) 1)
+                        (ignore-errors (tab-bar-select-tab 1))
+                        (ignore-errors (tab-bar-close-other-tabs)))
+                      (unless orig-tb
+                        (tab-bar-mode -1))
+                      (when (buffer-live-p vbuf)
+                        (switch-to-buffer vbuf))
+                      (ecef-ewm-real--pump 0.2))
+                    (ecef-ewm-real--report
+                     "ewm-tab-bar-video-switch-no-flash"
+                     (= vflashes 0)
+                     (format "ws=%s flashes=%d/5 rgbs=%S"
+                             ws vflashes (nreverse vsamples))))))
               (with-current-buffer vbuf
                 (ecef-close)))
             (let ((not-black-white
