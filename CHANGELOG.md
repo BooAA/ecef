@@ -13,6 +13,7 @@ All notable changes to `ecef` are documented in this file.
 
 ### Bug Fixes
 - Eliminated the 1–2 frame blank video-rectangle flash when switching back to a tab playing HTML5 `<video>` (such as YouTube) after >500 ms hidden under EWM / Wayland. Previously, `WaylandWindowOcclusion` mapped `xdg_toplevel::State::Suspended` to `VideoFrameSubmitter::SetIsPageVisible(false)` while `ui::Compositor` stayed visible, so `VideoFrameSubmitter::SubmitEmptyFrame()` fired 500 ms after hiding and overwrote the video rectangle in the suspended `wl_buffer` with the page/container background (`5/20 -> 0/20` on a local barcoded `<video>` page, `10/21 -> 0/10` on YouTube; static pages stay `0/20`). Added `chromium-skip-empty-video-frame-on-page-hide.patch` gating `SubmitEmptyFrame()` for in-viewport occluded videos behind `SubmitEmptyVideoFrameWhenPageHidden` (disabled on Wayland in `host/chromium_flags.h`), while keeping offscreen-video eviction, `SetNeedsBeginFrame(false)`, and `WebMediaPlayerImpl` background throttling intact (ADR-004).
+- Avoided a redundant CDP `Page.setWebLifecycleState("active")` call on Wayland `xdg_toplevel::suspended` resume in `View::resumeFromFreeze()`, which hit `DCHECK_NE(Visibility::VISIBLE, GetVisibility())` in `WebContentsImpl::SetPageFrozen()` under DCHECK CEF builds because un-suspending already transitions `WebContents` to `Visibility::VISIBLE` and unfreezes the page automatically.
 
 ---
 

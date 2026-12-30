@@ -2205,9 +2205,17 @@ void View::resumeFromFreeze()
     if (destroying_ || closed_ || !browser_) return;
     if (frozen_) {
         frozen_ = false;
-        auto p = CefDictionaryValue::Create();
-        p->SetString("state", "active");
-        sendDevTools("Page.setWebLifecycleState", p, nullptr);
+        // On Wayland/EWM with xdg_toplevel::suspended (WaylandWindowOcclusion),
+        // un-suspending transitions WebContents to Visibility::VISIBLE and
+        // unfreezes the renderer automatically before ECEF_CMD_SET_VISIBLE
+        // arrives; sending CDP Page.setWebLifecycleState("active") once
+        // VISIBLE hits DCHECK_NE(Visibility::VISIBLE, GetVisibility()) in
+        // WebContentsImpl::SetPageFrozen().
+        if (!(host_ && host_->isWayland() && host_->supportsWaylandSuspended())) {
+            auto p = CefDictionaryValue::Create();
+            p->SetString("state", "active");
+            sendDevTools("Page.setWebLifecycleState", p, nullptr);
+        }
     }
     flushPendingWindowTitle();
     scheduleHeartbeat();
