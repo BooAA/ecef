@@ -70,17 +70,28 @@ window.__vp = { frames: 0, w: 0, h: 0, t: 0, err: null };
 v.addEventListener('error', () => {
   window.__vp.err = v.error ? v.error.code : 'unknown';
 });
+let loadGen = 0;
+let loadedGen = 0;
 function onFrame() {
-  window.__vp.frames++;
-  window.__vp.w = v.videoWidth;
-  window.__vp.h = v.videoHeight;
-  window.__vp.t = v.currentTime;
+  // WHY: ignore frames still firing from a previous clip or seek while
+  // __loadClip is reloading v.src, so waiters never resolve on stale frames
+  // mid-reload.
+  if (loadedGen === loadGen && loadGen > 0) {
+    window.__vp.frames++;
+    window.__vp.w = v.videoWidth;
+    window.__vp.h = v.videoHeight;
+    window.__vp.t = v.currentTime;
+  }
   v.requestVideoFrameCallback(onFrame);
 }
 v.requestVideoFrameCallback(onFrame);
 
 window.__loadClip = function(src, mime, w, h, fps) {
+  const gen = ++loadGen;
   window.__vp = { frames: 0, w: 0, h: 0, t: 0, err: null, powerEfficient: null };
+  v.addEventListener('loadeddata', () => {
+    if (loadGen === gen) loadedGen = gen;
+  }, { once: true });
   if (mime && navigator.mediaCapabilities) {
     navigator.mediaCapabilities.decodingInfo({
       type: 'file',
