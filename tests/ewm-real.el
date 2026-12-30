@@ -900,7 +900,69 @@ Optional VIDEO-URL and TLS-URL point to local hermetic video and TLS fixtures."
                      "ewm-tab-bar-video-switch-no-flash"
                      (= vflashes 0)
                      (format "ws=%s flashes=%d/5 rgbs=%S"
-                             ws vflashes (nreverse vsamples))))))
+                             ws vflashes (nreverse vsamples))))
+                  ;; 7d3. EWM workspace switch (ewm-frame-select / focus-nth-frame)
+                  ;; back to a playing video after >500ms hidden must not flash blank,
+                  ;; and hidden workspace must reach visibilityState="hidden".
+                  (when (fboundp 'ewm-action-module)
+                    (let ((f1 (selected-frame))
+                          (f2 nil)
+                          (orig-anim (and (boundp 'ewm-animations-enabled)
+                                          ewm-animations-enabled))
+                          (ws-hid-vis nil)
+                          (wflashes 0)
+                          (wsamples nil))
+                      (unwind-protect
+                          (progn
+                            (when (boundp 'ewm-animations-enabled)
+                              (setq ewm-animations-enabled nil)
+                              (when (fboundp 'ewm--send-config)
+                                (funcall #'ewm--send-config)))
+                            (setq f2 (make-frame))
+                            (select-frame f2)
+                            (switch-to-buffer "*scratch*")
+                            (when (fboundp 'ewm-layout--refresh)
+                              (funcall #'ewm-layout--refresh))
+                            (ecef-ewm-real--pump 0.3)
+                            (funcall #'ewm-action-module '(focus-nth-frame :n 2))
+                            (ecef-ewm-real--pump 0.85)
+                            (setq ws-hid-vis
+                                  (ecef-ewm-real--eval-js vbuf "document.visibilityState"))
+                            (dotimes (iter 5)
+                              (funcall #'ewm-action-module '(focus-nth-frame :n 1))
+                              (ecef-ewm-real--pump 0.03)
+                              (redisplay t)
+                              (let* ((ppm (expand-file-name
+                                           (format "ws-video-immediate-%d.ppm" iter) out-dir))
+                                     (_ (ignore-errors (ewm-headless-screenshot ppm)))
+                                     (rgb (ecef-ewm-real--ppm-pixel-rgb ppm 0.25 0.25)))
+                                (push rgb wsamples)
+                                (when (or (not (= (length rgb) 3))
+                                          (and (> (nth 0 rgb) 75) (< (nth 0 rgb) 155)
+                                               (< (nth 1 rgb) 45)
+                                               (> (nth 2 rgb) 75) (< (nth 2 rgb) 155))
+                                          (and (> (nth 0 rgb) 235) (> (nth 1 rgb) 235) (> (nth 2 rgb) 235)))
+                                  (cl-incf wflashes)))
+                              (ecef-ewm-real--pump 0.25)
+                              (funcall #'ewm-action-module '(focus-nth-frame :n 2))
+                              (ecef-ewm-real--pump 0.85)))
+                        (when (boundp 'ewm-animations-enabled)
+                          (setq ewm-animations-enabled orig-anim)
+                          (when (fboundp 'ewm--send-config)
+                            (funcall #'ewm--send-config)))
+                        (when (frame-live-p f1)
+                          (ignore-errors (funcall #'ewm-action-module '(focus-nth-frame :n 1)))
+                          (select-frame f1))
+                        (when (frame-live-p f2)
+                          (ignore-errors (delete-frame f2)))
+                        (when (buffer-live-p vbuf)
+                          (switch-to-buffer vbuf))
+                        (ecef-ewm-real--pump 0.2))
+                      (ecef-ewm-real--report
+                       "ewm-workspace-switch-no-flash"
+                       (and (= wflashes 0) (equal ws-hid-vis "hidden"))
+                       (format "ws=%s hid_vis=%S flashes=%d/5 rgbs=%S"
+                               ws ws-hid-vis wflashes (nreverse wsamples)))))))
               (with-current-buffer vbuf
                 (ecef-close)))
             (let ((not-black-white
