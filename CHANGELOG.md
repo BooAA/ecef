@@ -6,14 +6,22 @@ All notable changes to `ecef` are documented in this file.
 
 ---
 
-## [Unreleased]
+## [1.7.0] - 2027-01-01
+
+A cleanup release: no engine or protocol changes. User-visible changes are limited to the default bug-report directory and fixing a first-prompt focus race under EWM on a fresh profile; the rest tidies the build, test, and remote-build tooling.
+
+### Engine
+- Unchanged: CEF `160.1.0+g2ac1e63+chromium-160.0.8195.19` / Chromium `160.0.8195.19`, `patch_set 3dfe8d553cf810a3` (no patch files modified).
 
 ### Changes
 - `ecef-bug-report-directory` now defaults to `${XDG_STATE_HOME:-~/.local/state}/ecef/bug-reports/` (next to `ecef-host-log-file`) instead of `~/ecef-bug-reports/`, so reports no longer create a directory in the home folder. Set the option to keep the old location.
 - The from-source CEF build directory (`CEF_WORK`, used by `make cef`, `make cef-args`, and `scripts/build-cef.sh`) now defaults to `${XDG_CACHE_HOME:-~/.cache}/ecef/cef-build/` instead of `~/cef-build/`. An existing checkout is not moved; to keep using it, pass `CEF_WORK=~/cef-build` (moving a Chromium tree forces a full rebuild).
 - `make remote-check` (`scripts/remote-shard.py`) now runs each remote task detached (in a `tmux` session, or via `setsid` without tmux) with its log and exit status in `<remote-dir>/jobs/`, and polls it, so a dropped ssh connection no longer kills a long build or fuzz task.
+- `make remote-check` keeps its remote work directory in `~/.cache/ecef/remote-work` (was `~/ecef-remote-work`; set `ECEF_REMOTE_WORKDIR` to change it), deletes stale git-ignored files there, and refuses tasks that compile against CEF (`ctest`, sanitizer builds, `dist`) unless `--cef-root` names a CEF binary distribution on the build hosts, instead of starting a Chromium checkout.
 
 ### Bug Fixes
+- Under EWM, opening the URL/search prompt (`ecef-open`) in a fresh profile with an empty `ecef-url-history` could lose keyboard focus back to the browser surface if a late compositor focus event arrived, sending typed keys to the page instead of the minibuffer. `ecef--read-url` now wraps candidates in `completion-table-dynamic` so `minibuffer-completion-table` is always non-nil and EWM pins the prompt.
+- Test and benchmark scripts now default to the pinned test Emacs (`make test-emacs`) instead of the first `emacs` on `PATH`, so running one on its own (e.g. `make bench`, `make wpt-smoke`) no longer uses the developer's own Emacs.
 - `make deps` now installs `libxcb-xinput-dev`, and the build's dependency check looks for `xcb/xinput.h`; before, a fresh host failed halfway through compiling `host/xcb_filter.cpp`.
 
 ---

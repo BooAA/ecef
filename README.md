@@ -39,17 +39,17 @@ Install the Lisp package, for example with `use-package` (Emacs installs the lat
   (browse-url-browser-function #'ecef-browse-url))
 ```
 
-or with `C-u M-x package-vc-install RET https://github.com/BooAA/ecef RET` (the prefix argument selects the latest release). To pin a specific release, add `:rev "v1.6.0"`. Each release records the checksum of its native code; development revisions between releases have no native bundle to download.
+or with `C-u M-x package-vc-install RET https://github.com/BooAA/ecef RET` (the prefix argument selects the latest release). To pin a specific release, add `:rev "v1.7.0"`. Each release records the checksum of its native code; development revisions between releases have no native bundle to download.
 
-Then type `M-x ecef`. The first time, Emacs asks whether to download the **native bundle** for this version (the browser engine and its helpers, about 180 MB) and shows its size. The download runs in the background; when it finishes, `ecef` verifies it, installs it inside the package directory and opens your page. After a package update, the next `M-x ecef` offers the bundle for the new version the same way. Offline machines can install a copied `ecef-native-v1.6.0-linux-x86_64.tar.gz` with `M-x ecef-install-native-from-file`; `M-x ecef-native-info` shows what is installed and where. `package-vc` installs include `scripts/check-runtime.sh`: run it in the package directory to list any missing system libraries. The prebuilt binaries are built against Debian 13 (`glibc` 2.38), which runs on Debian 13+, Ubuntu 24.04+, and current Fedora/Arch releases; older distributions such as Debian 12 or Ubuntu 22.04 must build from source.
+Then type `M-x ecef`. The first time, Emacs asks whether to download the **native bundle** for this version (the browser engine and its helpers, about 180 MB) and shows its size. The download runs in the background; when it finishes, `ecef` verifies it, installs it inside the package directory and opens your page. After a package update, the next `M-x ecef` offers the bundle for the new version the same way. Offline machines can install a copied `ecef-native-v1.7.0-linux-x86_64.tar.gz` with `M-x ecef-install-native-from-file`; `M-x ecef-native-info` shows what is installed and where. `package-vc` installs include `scripts/check-runtime.sh`: run it in the package directory to list any missing system libraries. The prebuilt binaries are built against Debian 13 (`glibc` 2.38), which runs on Debian 13+, Ubuntu 24.04+, and current Fedora/Arch releases; older distributions such as Debian 12 or Ubuntu 22.04 must build from source.
 
 ### All-in-one release tarball
 
 Download the Linux `x86_64` release archive from the project's Releases page. It contains the Lisp package, the native bundle and the source tree, and is built against Debian 13 (`glibc` 2.38), which runs on Debian 13+, Ubuntu 24.04+, and current Fedora/Arch releases; older distributions such as Debian 12 or Ubuntu 22.04 have an older `glibc` and must build from source.
 
 ```sh
-tar -xf ecef-v1.6.0-linux-x86_64.tar.gz
-cd ecef-v1.6.0-linux-x86_64
+tar -xf ecef-v1.7.0-linux-x86_64.tar.gz
+cd ecef-v1.7.0-linux-x86_64
 make check
 ```
 
@@ -58,7 +58,7 @@ make check
 Add `lisp/` to your Emacs init file:
 
 ```elisp
-(add-to-list 'load-path "/path/to/ecef-v1.6.0-linux-x86_64/lisp")
+(add-to-list 'load-path "/path/to/ecef-v1.7.0-linux-x86_64/lisp")
 (require 'ecef)
 (setq browse-url-browser-function #'ecef-browse-url)
 ```
@@ -67,7 +67,7 @@ Or with `use-package`:
 
 ```elisp
 (use-package ecef
-  :load-path "/path/to/ecef-v1.6.0-linux-x86_64/lisp"
+  :load-path "/path/to/ecef-v1.7.0-linux-x86_64/lisp"
   :commands (ecef ecef-browse-url)
   :custom
   (browse-url-browser-function #'ecef-browse-url))

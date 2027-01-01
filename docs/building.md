@@ -38,7 +38,7 @@ At configure time, `CMakeLists.txt` checks `${CEF_ROOT}/../BUILD-MANIFEST` again
 To reproduce any tagged release from source:
 
 ```sh
-git checkout v1.6.0
+git checkout v1.7.0
 make deps    # Debian/Ubuntu build packages (uses sudo)
 make         # fetches/patches/builds the exact pinned CEF, then builds ecef
 ```
