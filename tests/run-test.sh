@@ -7,7 +7,7 @@
 # Env knobs:
 #   ECEF_TEST_TIMEOUT=120       hard timeout in seconds (Emacs is killed after that)
 #   ECEF_TEST_DISPLAY=:150      X display (must be in allowed ranges; NEVER :0, :20, or $DISPLAY)
-#   ECEF_TEST_EMACS=path        Emacs binary (default: ~/Src/emacs-browser/build-notk/src/emacs)
+#   ECEF_TEST_EMACS=path        Emacs binary (default: build-notk/src/emacs next to the checkout)
 #   ECEF_TEST_OUT_DIR=path      output directory (default: /tmp/ecef-test-<pid>)
 #   ECEF_TEST_REPEAT=N          run the test N times in a row (default 1)
 #   ECEF_TEST_PRELOAD=path      LD_PRELOAD for Emacs (e.g. libasan.so / libtsan.so)
