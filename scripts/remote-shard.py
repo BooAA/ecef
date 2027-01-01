@@ -102,6 +102,10 @@ def assign_tasks(tasks: list[str], hosts: list[str], weights: dict[str, int] | N
     return buckets
 
 
+# Tasks that compile ecef against CEF and therefore need CEF_ROOT remotely.
+CEF_TASKS = frozenset({"ctest", "asan-build", "tsan-build", "ceftests-build", "dist"})
+
+
 def task_command(task: str, *, fuzz_time: int = 60, cef_root: str = "", dist_out: str = "", remote: bool = False) -> str:
     """Return the shell command to execute `task` inside the repo root."""
     cef_env = f"CEF_ROOT={shlex.quote(cef_root)} " if cef_root else ""
@@ -295,6 +299,15 @@ def main(argv: list[str] | None = None) -> int:
         }
         print(json.dumps(summary, indent=2))
         return 0
+
+    # WHY: without CEF_ROOT, `make' on a build host falls back to
+    # build-cef.sh --ensure, which silently starts a full Chromium checkout
+    # (tens of GB) in the remote home directory.  Fail fast instead.
+    needs_cef = [t for t in tasks if t in CEF_TASKS]
+    if req_hosts and needs_cef and not args.cef_root:
+        print(f"ERROR: tasks {', '.join(needs_cef)} need a CEF binary distribution on the "
+              "build hosts; pass --cef-root (env: ECEF_REMOTE_CEF_ROOT)", file=sys.stderr)
+        return 2
 
     t_all = time.monotonic()
     active_hosts: list[str] = []

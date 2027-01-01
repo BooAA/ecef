@@ -56,6 +56,15 @@ class RemoteShardTests(unittest.TestCase):
         self.assertEqual(rs._rsync_remote_path("~"), ".")
         self.assertEqual(rs._rsync_remote_path("/tmp/work/src"), "/tmp/work/src")
 
+    def test_cef_tasks_require_cef_root_on_remote_hosts(self):
+        from unittest import mock
+        argv = ["remote-shard.py", "--hosts", "h1", "--tasks", "ctest"]
+        with mock.patch.object(sys, "argv", argv), \
+             mock.patch.dict(rs.os.environ, {"ECEF_REMOTE_CEF_ROOT": ""}), \
+             mock.patch.object(rs.subprocess, "run") as run:
+            self.assertEqual(rs.main(), 2)
+        run.assert_not_called()
+
     def test_sync_skips_gitignored_files_and_uses_home_relative_dest(self):
         from unittest import mock
         calls = []
