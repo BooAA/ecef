@@ -8,6 +8,8 @@ set(CMAKE_C_EXTENSIONS OFF)
 # Locate emacs-module.h (override with -DEMACS_INCLUDE_DIR=...)
 find_path(EMACS_INCLUDE_DIR emacs-module.h
     HINTS
+        "$ENV{ECEF_EWM_EMACS_DIR}/notk/include"
+        "$ENV{HOME}/.cache/ecef-test-emacs/notk/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/../../build-notk/src"
         "${CMAKE_CURRENT_SOURCE_DIR}/../../emacs/src"
         /usr/include
@@ -39,9 +41,13 @@ target_include_directories(dummy-host PRIVATE
 target_compile_options(dummy-host PRIVATE -Wall -Wextra -Werror)
 
 enable_testing()
-# Prefer a sibling development Emacs build if present, else Emacs on PATH.
+# Prefer the pinned test-emacs notk build or a sibling development Emacs
+# build, else Emacs on PATH (same order as the top-level CMakeLists.txt).
 find_program(EMACS_EXECUTABLE NAMES emacs
-    HINTS "${CMAKE_CURRENT_SOURCE_DIR}/../../build-notk/src"
+    HINTS
+        "$ENV{ECEF_EWM_EMACS_DIR}/notk/bin"
+        "$ENV{HOME}/.cache/ecef-test-emacs/notk/bin"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../build-notk/src"
     DOC "Emacs binary used to run hermetic tests")
 add_test(
     NAME ecef-module-tests

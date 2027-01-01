@@ -7,7 +7,7 @@
 # Env knobs:
 #   ECEF_TEST_TIMEOUT=120       hard timeout in seconds (Emacs is killed after that)
 #   ECEF_TEST_DISPLAY=:150      X display (must be in allowed ranges; NEVER :0, :20, or $DISPLAY)
-#   ECEF_TEST_EMACS=path        Emacs binary (default: build-notk/src/emacs next to the checkout)
+#   ECEF_TEST_EMACS=path        Emacs binary (default: pinned ~/.cache/ecef-test-emacs/notk, else build-notk next to the checkout)
 #   ECEF_TEST_OUT_DIR=path      output directory (default: /tmp/ecef-test-<pid>)
 #   ECEF_TEST_REPEAT=N          run the test N times in a row (default 1)
 #   ECEF_TEST_PRELOAD=path      LD_PRELOAD for Emacs (e.g. libasan.so / libtsan.so)
@@ -38,7 +38,10 @@ NAME="$(basename "$NAME")"
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJ="$(dirname "$TEST_DIR")"
 ROOT_DIR="$(dirname "$PROJ")"
-DEFAULT_EMACS="$ROOT_DIR/build-notk/src/emacs"
+DEFAULT_EMACS="${ECEF_EWM_EMACS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/ecef-test-emacs}/notk/bin/emacs"
+# WHY: prefer the pinned test Emacs (make test-emacs-notk), like run-suite.py;
+# falling straight back to PATH would run tests with the developer's own Emacs.
+[ -x "$DEFAULT_EMACS" ] || DEFAULT_EMACS="$ROOT_DIR/build-notk/src/emacs"
 [ -x "$DEFAULT_EMACS" ] || DEFAULT_EMACS="$(command -v emacs 2>/dev/null || echo "$DEFAULT_EMACS")"
 EMACS="${ECEF_TEST_EMACS:-${EMACS:-$DEFAULT_EMACS}}"
 DISP="${ECEF_TEST_DISPLAY:-:190}"

@@ -12,7 +12,7 @@ Environment:
   ECEF_TEST_DISPLAYS        Space-separated X displays in :150-:169.
                            Default: probe free displays in :150-:169.
   ECEF_TEST_JOBS            Parallel workers (default: 4, hard cap: 4).
-  ECEF_TEST_EMACS           Emacs binary path (default: build-notk/src/emacs next to the checkout).
+  ECEF_TEST_EMACS           Emacs binary path (default: pinned ~/.cache/ecef-test-emacs/notk, else build-notk next to the checkout).
   ECEF_TEST_EMACS_PGTK      PGTK Emacs binary (built from main) for ewm-real.
   ECEF_TEST_EMACS_PWAYL     Native Wayland (pwayl) Emacs binary for ewm-real-pwayl.
   ECEF_TEST_OUT_DIR         Base output directory (default: /tmp/ecef-test-suite-<pid>).
