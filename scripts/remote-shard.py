@@ -326,8 +326,13 @@ def run_remote_detached(
             log_file.flush()
             offset += len(chunk)
         if rc_line.strip():
-            subprocess.run(["ssh", *SSH_OPTS, host, f"rm -rf {_remote_shell_path(job_dir)}"],
-                           capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+            # WHY: the job's status and log are already collected; a failed
+            # cleanup must not turn a finished task into a crash.
+            try:
+                subprocess.run(["ssh", *SSH_OPTS, host, f"rm -rf {_remote_shell_path(job_dir)}"],
+                               capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+            except (subprocess.SubprocessError, OSError) as exc:
+                log_file.write(f"\n[remote-shard] could not remove {job_dir} on {host}: {exc}\n".encode("utf-8"))
             try:
                 return int(rc_line.strip())
             except ValueError:

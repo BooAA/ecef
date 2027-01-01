@@ -199,6 +199,21 @@ HOME="$FAKE_HOME" exec bash -c "$*"
         self.assertEqual(rc, 0)
         self.assertEqual(log.split(), ["first", "second"])
 
+    def test_failed_cleanup_keeps_collected_result(self):
+        real_run = subprocess.run
+
+        def flaky_cleanup(cmd, **kw):
+            if cmd[0] == "ssh" and cmd[-1].startswith("rm -rf"):
+                raise subprocess.TimeoutExpired(cmd, 60)
+            return real_run(cmd, **kw)
+
+        from unittest import mock
+        with mock.patch.object(rs.subprocess, "run", side_effect=flaky_cleanup):
+            rc, log = self.run_job("echo done; exit 4")
+        self.assertEqual(rc, 4)
+        self.assertIn("done", log)
+        self.assertIn("could not remove", log)
+
     def test_unreachable_host_is_reported_as_lost(self):
         self.fail_file.write_text("inf")
         rc, log = self.run_job("sleep 2", lost_after_s=0.5)
