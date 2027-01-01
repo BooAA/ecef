@@ -33,7 +33,7 @@
 #
 # Knobs:
 #   CEF_ROOT=...         path to CEF binary distribution (skips automatic `make cef`)
-#   CEF_WORK=...         working directory for make cef / cef-args (default: $(HOME)/cef-build)
+#   CEF_WORK=...         working directory for make cef / cef-args (default: ${XDG_CACHE_HOME:-~/.cache}/ecef/cef-build)
 #   BUILD_DIR=build      CMake build directory
 #   CMAKE_BUILD_TYPE=Release
 #   ECEF_EWM_EMACS_DIR=  pinned test Emacs dir (default: ${XDG_CACHE_HOME:-~/.cache}/ecef-test-emacs)
@@ -67,7 +67,7 @@ TEST_LISP := $(wildcard tests/*.el)
 CLANG := $(shell command -v clang 2>/dev/null)
 CLANG_GCC_FLAG := $(if $(CLANG),$(if $(findstring /,$(shell $(CLANG) -print-file-name=libstdc++.so 2>/dev/null)),,$(patsubst %/,--gcc-install-dir=%,$(dir $(lastword $(sort $(wildcard /usr/lib/gcc/*/*/libstdc++.so)))))),)
 FUZZ_TIME ?= 600
-CEF_WORK ?= $(HOME)/cef-build
+CEF_WORK ?= $(CACHE_HOME)/ecef/cef-build
 CEF_CMAKE_ARG := $(if $(CEF_ROOT),-DCEF_ROOT=$(CEF_ROOT),)
 GATE_ARGS ?=
 BENCH_ARGS ?=

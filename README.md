@@ -82,7 +82,7 @@ The tarball ships the same `Makefile` as the source repository. Running `make` i
 
 Building from source compiles Chromium/CEF from scratch unless you already have a matching self-built CEF tree on disk.
 
-Requirements: 100+ GB free disk space (`CEF_WORK`, default `~/cef-build`), 32 GB RAM recommended (64 GB for full parallel linking), and roughly 3 hours on a 96-core machine (longer on fewer cores). Stages are stamped so interrupted builds resume cleanly.
+Requirements: 100+ GB free disk space (`CEF_WORK`, default `${XDG_CACHE_HOME:-~/.cache}/ecef/cef-build`), 32 GB RAM recommended (64 GB for full parallel linking), and roughly 3 hours on a 96-core machine (longer on fewer cores). Stages are stamped so interrupted builds resume cleanly.
 
 ```sh
 make deps   # Debian/Ubuntu only; runs sudo apt-get for build packages

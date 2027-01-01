@@ -83,7 +83,7 @@ docs/                     Human reference manual + docs/agents/ procedures
 
 ## 4. Build & Test Commands (with Typical Durations)
 
-Configurable env vars: `CEF_ROOT`, `CEF_WORK` (`~/cef-build`), `BUILD_DIR` (`build`), `EMACS`, `ECEF_TEST_DISPLAYS` (`:190-:199`), `ECEF_PERF_LOCK` (`/tmp/ecef-perf.lock`), `ECEF_TEST_ELPA` (`~/.cache/ecef-test-elpa`), `ECEF_EWM_EMACS_DIR` (`~/.cache/ecef-test-emacs`).
+Configurable env vars: `CEF_ROOT`, `CEF_WORK` (`~/.cache/ecef/cef-build`), `BUILD_DIR` (`build`), `EMACS`, `ECEF_TEST_DISPLAYS` (`:190-:199`), `ECEF_PERF_LOCK` (`/tmp/ecef-perf.lock`), `ECEF_TEST_ELPA` (`~/.cache/ecef-test-elpa`), `ECEF_EWM_EMACS_DIR` (`~/.cache/ecef-test-emacs`).
 
 | Command | Purpose | Typical duration |
 |---|---|---|

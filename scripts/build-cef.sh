@@ -11,7 +11,7 @@
 #   build-cef.sh [options]
 #
 # Options:
-#   --work DIR        working directory for checkout & build (default: ~/cef-build)
+#   --work DIR        working directory for checkout & build (default: ${XDG_CACHE_HOME:-~/.cache}/ecef/cef-build)
 #   --args FILE       pinned GN args file (default: scripts/cef-args.gn)
 #   --out DIR         install root (default: ../deps/cef/selfbuilt)
 #   --deps            install system build dependencies via sudo apt-get (explicit only)
@@ -29,7 +29,7 @@ CEF_BRANCH="8195"
 CEF_COMMIT="2ac1e63c992fa2987abb5eb247cd9a2c794cd526"
 AUTOMATE_URL="https://bitbucket.org/chromiumembedded/cef/raw/${CEF_COMMIT}/tools/automate/automate-git.py"
 
-WORK_DIR="${CEF_WORK:-${HOME}/cef-build}"
+WORK_DIR="${CEF_WORK:-${XDG_CACHE_HOME:-${HOME}/.cache}/ecef/cef-build}"
 ARGS_GN="${SCRIPT_DIR}/cef-args.gn"
 OUT_ROOT="$(cd "$ECEF_SRC/.." && pwd -P)/deps/cef/selfbuilt"
 INSTALL_DEPS=0

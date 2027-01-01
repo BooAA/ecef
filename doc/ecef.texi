@@ -320,7 +320,8 @@ and @file{~/.local/share/ecef}.
 Building from source compiles @acronym{CEF} and Chromium unless you supply
 a matching self-built @acronym{CEF} tree via @env{CEF_ROOT}.  Full
 Chromium compilation requires 100+ GB of free disk space (under
-@env{CEF_WORK}, defaulting to @file{~/cef-build}), 32 GB RAM recommended
+@env{CEF_WORK}, defaulting to
+@file{$@{XDG_CACHE_HOME:-~/.cache@}/ecef/cef-build}), 32 GB RAM recommended
 (64 GB for full parallel linking), and roughly 3 hours on a 96-core
 machine.  Build stages are stamped so interrupted builds resume cleanly.
 

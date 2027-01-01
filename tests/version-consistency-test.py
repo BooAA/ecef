@@ -130,6 +130,27 @@ class VersionConsistencyTest(unittest.TestCase):
         self.assertNotEqual(pin.group(3), "nil", ":size must be set")
         self.assertNotEqual(pin.group(4), "nil", ":unpacked-size must be set")
 
+    def test_cef_work_default_is_in_cache_dir(self) -> None:
+        # WHY: the from-source CEF checkout is 100+ GB of regenerable data; it
+        # belongs in the XDG cache dir, not as a loose ~/cef-build directory.
+        # The Makefile and build-cef.sh defaults must agree.
+        mk = MAKEFILE.read_text(encoding="utf-8")
+        self.assertIsNotNone(
+            re.search(r"(?m)^CACHE_HOME := \$\(or \$\(XDG_CACHE_HOME\),\$\(HOME\)/\.cache\)$", mk),
+            "Makefile must define CACHE_HOME from XDG_CACHE_HOME")
+        self.assertIsNotNone(
+            re.search(r"(?m)^CEF_WORK \?= \$\(CACHE_HOME\)/ecef/cef-build$", mk),
+            "Makefile must default CEF_WORK to $(CACHE_HOME)/ecef/cef-build")
+        self.assertTrue(
+            'WORK_DIR="${CEF_WORK:-${XDG_CACHE_HOME:-${HOME}/.cache}/ecef/cef-build}"'
+            in BUILD_CEF.read_text(encoding="utf-8"),
+            "scripts/build-cef.sh must default WORK_DIR to the XDG cache dir like the Makefile")
+        for rel in ("Makefile", "scripts/build-cef.sh", "AGENTS.md", "README.md",
+                    "docs/building.md", "doc/ecef.texi"):
+            with self.subTest(file=rel):
+                self.assertNotIn("~/cef-build", (PROJ_DIR / rel).read_text(encoding="utf-8"),
+                                 f"{rel} still documents the old ~/cef-build default")
+
     def test_lisp_protocol_version_matches_header(self) -> None:
         proto = re.search(r"^#define ECEF_PROTO_VERSION (\d+)u", (PROJ_DIR / "protocol" / "ecef_proto.h")
                           .read_text(encoding="utf-8"), re.MULTILINE)

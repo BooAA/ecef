@@ -22,7 +22,7 @@ The pinned GN configuration lives in `scripts/cef-args.gn`:
 - `use_partition_alloc_as_malloc=false` — matches official Linux CEF builds (see [DECISIONS.md](DECISIONS.md), ADR-007).
 - `use_qt5=false`, `use_qt6=false`, `use_sysroot=true`, `target_cpu="x64"` — zero Qt dependency and pinned Debian sysroot for binary portability.
 
-`scripts/build-cef.sh` stamps each build stage inside `CEF_WORK` (default `~/cef-build`), so an interrupted multi-hour Chromium compile resumes cleanly. Pass `make cef-args` for a dry run that stops right after `gn gen` and prints the resolved `args.gn` without compiling.
+`scripts/build-cef.sh` stamps each build stage inside `CEF_WORK` (default `${XDG_CACHE_HOME:-~/.cache}/ecef/cef-build`), so an interrupted multi-hour Chromium compile resumes cleanly. Pass `make cef-args` for a dry run that stops right after `gn gen` and prints the resolved `args.gn` without compiling.
 
 ## `BUILD-MANIFEST` parity and reproducibility
 
@@ -80,7 +80,7 @@ Check what is currently installed at any time via `make version`, `ecef-host --v
 | `make elpa` | Build the ELPA package tarball `ecef-<version>.tar` (`ELPA_OUT=...`). |
 | `make clean` | Remove `build/` and compiled test outputs. |
 
-Common environment knobs: `CEF_ROOT`, `CEF_WORK` (default `~/cef-build`), `BUILD_DIR` (default `build`), `CMAKE_BUILD_TYPE` (default `Release`), `EMACS`, `ECEF_EWM_EMACS_DIR` (default `${XDG_CACHE_HOME:-~/.cache}/ecef-test-emacs`), `ECEF_TEST_ELPA` (default `${XDG_CACHE_HOME:-~/.cache}/ecef-test-elpa`), `JOBS`, `FUZZ_TIME`, `GATE_ARGS`, `BENCH_ARGS`, `ECEF_TEST_DISPLAYS`, `DIST_OUT`, `DIST_VERSION`, `DIST_CHANNEL`, `ELPA_OUT`, `ECEF_DEB13_RUN` (optional wrapper command to run `make dist` builds inside a pinned Debian 13 rootfs), `WIDEVINE`, and `WIDEVINE_ARGS`.
+Common environment knobs: `CEF_ROOT`, `CEF_WORK` (default `${XDG_CACHE_HOME:-~/.cache}/ecef/cef-build`), `BUILD_DIR` (default `build`), `CMAKE_BUILD_TYPE` (default `Release`), `EMACS`, `ECEF_EWM_EMACS_DIR` (default `${XDG_CACHE_HOME:-~/.cache}/ecef-test-emacs`), `ECEF_TEST_ELPA` (default `${XDG_CACHE_HOME:-~/.cache}/ecef-test-elpa`), `JOBS`, `FUZZ_TIME`, `GATE_ARGS`, `BENCH_ARGS`, `ECEF_TEST_DISPLAYS`, `DIST_OUT`, `DIST_VERSION`, `DIST_CHANNEL`, `ELPA_OUT`, `ECEF_DEB13_RUN` (optional wrapper command to run `make dist` builds inside a pinned Debian 13 rootfs), `WIDEVINE`, and `WIDEVINE_ARGS`.
 
 ## Release packaging (`make dist`)
 
