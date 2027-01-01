@@ -85,6 +85,92 @@ class RemoteShardTests(unittest.TestCase):
         self.assertIn("build/", rs.RSYNC_EXCLUDES)
         self.assertIn("build-*/", rs.RSYNC_EXCLUDES)
 
+    def test_launch_prefers_tmux_and_falls_back_to_setsid(self):
+        cmd = rs.remote_launch_command("~/w/jobs/j1", "j1")
+        self.assertIn("tmux new-session -d -s j1", cmd)
+        self.assertIn("setsid -f", cmd)
+        self.assertIn('"$HOME"/w/jobs/j1/run.sh', cmd)
+        self.assertNotIn("setsid", rs.remote_launch_command("~/w/jobs/j1", "j1", "tmux"))
+        self.assertNotIn("tmux", rs.remote_launch_command("~/w/jobs/j1", "j1", "setsid"))
+
+
+class RemoteDetachedJobTests(unittest.TestCase):
+    """Run detached jobs against a fake `ssh' that executes commands locally."""
+
+    FAKE_SSH = r"""#!/bin/bash
+while [ $# -gt 0 ]; do case "$1" in -o) shift 2 ;; -*) shift ;; *) break ;; esac; done
+shift  # host
+# Simulate a dropped connection for the next N polls.
+if [[ "$*" == *"tail -c"* ]] && [ -s "$FAKE_FAIL" ]; then
+  n=$(cat "$FAKE_FAIL")
+  if [ "$n" = inf ] || [ "$n" -gt 0 ]; then
+    [ "$n" = inf ] || echo $((n - 1)) > "$FAKE_FAIL"
+    exit 255
+  fi
+fi
+HOME="$FAKE_HOME" exec bash -c "$*"
+"""
+
+    def setUp(self):
+        import os
+        import tempfile
+        from unittest import mock
+        self.tmp = Path(tempfile.mkdtemp(prefix="ecef-shard-test-"))
+        self.home = self.tmp / "home"
+        (self.home / "work" / "src").mkdir(parents=True)
+        (self.home / "work" / "src" / "marker").write_text("in-src\n")
+        bindir = self.tmp / "bin"
+        bindir.mkdir()
+        ssh = bindir / "ssh"
+        ssh.write_text(self.FAKE_SSH)
+        ssh.chmod(0o755)
+        self.fail_file = self.tmp / "fail"
+        env = {"PATH": f"{bindir}:{os.environ['PATH']}", "FAKE_HOME": str(self.home),
+               "FAKE_FAIL": str(self.fail_file)}
+        patcher = mock.patch.dict(os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def run_job(self, cmd, **kw):
+        import io
+        buf = io.BytesIO()
+        kw.setdefault("poll_max_s", 0.2)
+        rc = rs.run_remote_detached("h1", cmd, "~/work", "job1", buf, detach="setsid", **kw)
+        return rc, buf.getvalue().decode()
+
+    def test_collects_exit_status_and_log_then_removes_job_dir(self):
+        rc, log = self.run_job("cat marker; echo out; echo err >&2; exit 3")
+        self.assertEqual(rc, 3)
+        for text in ("in-src", "out", "err"):
+            self.assertIn(text, log)
+        self.assertFalse((self.home / "work" / "jobs" / "job1").exists())
+
+    def test_job_survives_dropped_polls(self):
+        self.fail_file.write_text("3")
+        rc, log = self.run_job("echo first; sleep 1; echo second")
+        self.assertEqual(rc, 0)
+        self.assertEqual(log.split(), ["first", "second"])
+
+    def test_unreachable_host_is_reported_as_lost(self):
+        self.fail_file.write_text("inf")
+        rc, log = self.run_job("sleep 2", lost_after_s=0.5)
+        self.assertEqual(rc, rs.RC_HOST_LOST)
+        self.assertIn("lost h1", log)
+        # The job itself was left alone and still finishes on the host.
+        rc_file = self.home / "work" / "jobs" / "job1" / "rc"
+        for _ in range(50):
+            if rc_file.exists():
+                break
+            import time
+            time.sleep(0.1)
+        self.assertEqual(rc_file.read_text().strip(), "0")
+
+
+class RemoteShardCliTests(unittest.TestCase):
     def test_dry_run_cli_emits_valid_json(self):
         r = subprocess.run(
             [sys.executable, str(SCRIPT), "--dry-run", "--hosts", "h1 h2 h3 h4",

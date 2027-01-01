@@ -9,6 +9,11 @@ Usage:
 When ECEF_REMOTE_HOSTS (or --hosts) is empty, tasks run locally.
 Remote workspaces keep build/, build-asan/, and build-tsan/ across runs so
 incremental CMake/Ninja builds only recompile modified translation units.
+
+Each remote task runs detached (tmux session `ecef-shard-<task>-...', or
+setsid without tmux) with its log and exit status in
+<remote-dir>/jobs/<name>/, so it survives ssh disconnects; this script
+polls the job, streams its log, and removes the job directory when done.
 """
 
 from __future__ import annotations
@@ -210,6 +215,120 @@ def sync_source_to_host(host: str, src_dir: Path, remote_dir: str, timeout: int 
         return 1, round(time.monotonic() - t0, 2), str(exc)
 
 
+SSH_OPTS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=8")
+
+# rc reported for a remote job whose host stayed unreachable for too long.
+RC_HOST_LOST = 255
+
+
+def remote_job_script(remote_src: str, job_dir: str, cmd_str: str) -> str:
+    """Return the bash script that runs one task detached on a build host.
+
+    The script writes all output to JOB/log and the exit status to JOB/rc;
+    rc is renamed into place only after the log is complete."""
+    job = _remote_shell_path(job_dir)
+    return (
+        "#!/bin/bash\n"
+        f"cd {_remote_shell_path(remote_src)} > {job}/log 2>&1 || {{ echo 1 > {job}/rc.tmp; mv {job}/rc.tmp {job}/rc; exit 1; }}\n"
+        f"nice -n10 ionice -c3 bash -lc {shlex.quote(cmd_str)} >> {job}/log 2>&1 < /dev/null\n"
+        f"echo $? > {job}/rc.tmp && mv {job}/rc.tmp {job}/rc\n"
+    )
+
+
+def remote_launch_command(job_dir: str, session: str, detach: str = "auto") -> str:
+    """Return the remote shell command that stores run.sh (read from stdin) and starts it detached.
+
+    WHY: a task run in a foreground ssh dies with the connection (a network
+    blip or sleeping laptop kills a 10-minute sanitizer build).  The job
+    runs in a tmux session (attachable for debugging) or, without tmux, in
+    a new session via setsid, so it survives the ssh disconnect."""
+    job = _remote_shell_path(job_dir)
+    run = f"bash {job}/run.sh"
+    tmux = f"tmux new-session -d -s {shlex.quote(session)} {shlex.quote(run)}"
+    setsid = f"setsid -f {run} < /dev/null > /dev/null 2>&1"
+    if detach == "tmux":
+        start = tmux
+    elif detach == "setsid":
+        start = setsid
+    else:
+        start = f"if command -v tmux > /dev/null 2>&1; then {tmux}; else {setsid}; fi"
+    return f"set -e; rm -rf {job}; mkdir -p {job}; cat > {job}/run.sh; {start}"
+
+
+def remote_poll_command(job_dir: str, offset: int) -> str:
+    """Return a remote command printing the rc line (empty while running), then log bytes after OFFSET."""
+    job = _remote_shell_path(job_dir)
+    # rc is read before the log; the log is complete once rc exists.
+    return f"printf '%s\\n' \"$(cat {job}/rc 2>/dev/null)\"; tail -c +{int(offset) + 1} {job}/log 2>/dev/null; true"
+
+
+def run_remote_detached(
+    host: str,
+    cmd_str: str,
+    remote_dir: str,
+    job_name: str,
+    log_file,
+    *,
+    detach: str = "auto",
+    poll_max_s: float = 15.0,
+    lost_after_s: float = 900.0,
+) -> int:
+    """Run CMD_STR detached on HOST, stream its log into LOG_FILE, and return its exit status.
+
+    The job survives ssh disconnects; polling retries until the host has been
+    unreachable for LOST_AFTER_S seconds (e.g. a reboot), then returns
+    RC_HOST_LOST and leaves the remote job directory in place."""
+    base = remote_dir.rstrip("/")
+    job_dir = f"{base}/jobs/{job_name}"
+    script = remote_job_script(f"{base}/src", job_dir, cmd_str)
+    try:
+        start = subprocess.run(
+            ["ssh", *SSH_OPTS, host, remote_launch_command(job_dir, job_name, detach)],
+            input=script.encode("utf-8"), capture_output=True, timeout=60,
+        )
+    except (subprocess.SubprocessError, OSError) as exc:
+        log_file.write(f"[remote-shard] failed to start job on {host}: {exc}\n".encode("utf-8"))
+        return RC_HOST_LOST
+    if start.returncode != 0:
+        log_file.write(f"[remote-shard] failed to start job on {host} (rc={start.returncode}):\n".encode("utf-8"))
+        log_file.write(start.stdout + start.stderr)
+        return start.returncode
+
+    offset = 0
+    delay = min(1.0, poll_max_s)
+    unreachable_since: float | None = None
+    while True:
+        time.sleep(delay)
+        delay = min(poll_max_s, delay * 2)
+        try:
+            r = subprocess.run(["ssh", *SSH_OPTS, host, remote_poll_command(job_dir, offset)],
+                               capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+            ok = r.returncode == 0
+        except (subprocess.SubprocessError, OSError):
+            ok = False
+        if not ok:
+            now = time.monotonic()
+            unreachable_since = unreachable_since or now
+            if now - unreachable_since >= lost_after_s:
+                log_file.write(f"\n[remote-shard] lost {host} for {lost_after_s:.0f}s; job may still be "
+                               f"running in {job_dir}\n".encode("utf-8"))
+                return RC_HOST_LOST
+            continue
+        unreachable_since = None
+        rc_line, _, chunk = r.stdout.partition(b"\n")
+        if chunk:
+            log_file.write(chunk)
+            log_file.flush()
+            offset += len(chunk)
+        if rc_line.strip():
+            subprocess.run(["ssh", *SSH_OPTS, host, f"rm -rf {_remote_shell_path(job_dir)}"],
+                           capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+            try:
+                return int(rc_line.strip())
+            except ValueError:
+                return 1
+
+
 def run_task_on_host(
     host: str,
     task: str,
@@ -217,24 +336,24 @@ def run_task_on_host(
     remote_dir: str,
     log_path: Path,
 ) -> dict:
-    """Execute one task either locally or on a remote build host via SSH."""
+    """Execute one task either locally or detached on a remote build host."""
     log_path.parent.mkdir(parents=True, exist_ok=True)
     t0 = time.monotonic()
-    if host == "local":
-        full_cmd = ["bash", "-lc", f"cd {shlex.quote(str(PROJ_DIR))} && {cmd_str}"]
-    else:
-        remote_src = f"{remote_dir.rstrip('/')}/src"
-        remote_script = f"set -o pipefail; cd {_remote_shell_path(remote_src)} && nice -n10 ionice -c3 bash -lc {shlex.quote(cmd_str)}"
-        full_cmd = ["ssh", "-o", "BatchMode=yes", host, remote_script]
     with open(log_path, "wb") as lf:
         lf.write(f"# host={host} task={task}\n# cmd={cmd_str}\n\n".encode("utf-8"))
-        proc = subprocess.run(full_cmd, stdout=lf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        lf.flush()
+        if host == "local":
+            full_cmd = ["bash", "-lc", f"cd {shlex.quote(str(PROJ_DIR))} && {cmd_str}"]
+            rc = subprocess.run(full_cmd, stdout=lf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL).returncode
+        else:
+            job_name = f"ecef-shard-{task}-{os.getpid()}-{int(time.time())}"
+            rc = run_remote_detached(host, cmd_str, remote_dir, job_name, lf)
     dur = round(time.monotonic() - t0, 2)
     return {
         "task": task,
         "host": host,
-        "rc": proc.returncode,
-        "status": "PASS" if proc.returncode == 0 else "FAIL",
+        "rc": rc,
+        "status": "PASS" if rc == 0 else "FAIL",
         "duration_s": dur,
         "log": str(log_path),
     }

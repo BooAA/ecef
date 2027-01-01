@@ -11,6 +11,7 @@ All notable changes to `ecef` are documented in this file.
 ### Changes
 - `ecef-bug-report-directory` now defaults to `${XDG_STATE_HOME:-~/.local/state}/ecef/bug-reports/` (next to `ecef-host-log-file`) instead of `~/ecef-bug-reports/`, so reports no longer create a directory in the home folder. Set the option to keep the old location.
 - The from-source CEF build directory (`CEF_WORK`, used by `make cef`, `make cef-args`, and `scripts/build-cef.sh`) now defaults to `${XDG_CACHE_HOME:-~/.cache}/ecef/cef-build/` instead of `~/cef-build/`. An existing checkout is not moved; to keep using it, pass `CEF_WORK=~/cef-build` (moving a Chromium tree forces a full rebuild).
+- `make remote-check` (`scripts/remote-shard.py`) now runs each remote task detached (in a `tmux` session, or via `setsid` without tmux) with its log and exit status in `<remote-dir>/jobs/`, and polls it, so a dropped ssh connection no longer kills a long build or fuzz task.
 
 ---
 
