@@ -4741,10 +4741,19 @@ when focus is inside an `<input>' or `<textarea>', where
 
 (defun ecef--read-url (prompt &optional initial)
   "Read a URL or search query from the minibuffer with PROMPT and INITIAL."
-  (let ((minibuffer-local-completion-map ecef--url-minibuffer-map)
-        (completion-ignore-case t))
-    (completing-read prompt (delete-dups (copy-sequence ecef-url-history))
-                     nil nil initial 'ecef-url-history)))
+  ;; WHY: EWM pins only completion minibuffers (`minibuffer-completion-table'
+  ;; non-nil).  With an empty `ecef-url-history' a plain list collection is
+  ;; nil, leaving the first URL prompt unpinned so a late compositor focus
+  ;; event can re-select the page window and send typed keys to the page.
+  ;; Wrapping the candidates in `completion-table-dynamic' keeps the table
+  ;; non-nil with identical completion behavior with or without history.
+  ;; Drop when upstream EWM ignores stale focus events while a minibuffer is
+  ;; active.
+  (let* ((minibuffer-local-completion-map ecef--url-minibuffer-map)
+         (completion-ignore-case t)
+         (candidates (delete-dups (copy-sequence ecef-url-history)))
+         (table (completion-table-dynamic (lambda (_) candidates))))
+    (completing-read prompt table nil nil initial 'ecef-url-history)))
 
 ;;;###autoload
 (defun ecef-open (url)

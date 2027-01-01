@@ -105,7 +105,7 @@ For the step-by-step pin-bump workflow and batch probing recipe, see [docs/agent
 - **Why ecef needs it:** Permission prompts, link hints, and `C-x C-f` open the Emacs minibuffer. Pages with blur-sensitive dropdowns or `navigator.clipboard` need zero spurious `window.blur` events during prompts, while switching to another buffer blurs the page normally.
 - **How ecef does it today:**
   - **Emacs core:** `post-command-hook`, `minibuffer-exit-hook`, advice on `bury-buffer` and `switch-to-buffer`.
-  - **EWM:** `ewm-layout--on-post-command` (feature-detected layout refresh when hints finish).
+  - **EWM:** `ewm-layout--on-post-command` (feature-detected layout refresh when hints finish), and `ecef--read-url` wraps URL-history candidates in `completion-table-dynamic` so `minibuffer-completion-table` stays non-nil even when `ecef-url-history` is empty (EWM's `ewm-layout--minibuffer-menu-p` only pins completion minibuffers, so a nil collection would leave the first URL prompt unpinned against late compositor focus events).
   - **EXWM / `xelb`:** Advice on `exwm--on-net-active-window` and `exwm-input--set-focus`, plus `exwm-input--set-active-window`, `exwm-input--skip-buffer-list-update`, `exwm-input--update-focus*`, `xcb:GetInputFocus`, `xcb:QueryTree`.
   - **CEF:** `CefFocusHandler` and `CefWindowDelegate::CanDeactivate` returning `false` while `hold_focus` is active.
 - **Covered by (existing tests):** `focus`, `focus-race`, `focus-fuzz`, `click-blur`, `perm-edge`, `ewm-perm-edge-pwayl`, `ewm-features-pwayl`, `focus@exwm`.

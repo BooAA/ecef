@@ -1942,6 +1942,38 @@
       (should (equal reply '(t . "copy")))
       (should (null sent)))))
 
+(ert-deftest ecef-test-read-url-empty-history-completion-table ()
+  "Ensure `ecef--read-url' sets a non-nil completion table even when history is empty."
+  (let ((ecef-url-history nil)
+        (seen-table :unset)
+        (seen-ignore-case nil))
+    (cl-letf (((symbol-function 'read-from-minibuffer)
+               (lambda (&rest _)
+                 (with-temp-buffer
+                   (run-hooks 'minibuffer-setup-hook)
+                   (setq seen-table minibuffer-completion-table
+                         seen-ignore-case completion-ignore-case))
+                 "cujsearch")))
+      (should (equal (ecef--read-url "URL or search: ") "cujsearch")))
+    (should-not (eq seen-table :unset))
+    (should seen-table)
+    (should seen-ignore-case)
+    (should (null (all-completions "" seen-table))))
+  (let ((ecef-url-history '("https://Example.com" "https://Example.com" "https://other.test"))
+        (seen-table nil))
+    (cl-letf (((symbol-function 'read-from-minibuffer)
+               (lambda (&rest _)
+                 (with-temp-buffer
+                   (run-hooks 'minibuffer-setup-hook)
+                   (setq seen-table minibuffer-completion-table))
+                 "https://example.com")))
+      (should (equal (ecef--read-url "URL or search: ") "https://example.com")))
+    (let ((completion-ignore-case t))
+      (should (equal (all-completions "https://ex" seen-table)
+                     '("https://Example.com")))
+      (should (equal (all-completions "" seen-table)
+                     '("https://Example.com" "https://other.test"))))))
+
 (load (expand-file-name "test-ecef-polish.el" ecef-test--dir) nil t)
 
 (provide 'test-ecef)
