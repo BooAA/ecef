@@ -6,12 +6,20 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+
+# WHY: under `LD_PRELOAD=libtsan.so ctest` (the release gate's TSan pass),
+# the real bash, setsid and rsync processes these tests start inherit the
+# sanitizer runtime and crash or report TSan warnings.  The tests exercise
+# those tools, not instrumented ecef code, so run them without it.
+if any(s in os.environ.get("LD_PRELOAD", "") for s in ("libtsan", "libasan")):
+    os.environ.pop("LD_PRELOAD", None)
 SCRIPT = HERE.parent / "scripts" / "remote-shard.py"
 
 _SPEC = importlib.util.spec_from_file_location("remote_shard", str(SCRIPT))
