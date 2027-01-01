@@ -12,7 +12,7 @@ Environment:
   ECEF_TEST_DISPLAYS        Space-separated X displays in :150-:169.
                            Default: probe free displays in :150-:169.
   ECEF_TEST_JOBS            Parallel workers (default: 4, hard cap: 4).
-  ECEF_TEST_EMACS           Emacs binary path (default: pinned ~/.cache/ecef-test-emacs/notk, else build-notk next to the checkout).
+  ECEF_TEST_EMACS           Emacs binary path (default: tests/pinned_emacs.py: the pinned ~/.cache/ecef-test-emacs/notk).
   ECEF_TEST_EMACS_PGTK      PGTK Emacs binary (built from main) for ewm-real.
   ECEF_TEST_EMACS_PWAYL     Native Wayland (pwayl) Emacs binary for ewm-real-pwayl.
   ECEF_TEST_OUT_DIR         Base output directory (default: /tmp/ecef-test-suite-<pid>).
@@ -48,6 +48,7 @@ from gpu_x import (  # noqa: E402
 )
 from suite_order import suite_schedule_group  # noqa: E402
 import test_isolation  # noqa: E402
+from pinned_emacs import default_emacs as pinned_default_emacs  # noqa: E402
 
 MAX_WORKERS = 8
 HEADLESS_MAX_CONCURRENT = 2
@@ -921,14 +922,7 @@ def main() -> int:
     suites = expand_suites_for_wm(raw_suites, args.wm)
 
     test_dir = Path(__file__).resolve().parent
-    root_dir = test_dir.parent.parent
-    notk_cached = _find_cached_emacs("notk")
-    if os.path.isfile(notk_cached) and os.access(notk_cached, os.X_OK):
-        default_emacs = notk_cached
-    else:
-        default_emacs = str(root_dir / "build-notk" / "src" / "emacs")
-        if not os.path.exists(default_emacs):
-            default_emacs = shutil.which("emacs") or default_emacs
+    default_emacs = pinned_default_emacs()
     emacs = args.emacs or os.environ.get("ECEF_TEST_EMACS") or os.environ.get("EMACS") or default_emacs
     base_out = Path(os.environ.get("ECEF_TEST_OUT_DIR", f"/tmp/ecef-test-suite-{os.getpid()}"))
     base_out.mkdir(parents=True, exist_ok=True)

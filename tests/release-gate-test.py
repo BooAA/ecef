@@ -201,17 +201,9 @@ class SoakPlateauGrowth(unittest.TestCase):
 
     def test_soak_el_matches(self):
         """soak.el's ecef-soak--plateau-growth gives the same results."""
-        # WHY: prefer the pinned test Emacs (as CMake and run-test.sh do)
-        # over Emacs on PATH, which may be the developer's own or broken.
-        cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
-        pinned = Path(os.environ.get("ECEF_EWM_EMACS_DIR") or cache / "ecef-test-emacs") / "notk" / "bin" / "emacs"
-        emacs = None
-        for cand in (os.environ.get("ECEF_TEST_EMACS"), os.environ.get("EMACS"), str(pinned),
-                     str(HERE.parent.parent / "build-notk" / "src" / "emacs"), shutil.which("emacs")):
-            if cand and os.path.isfile(cand) and os.access(cand, os.X_OK):
-                emacs = cand
-                break
-        if not emacs:
+        from pinned_emacs import default_emacs
+        emacs = default_emacs(os.environ.get("ECEF_TEST_EMACS"), os.environ.get("EMACS"))
+        if not (os.path.isfile(emacs) and os.access(emacs, os.X_OK)):
             self.skipTest("no emacs")
         cases = _memory_curves()
         forms = " ".join(

@@ -775,15 +775,8 @@ def _read_loadavg_1m() -> float:
 
 def main():
     repo_root = os.path.dirname(SCRIPT_DIR)
-    ws_root = os.path.dirname(repo_root)
-    default_emacs = (
-        os.environ.get("ECEF_TEST_EMACS")
-        or os.environ.get("EMACS")
-        or (os.path.join(ws_root, "build-notk", "src", "emacs")
-            if os.path.isfile(os.path.join(ws_root, "build-notk", "src", "emacs")) else None)
-        or shutil.which("emacs")
-        or "emacs"
-    )
+    from pinned_emacs import default_emacs as pinned_default_emacs
+    default_emacs = pinned_default_emacs(os.environ.get("ECEF_TEST_EMACS"), os.environ.get("EMACS"))
     _cache_home = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
     _ecef_elpa = os.path.join(_cache_home, "ecef-test-elpa")
     default_elpa = os.environ.get("ECEF_TEST_ELPA") or _ecef_elpa

@@ -1005,15 +1005,8 @@ def print_table(gpu_med: dict, sw_med: dict, meta: dict):
 
 def main():
     ecef_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    ws_root = os.path.dirname(ecef_root)
-    default_emacs = (
-        os.environ.get("ECEF_TEST_EMACS")
-        or os.environ.get("EMACS")
-        or (os.path.join(ws_root, "build-notk", "src", "emacs")
-            if os.path.isfile(os.path.join(ws_root, "build-notk", "src", "emacs")) else None)
-        or shutil.which("emacs")
-        or "emacs"
-    )
+    from pinned_emacs import default_emacs as pinned_default_emacs
+    default_emacs = pinned_default_emacs(os.environ.get("ECEF_TEST_EMACS"), os.environ.get("EMACS"))
 
     ap = argparse.ArgumentParser(description="ecef GPU/power/CPU benchmark")
     ap.add_argument("--runs", type=int, default=3, help="Number of runs (default: 3)")

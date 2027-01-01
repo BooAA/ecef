@@ -48,14 +48,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ECEF_DIR = HERE.parent
 ROOT_DIR = ECEF_DIR.parent
-_CANDIDATE_EMACS = ROOT_DIR / "build-notk" / "src" / "emacs"
-DEFAULT_EMACS = Path(
-    os.environ.get("ECEF_TEST_EMACS")
-    or os.environ.get("EMACS")
-    or (str(_CANDIDATE_EMACS) if _CANDIDATE_EMACS.is_file() else (shutil.which("emacs") or str(_CANDIDATE_EMACS)))
-)
-
 sys.path.insert(0, str(ECEF_DIR / "tests"))
+from pinned_emacs import default_emacs  # noqa: E402
+
+DEFAULT_EMACS = Path(default_emacs(os.environ.get("ECEF_TEST_EMACS"), os.environ.get("EMACS")))
 from gpu_x import GpuX, has_dri3, validate_display  # noqa: E402
 
 CLK_TCK = os.sysconf(os.sysconf_names["SC_CLK_TCK"])

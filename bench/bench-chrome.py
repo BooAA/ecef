@@ -1327,15 +1327,8 @@ def write_scorecard(
 
 def main():
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    ws_root = os.path.dirname(repo_root)
-    default_emacs = (
-        os.environ.get("ECEF_TEST_EMACS")
-        or os.environ.get("EMACS")
-        or (os.path.join(ws_root, "build-notk", "src", "emacs")
-            if os.path.isfile(os.path.join(ws_root, "build-notk", "src", "emacs")) else None)
-        or shutil.which("emacs")
-        or "emacs"
-    )
+    from pinned_emacs import default_emacs as pinned_default_emacs
+    default_emacs = pinned_default_emacs(os.environ.get("ECEF_TEST_EMACS"), os.environ.get("EMACS"))
     default_display = os.environ.get("ECEF_BENCH_DISPLAY", ":155")
     default_mode = os.environ.get("ECEF_BENCH_MODE", "reparent")
     _cache_home = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")

@@ -39,19 +39,15 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ECEF_ROOT = os.path.abspath(os.path.join(HERE, ".."))
-DEFAULT_EMACS_CANDIDATE = os.path.abspath(
-    os.path.join(ECEF_ROOT, "..", "build-notk", "src", "emacs")
-)
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import gpu_x  # noqa: E402
 import test_isolation  # noqa: E402
+from pinned_emacs import default_emacs as _pinned_default_emacs  # noqa: E402
 
 
 def default_emacs() -> str:
-    if os.path.isfile(DEFAULT_EMACS_CANDIDATE) and os.access(DEFAULT_EMACS_CANDIDATE, os.X_OK):
-        return DEFAULT_EMACS_CANDIDATE
-    return shutil.which("emacs") or "emacs"
+    return _pinned_default_emacs(os.environ.get("ECEF_TEST_EMACS"), os.environ.get("EMACS"))
 
 
 def validate_display_arg(disp: str) -> str:

@@ -40,8 +40,10 @@ from PIL import Image
 HERE = Path(__file__).resolve().parent
 ECEF_ROOT = HERE.parent.parent
 ROOT_DIR = ECEF_ROOT.parent
-_CAND_EMACS = ROOT_DIR / "build-notk" / "src" / "emacs"
-DEFAULT_EMACS = _CAND_EMACS if _CAND_EMACS.is_file() else Path(shutil.which("emacs") or str(_CAND_EMACS))
+sys.path.insert(0, str(HERE.parent))
+from pinned_emacs import default_emacs  # noqa: E402
+
+DEFAULT_EMACS = Path(default_emacs())
 def _find_cached_emacs(variant: str) -> Path:
     base = Path(os.environ.get("ECEF_EWM_EMACS_DIR") or (Path.home() / ".cache" / "ecef-test-emacs"))
     return base / variant / "bin" / "emacs"

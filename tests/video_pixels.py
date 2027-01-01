@@ -28,7 +28,6 @@ import http.server
 import json
 import math
 import os
-import shutil
 import socketserver
 import subprocess
 import sys
@@ -331,11 +330,9 @@ def verify_image(
 def _find_emacs(explicit: str | None) -> str:
     if explicit and os.path.isfile(explicit):
         return explicit
-    proj = Path(__file__).resolve().parent.parent
-    cand = proj.parent / "build-notk" / "src" / "emacs"
-    if cand.is_file():
-        return str(cand)
-    return shutil.which("emacs") or "emacs"
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from pinned_emacs import default_emacs
+    return default_emacs()
 
 
 def run_matrix(

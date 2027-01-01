@@ -4482,19 +4482,9 @@ def format_failure_summary_lines(phases_out: dict) -> list[str]:
 
 
 def main() -> int:
-    emacs_dir = os.environ.get("ECEF_EWM_EMACS_DIR") or str(Path.home() / ".cache" / "ecef-test-emacs")
-    default_emacs = ""
-    for cand in (
-        Path(emacs_dir) / "notk" / "bin" / "emacs",
-        PROJ_DIR.parent / "build-notk" / "src" / "emacs",
-        Path.cwd().parent / "build-notk" / "src" / "emacs",
-        Path.home() / "Src" / "emacs-browser" / "build-notk" / "src" / "emacs",
-    ):
-        if cand.is_file() and os.access(cand, os.X_OK):
-            default_emacs = str(cand)
-            break
-    if not default_emacs:
-        default_emacs = shutil.which("emacs") or "emacs"
+    sys.path.insert(0, str(PROJ_DIR / "tests"))
+    from pinned_emacs import default_emacs as pinned_default_emacs
+    default_emacs = pinned_default_emacs()
 
     ap = argparse.ArgumentParser(description="ecef release gate (functional, journeys, performance, soak)")
     ap.add_argument("--profile", choices=["release", "nightly", "fast", "smoke", "full"],

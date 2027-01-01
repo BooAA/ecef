@@ -38,6 +38,7 @@ sys.path.insert(0, str(WPT_DIR))
 sys.path.insert(0, str(TESTS_DIR))
 from gpu_x import GpuX, validate_display  # noqa: E402
 from server import SimpleCDPClient, WPTServer, find_cdp_page_ws  # noqa: E402
+from pinned_emacs import default_emacs as _pinned_default_emacs  # noqa: E402
 
 
 def pick_free_port() -> int:
@@ -47,10 +48,7 @@ def pick_free_port() -> int:
 
 
 def default_emacs() -> str:
-    cand = ROOT_DIR / "build-notk" / "src" / "emacs"
-    if cand.is_file() and os.access(cand, os.X_OK):
-        return str(cand)
-    return shutil.which("emacs") or str(cand)
+    return _pinned_default_emacs(os.environ.get("EMACS"))
 
 
 def wait_cdp_ready(cdp_port: int, timeout: float = 25.0) -> str:
