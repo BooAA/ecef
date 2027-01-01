@@ -13,6 +13,9 @@ All notable changes to `ecef` are documented in this file.
 - The from-source CEF build directory (`CEF_WORK`, used by `make cef`, `make cef-args`, and `scripts/build-cef.sh`) now defaults to `${XDG_CACHE_HOME:-~/.cache}/ecef/cef-build/` instead of `~/cef-build/`. An existing checkout is not moved; to keep using it, pass `CEF_WORK=~/cef-build` (moving a Chromium tree forces a full rebuild).
 - `make remote-check` (`scripts/remote-shard.py`) now runs each remote task detached (in a `tmux` session, or via `setsid` without tmux) with its log and exit status in `<remote-dir>/jobs/`, and polls it, so a dropped ssh connection no longer kills a long build or fuzz task.
 
+### Bug Fixes
+- `make deps` now installs `libxcb-xinput-dev`, and the build's dependency check looks for `xcb/xinput.h`; before, a fresh host failed halfway through compiling `host/xcb_filter.cpp`.
+
 ---
 
 ## [1.6.0] - 2026-12-30

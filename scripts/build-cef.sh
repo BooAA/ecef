@@ -66,7 +66,7 @@ if [ "$CHECK_DEPS" -eq 1 ]; then
     for cmd in cmake ninja g++ git python3 curl patch tar bzip2 pkg-config; do
         command -v "$cmd" >/dev/null 2>&1 || missing+=("cmd:$cmd")
     done
-    for hdr in /usr/include/X11/Xlib.h /usr/include/X11/Xlib-xcb.h /usr/include/xcb/xcb.h; do
+    for hdr in /usr/include/X11/Xlib.h /usr/include/X11/Xlib-xcb.h /usr/include/xcb/xcb.h /usr/include/xcb/xinput.h; do
         [ -f "$hdr" ] || missing+=("header:$hdr")
     done
     if [ "${#missing[@]}" -gt 0 ]; then
@@ -86,7 +86,7 @@ if [ "$INSTALL_DEPS" -eq 1 ]; then
     fi
     APT_PKGS=(
         build-essential cmake ninja-build pkg-config git curl patch bzip2 tar xz-utils python3
-        libx11-dev libx11-xcb-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libxi-dev
+        libx11-dev libx11-xcb-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xinput-dev libxi-dev
         libnss3-dev libatk1.0-dev libatk-bridge2.0-dev libcups2-dev libdrm-dev libgbm-dev
         libpango1.0-dev libasound2-dev libwayland-dev libxkbcommon-dev libva-dev bubblewrap texinfo pandoc
     )

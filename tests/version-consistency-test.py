@@ -151,6 +151,22 @@ class VersionConsistencyTest(unittest.TestCase):
                 self.assertNotIn("~/cef-build", (PROJ_DIR / rel).read_text(encoding="utf-8"),
                                  f"{rel} still documents the old ~/cef-build default")
 
+    def test_check_deps_covers_included_xcb_headers(self) -> None:
+        # WHY: every XCB extension header ships in its own -dev package;
+        # xcb/xinput.h was used by host/xcb_filter.cpp but missing from
+        # `make deps', so fresh hosts failed mid-compile instead of in
+        # --check-deps.
+        sources = [*PROJ_DIR.glob("host/**/*.cpp"), *PROJ_DIR.glob("host/**/*.h")]
+        headers = {m for p in sources
+                   for m in re.findall(r"^#include <(xcb/[\w-]+\.h)>", p.read_text(encoding="utf-8"), re.MULTILINE)}
+        self.assertIn("xcb/xinput.h", headers)
+        script = BUILD_CEF.read_text(encoding="utf-8")
+        for hdr in sorted(headers):
+            with self.subTest(header=hdr):
+                self.assertIn(f"/usr/include/{hdr}", script,
+                              f"scripts/build-cef.sh --check-deps must check {hdr}")
+        self.assertIn("libxcb-xinput-dev", script, "make deps must install libxcb-xinput-dev")
+
     def test_lisp_protocol_version_matches_header(self) -> None:
         proto = re.search(r"^#define ECEF_PROTO_VERSION (\d+)u", (PROJ_DIR / "protocol" / "ecef_proto.h")
                           .read_text(encoding="utf-8"), re.MULTILINE)
