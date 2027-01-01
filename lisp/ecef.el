@@ -4,7 +4,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;; Author: ecef contributors
-;; Version: 1.6.0
+;; Version: 1.7.0
 ;; Package-Requires: ((emacs "32.0.50"))
 ;; Keywords: hypermedia, web
 ;; URL: https://github.com/BooAA/ecef

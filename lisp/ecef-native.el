@@ -67,10 +67,10 @@
 ;; than `ecef-version' is ignored, so revisions between releases never
 ;; download anything.
 (defconst ecef-native-pin
-  (list :version nil
-        :sha256 nil
-        :size nil
-        :unpacked-size nil)
+  (list :version "1.7.0"
+        :sha256 "b25e7c3e8f24010b49b671e8bd6a8618ddc01d05352640b8a56402d8c405dbe9"
+        :size 179414557
+        :unpacked-size 411573454)
   "Native bundle pinned at release time.
 A plist with :version (must equal `ecef-version'), :sha256 (hex
 digest of the bundle tarball), :size (tarball size in bytes) and
