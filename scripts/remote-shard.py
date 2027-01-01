@@ -168,6 +168,19 @@ def _remote_shell_path(path: str) -> str:
     return shlex.quote(path)
 
 
+def _rsync_remote_path(path: str) -> str:
+    """Return PATH for an rsync `host:PATH' destination.
+
+    WHY: rsync >= 3.2.4 protects remote arguments from the shell, so a
+    leading `~/' is not expanded and creates a directory literally named
+    `~'.  Relative rsync paths are resolved against the remote home."""
+    if path == "~":
+        return "."
+    if path.startswith("~/"):
+        return path[2:]
+    return path
+
+
 def sync_source_to_host(host: str, src_dir: Path, remote_dir: str, timeout: int = 60) -> tuple[int, float, str]:
     """Rsync source tree into `<remote_dir>/src` while preserving cached build dirs."""
     t0 = time.monotonic()
@@ -182,7 +195,7 @@ def sync_source_to_host(host: str, src_dir: Path, remote_dir: str, timeout: int 
         cmd = ["rsync", "-az", "--delete", f"--timeout={timeout}", "-e", "ssh -o BatchMode=yes -o ConnectTimeout=8"]
         for pat in RSYNC_EXCLUDES:
             cmd.extend(["--exclude", pat])
-        cmd.extend([f"{src_dir}/", f"{host}:{remote_src}/"])
+        cmd.extend([f"{src_dir}/", f"{host}:{_rsync_remote_path(remote_src)}/"])
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 30, stdin=subprocess.DEVNULL)
         return r.returncode, round(time.monotonic() - t0, 2), r.stderr.strip()
     except (subprocess.SubprocessError, OSError) as exc:
@@ -230,7 +243,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument(
         "--remote-dir",
-        default=os.environ.get("ECEF_REMOTE_WORKDIR", "~/ecef-remote-work"),
+        default=os.environ.get("ECEF_REMOTE_WORKDIR", "~/.cache/ecef/remote-work"),
         help="Persistent remote workspace directory for cached incremental builds",
     )
     ap.add_argument(

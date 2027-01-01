@@ -46,8 +46,15 @@ class RemoteShardTests(unittest.TestCase):
         self.assertEqual(plan, {"local": ["lint", "ctest"]})
 
     def test_remote_shell_path_expands_tilde(self):
-        self.assertEqual(rs._remote_shell_path("~/ecef-remote-work/src"), '"$HOME"/ecef-remote-work/src')
+        self.assertEqual(rs._remote_shell_path("~/.cache/ecef/remote-work/src"),
+                         '"$HOME"/.cache/ecef/remote-work/src')
         self.assertEqual(rs._remote_shell_path("/tmp/work"), "/tmp/work")
+
+    def test_rsync_remote_path_never_creates_literal_tilde(self):
+        self.assertEqual(rs._rsync_remote_path("~/.cache/ecef/remote-work/src"),
+                         ".cache/ecef/remote-work/src")
+        self.assertEqual(rs._rsync_remote_path("~"), ".")
+        self.assertEqual(rs._rsync_remote_path("/tmp/work/src"), "/tmp/work/src")
 
     def test_rsync_preserves_incremental_build_dirs(self):
         self.assertIn("build/", rs.RSYNC_EXCLUDES)
