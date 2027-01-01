@@ -56,6 +56,22 @@ class RemoteShardTests(unittest.TestCase):
         self.assertEqual(rs._rsync_remote_path("~"), ".")
         self.assertEqual(rs._rsync_remote_path("/tmp/work/src"), "/tmp/work/src")
 
+    def test_sync_skips_gitignored_files_and_uses_home_relative_dest(self):
+        from unittest import mock
+        calls = []
+
+        def fake_run(cmd, **_kw):
+            calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with mock.patch.object(rs.subprocess, "run", side_effect=fake_run):
+            rc, _, _ = rs.sync_source_to_host("h1", Path("/src"), "~/.cache/ecef/remote-work")
+        self.assertEqual(rc, 0)
+        rsync = calls[-1]
+        self.assertEqual(rsync[0], "rsync")
+        self.assertIn("--filter=:- .gitignore", rsync)
+        self.assertEqual(rsync[-1], "h1:.cache/ecef/remote-work/src/")
+
     def test_rsync_preserves_incremental_build_dirs(self):
         self.assertIn("build/", rs.RSYNC_EXCLUDES)
         self.assertIn("build-*/", rs.RSYNC_EXCLUDES)

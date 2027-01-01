@@ -193,6 +193,10 @@ def sync_source_to_host(host: str, src_dir: Path, remote_dir: str, timeout: int 
         if mk.returncode != 0:
             return mk.returncode, round(time.monotonic() - t0, 2), mk.stderr.strip()
         cmd = ["rsync", "-az", "--delete", f"--timeout={timeout}", "-e", "ssh -o BatchMode=yes -o ConnectTimeout=8"]
+        # WHY: never ship git-ignored local files (flake history, bench
+        # results with local paths); remote `make lint' scans the copy with
+        # check-public --dir and would flag them.
+        cmd.append("--filter=:- .gitignore")
         for pat in RSYNC_EXCLUDES:
             cmd.extend(["--exclude", pat])
         cmd.extend([f"{src_dir}/", f"{host}:{_rsync_remote_path(remote_src)}/"])
