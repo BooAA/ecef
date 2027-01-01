@@ -202,12 +202,17 @@ def sync_source_to_host(host: str, src_dir: Path, remote_dir: str, timeout: int 
         if mk.returncode != 0:
             return mk.returncode, round(time.monotonic() - t0, 2), mk.stderr.strip()
         cmd = ["rsync", "-az", "--delete", f"--timeout={timeout}", "-e", "ssh -o BatchMode=yes -o ConnectTimeout=8"]
-        # WHY: never ship git-ignored local files (flake history, bench
-        # results with local paths); remote `make lint' scans the copy with
-        # check-public --dir and would flag them.
-        cmd.append("--filter=:- .gitignore")
+        # Plain excludes come first: they also protect the cached remote
+        # build dirs from --delete.
         for pat in RSYNC_EXCLUDES:
             cmd.extend(["--exclude", pat])
+        # WHY: never ship git-ignored local files (flake history, bench
+        # results with local paths); remote `make lint' scans the copy with
+        # check-public --dir and would flag them.  The `s' (sender-side)
+        # modifier hides them without protecting them, so --delete also
+        # removes stale ignored files on the host (e.g. a generated
+        # doc/ecef-dev.texi that no longer matches docs/).
+        cmd.append("--filter=dir-merge,s- .gitignore")
         cmd.extend([f"{src_dir}/", f"{host}:{_rsync_remote_path(remote_src)}/"])
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 30, stdin=subprocess.DEVNULL)
         return r.returncode, round(time.monotonic() - t0, 2), r.stderr.strip()

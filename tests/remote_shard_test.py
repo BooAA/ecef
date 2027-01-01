@@ -78,8 +78,44 @@ class RemoteShardTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         rsync = calls[-1]
         self.assertEqual(rsync[0], "rsync")
-        self.assertIn("--filter=:- .gitignore", rsync)
+        self.assertIn("--filter=dir-merge,s- .gitignore", rsync)
         self.assertEqual(rsync[-1], "h1:.cache/ecef/remote-work/src/")
+
+    def test_sync_deletes_stale_ignored_files_but_keeps_build_dirs(self):
+        """Run the real rsync command against local directories."""
+        import shutil
+        import tempfile
+        from unittest import mock
+        if not shutil.which("rsync"):
+            self.skipTest("rsync not installed")
+        tmp = Path(tempfile.mkdtemp(prefix="ecef-shard-rsync-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        src, dst = tmp / "src", tmp / "dst"
+        (src / "doc").mkdir(parents=True)
+        (src / ".gitignore").write_text("/build/\ndoc/generated.texi\n")
+        (src / "doc" / "manual.texi").write_text("tracked\n")
+        (src / "doc" / "generated.texi").write_text("local only\n")
+        (dst / "doc").mkdir(parents=True)
+        (dst / "doc" / "generated.texi").write_text("stale\n")
+        (dst / "build").mkdir()
+        (dst / "build" / "cache.o").write_text("cached\n")
+        calls = []
+        real_run = subprocess.run
+
+        def fake_run(cmd, **kw):
+            calls.append(cmd)
+            if cmd[0] != "rsync":
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            i = cmd.index("-e")
+            local = cmd[:i] + cmd[i + 2:-1] + [str(dst) + "/"]
+            return real_run(local, capture_output=True, text=True)
+
+        with mock.patch.object(rs.subprocess, "run", side_effect=fake_run):
+            rc, _, err = rs.sync_source_to_host("h1", src, "~/w")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual((dst / "doc" / "manual.texi").read_text(), "tracked\n")
+        self.assertFalse((dst / "doc" / "generated.texi").exists())
+        self.assertTrue((dst / "build" / "cache.o").exists())
 
     def test_rsync_preserves_incremental_build_dirs(self):
         self.assertIn("build/", rs.RSYNC_EXCLUDES)
