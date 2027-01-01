@@ -25,6 +25,17 @@ build_dev_texi = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(build_dev_texi)
 
 
+def write_version_texi(dest_dir: Path) -> None:
+    """Write version.texi into DEST_DIR, like `make doc/version.texi'.
+
+    WHY: doc/version.texi is generated and git-ignored, so a fresh checkout
+    has none; the tests must not depend on a leftover local copy."""
+    el = (REPO_ROOT / "lisp" / "ecef.el").read_text(encoding="utf-8")
+    m = re.search(r'\(defconst ecef-version "([^"]+)"', el)
+    ver = m.group(1) if m else "0.0.0"
+    (dest_dir / "version.texi").write_text(f"@set VERSION {ver}\n@set UPDATED test\n", encoding="utf-8")
+
+
 class DocDevTest(unittest.TestCase):
     def test_all_markdown_docs_are_listed(self) -> None:
         nodes_file = DOC_DIR / "ecef-dev-nodes.txt"
@@ -51,10 +62,13 @@ class DocDevTest(unittest.TestCase):
             self.skipTest("makeinfo not installed")
         with tempfile.TemporaryDirectory() as tmp:
             out_info = Path(tmp) / "ecef.info"
+            write_version_texi(Path(tmp))
             res = subprocess.run(
                 [
                     makeinfo,
                     "--no-split",
+                    "-I",
+                    tmp,
                     "-I",
                     str(DOC_DIR),
                     "-I",
@@ -79,14 +93,7 @@ class DocDevTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            ver_texi = DOC_DIR / "version.texi"
-            if ver_texi.is_file():
-                shutil.copy(ver_texi, tmp_path / "version.texi")
-            else:
-                el = (REPO_ROOT / "lisp" / "ecef.el").read_text(encoding="utf-8")
-                m = re.search(r'\(defconst ecef-version "([^"]+)"', el)
-                ver = m.group(1) if m else "0.0.0"
-                (tmp_path / "version.texi").write_text(f"@set VERSION {ver}\n@set UPDATED test\n", encoding="utf-8")
+            write_version_texi(tmp_path)
             out_texi = tmp_path / "ecef-dev.texi"
             out_info = tmp_path / "ecef-dev.info"
 
