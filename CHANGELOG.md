@@ -6,6 +6,13 @@ All notable changes to `ecef` are documented in this file.
 
 ---
 
+## [Unreleased]
+
+### Changes
+- `ecef-bug-report-directory` now defaults to `${XDG_STATE_HOME:-~/.local/state}/ecef/bug-reports/` (next to `ecef-host-log-file`) instead of `~/ecef-bug-reports/`, so reports no longer create a directory in the home folder. Set the option to keep the old location.
+
+---
+
 ## [1.6.0] - 2026-12-30
 
 ### Engine

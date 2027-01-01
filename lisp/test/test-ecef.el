@@ -1520,6 +1520,16 @@
                      "https://youtube.com/watch?v=abc def"))
       (should (eq captured-map ecef--url-minibuffer-map)))))
 
+(ert-deftest ecef-test-bug-report-directory-default ()
+  "The default report directory follows XDG_STATE_HOME, never bare ~."
+  (let ((std (car (get 'ecef-bug-report-directory 'standard-value))))
+    (let ((process-environment (cons "XDG_STATE_HOME=/tmp/xdg-state"
+                                     process-environment)))
+      (should (equal (eval std t) "/tmp/xdg-state/ecef/bug-reports/")))
+    (let ((process-environment (cons "XDG_STATE_HOME" process-environment)))
+      (should (equal (eval std t)
+                     (expand-file-name "~/.local/state/ecef/bug-reports/"))))))
+
 (ert-deftest ecef-test-autoloads-caret-and-bug-report ()
   "Test `ecef-caret-mode' and `ecef-bug-report' are autoloaded by `ecef'."
   (let* ((emacs (expand-file-name invocation-name invocation-directory))

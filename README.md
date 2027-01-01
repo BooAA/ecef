@@ -221,7 +221,7 @@ Browse all options interactively with `M-x customize-group RET ecef RET`. The va
 - **Emacs not built with modules:** If `M-: module-file-suffix RET` returns `nil`, rebuild or install an Emacs package compiled with `--with-modules`.
 - **First launch takes ~1 s longer:** On an empty `~/.cache/fontconfig`, Chromium's bundled `fontconfig` indexes system fonts once; subsequent launches reuse the cache.
 - **Version and library check:** Run `make check` or `M-x ecef-version`.
-- **Filing a bug report:** Run `M-x ecef-bug-report`. It writes a self-contained report under `~/ecef-bug-reports/` with versions, GPU/VA-API/Widevine status, active views, and recent host log lines (stripping URL query strings by default).
+- **Filing a bug report:** Run `M-x ecef-bug-report`. It writes a self-contained report under `~/.local/state/ecef/bug-reports/` (`ecef-bug-report-directory`) with versions, GPU/VA-API/Widevine status, active views, and recent host log lines (stripping URL query strings by default).
 
 ---
 

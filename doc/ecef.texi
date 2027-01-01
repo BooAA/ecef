@@ -1455,7 +1455,8 @@ persistence.  Defaults to @file{ecef-permissions.eld} inside
 
 @defopt ecef-bug-report-directory
 Directory where @code{ecef-bug-report} writes diagnostic archives.  The
-default is @code{"~/ecef-bug-reports/"}.
+default is @file{$@{XDG_STATE_HOME:-~/.local/state@}/ecef/bug-reports/},
+next to @code{ecef-host-log-file}.
 @end defopt
 
 @defopt ecef-bug-report-host-log-lines
@@ -2328,7 +2329,7 @@ color accuracy end to end.
 @item
 Run @kbd{M-x ecef-bug-report} to generate a self-contained
 @file{.tar.gz} report under @code{ecef-bug-report-directory} (default
-@file{~/ecef-bug-reports/}).  Query strings and fragments are stripped by
+@file{~/.local/state/ecef/bug-reports/}).  Query strings and fragments are stripped by
 default unless you pass a prefix argument (@kbd{C-u}).
 @end itemize
 

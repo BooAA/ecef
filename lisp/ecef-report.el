@@ -34,8 +34,13 @@
 (require 'json)
 (require 'seq)
 
-(defcustom ecef-bug-report-directory "~/ecef-bug-reports/"
-  "Directory where `ecef-bug-report' writes its reports."
+(defcustom ecef-bug-report-directory
+  (file-name-as-directory
+   (expand-file-name "ecef/bug-reports"
+                     (or (getenv "XDG_STATE_HOME") "~/.local/state")))
+  "Directory where `ecef-bug-report' writes its reports.
+The default is `${XDG_STATE_HOME:-~/.local/state}/ecef/bug-reports/',
+next to `ecef-host-log-file'."
   :type 'directory
   :group 'ecef)
 
